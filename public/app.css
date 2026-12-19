@@ -43,6 +43,8 @@ nav button.selected,nav button.selected:hover{background:#282a2d;border-color:#3
 .dot.needs{background:var(--warn)}
 .avatar{width:31px;height:31px;display:inline-grid;place-items:center;flex-shrink:0;color:#e3e7e7;background:#27292b;border:1px solid #3b3d3f;border-radius:9px}
 .avatar svg{width:19px;height:19px}
+.avatar.ollama{color:#8acafa}
+#profiles .section{margin-top:19px;margin-bottom:10px}
 .avatar.claude{color:#edaf8e}
 .bottom{margin-top:auto;padding-top:16px;border-top:1px solid #292b2d}
 .bottom button{font-size:13px}

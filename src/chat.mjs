@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { check, Problem, loginCommand } from './process.mjs'
+import { localProfiles, runOllama } from './ollama.mjs'
 import { runCLI } from './cli.mjs'
 
 const label = value => {
@@ -17,7 +18,8 @@ export function promptFor(text,context) {
 }
 
 export class Chat {
-  constructor(file, cli=runCLI) {
+  constructor(file, cli=runCLI, ollama=runOllama) {
+    this.ollama=ollama
     this.cli=cli
     this.status=new Map()
     this.db=new DatabaseSync(file)
@@ -44,6 +46,9 @@ export class Chat {
         t.project=sessions.project AND t.profile=sessions.profile AND t.identity=sessions.identity);
       UPDATE turns SET state='stopped',error='Приложение было закрыто во время ответа.' WHERE state='pending';
     `)
+    for (const [id,{name}] of localProfiles) {
+      this.query("INSERT OR IGNORE INTO profiles(id,provider,name,builtin,enabled) VALUES(?,'ollama',?,1,0)").run(id,name)
+    }
   }
   query(sql) {return this.db.prepare(sql)}
   transaction(fn) {
@@ -67,9 +72,10 @@ export class Chat {
   state(project='first') {
     const details=this.project(project)
     const profiles=this.query('SELECT * FROM profiles ORDER BY rowid').all().map(p=>{
-      const s=this.status.get(p.id) || {ready:false,reason:p.enabled?'Вход не проверен':'Выключен'}
+      const model=localProfiles.get(p.id)?.model
+      const s=this.status.get(p.id) || {ready:false,reason:!p.enabled?'Выключен':model?'Модель не проверена':'Вход не проверен'}
       const binding=s.identity && this.binding(project,p.id,s.identity)
-      return {...p,...s, loginCommand:loginCommand(p), seen:binding?.seen||0}
+      return {...p,...s, model, loginCommand:model?undefined:loginCommand(p), seen:binding?.seen||0}
     })
     const turns=this.query('SELECT id,profile,text,context,answer,state,error,created FROM turns WHERE project=? ORDER BY id').all(project)
     const projects=this.query('SELECT id,name FROM projects ORDER BY rowid').all()
@@ -102,12 +108,29 @@ export class Chat {
     check(typeof text==='string' && text.length<=12000,'Заметка ограничена 12 000 знаками.')
     check(this.query('UPDATE projects SET note=?,revision=revision+1 WHERE id=? AND revision=?').run(text,project,revision).changes,'Проект изменился. Обновите страницу.')
   }
+  provider(p) {
+    return p.provider==='ollama' ? this.ollama : this.cli
+  }
+  localHistory(project,profile,identity,session) {
+    if (!session) return []
+    // Ollama has no server-side session. The binding holds the first turn ID since reset.
+    const rows=this.query(`SELECT text,answer FROM turns WHERE project=? AND profile=? AND identity=?
+      AND state='done' AND id>=? ORDER BY id DESC LIMIT 8`).all(project,profile,identity,Number(session))
+    const messages=[]
+    let remaining=12000
+    for (const {text,answer} of rows) {
+      remaining-=text.length+answer.length
+      if (remaining<0) break
+      messages.unshift({role:'user',content:text},{role:'assistant',content:answer})
+    }
+    return messages
+  }
   async refresh(id) {
     const p=this.profile(id)
     if (!p.enabled) return
     const signal=AbortSignal.timeout(35000)
     let s
-    try { s=await this.cli(p,signal) } catch(e) { s={ready:false,reason:describe(e)} }
+    try { s=await this.provider(p)(p,signal) } catch(e) { s={ready:false,reason:describe(e)} }
     if (this.profile(id).enabled) this.status.set(id,s)
   }
   reset({project,profile,identity}) {
@@ -138,7 +161,9 @@ export class Chat {
     this.active={id:operation,controller}
     let id,answer='',lastWrite=0
     try {
-      const result=await this.cli(p,signal,{
+      const local=p.provider==='ollama'
+      const result=await this.provider(p)(p,signal,{
+        history:local?this.localHistory(project,profile,identity,session):undefined,
         identity,session,prompt:promptFor(text,context),
         onStatus:snapshot=>this.status.set(profile,snapshot),
         started:()=>{
@@ -161,11 +186,12 @@ export class Chat {
         }
       })
       signal.throwIfAborted()
-      check(id && result?.session && result.answer,'Клиент не завершил запрос.')
+      const binding=local ? session||String(id) : result?.session
+      check(id && binding && result?.answer,'Клиент не завершил запрос.')
       this.transaction(()=>{
         this.query("UPDATE turns SET state='done',answer=? WHERE id=?").run(result.answer,id)
         this.query('INSERT OR REPLACE INTO sessions(project,profile,identity,session,seen) VALUES(?,?,?,?,?)')
-          .run(project,profile,identity,result.session,id)
+          .run(project,profile,identity,binding,id)
       })
       emit({type:'done',answer:result.answer})
     } catch (e) {
