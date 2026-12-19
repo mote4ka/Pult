@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
 
+import { ageLabel, currentStatus, recovery } from './quota'
+
 export interface Status {
+  recovered?: string[]
   identity: string
   plan: string
   version: string
@@ -18,7 +21,8 @@ export interface Status {
 }
 export type Accounts = Record<string, Status | undefined>
 
-export function useAccounts(profiles: Profile[] | undefined) {
+export function useAccounts(profiles: Profile[] | undefined, now: Date) {
+  const last = useRef(new Map<string, Status>())
   const [accounts, setAccounts] = useState<Accounts>({})
   const [counter, update] = useState(0)
   const ids = JSON.stringify(profiles?.filter(p => p.enabled).map(p => p.id) ?? [])
@@ -26,13 +30,19 @@ export function useAccounts(profiles: Profile[] | undefined) {
     if (!isTauri()) return
     let current = true
     const queue: string[] = JSON.parse(ids)
+    for (const id of last.current.keys()) {
+      if (!queue.includes(id)) last.current.delete(id)
+    }
     setAccounts({})
     async function probe() {
       while (current && queue.length) {
         const profile = queue.shift()!
         try {
           const status = await invoke<Status>('inspect_profile', { profile })
-          if (current) setAccounts(prev => ({ ...prev, [profile]: status }))
+          if (!current) return
+          const recovered = recovery(last.current.get(profile), status)
+          last.current.set(profile, status)
+          setAccounts(prev => ({ ...prev, [profile]: { ...status, recovered } }))
         } catch (e) {
           const offline: Status = {
             identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
@@ -46,7 +56,11 @@ export function useAccounts(profiles: Profile[] | undefined) {
     void probe()
     return () => { current = false }
   }, [ids, counter])
-  return { accounts, refresh: () => update(n => n + 1) }
+  const visible: Accounts = {}
+  for (const [id, status] of Object.entries(accounts)) {
+    if (status) visible[id] = currentStatus(status, now.getTime() / 1000)
+  }
+  return { accounts: visible, refresh: () => update(n => n + 1) }
 }
 
 export function recipient(a: Status) {
@@ -63,6 +77,7 @@ export function Usage({ status: a, compact = false }: { status?: Status | undefi
   if (!a) return <small>Проверяю вход и лимиты…</small>
   return <div className="usage">
     {a.user && <small className="recipient">{recipient(a)}</small>}
+    {!!a.recovered?.length && <small className="recovery" role="status">Лимит восстановлен · {a.recovered.join(' · ')}</small>}
     {a.windows.map(w => <div key={w.label} className="quota" title={w.reset ? 'Сброс ' + clock(w.reset) : 'Время сброса неизвестно'}>
       <span>{w.label}</span>
       <meter min={0} max={100} value={w.left} aria-label={'Осталось за период ' + w.label} />
@@ -76,6 +91,8 @@ export function Usage({ status: a, compact = false }: { status?: Status | undefi
       <p>Выполните команду в терминале, завершите вход в браузере и обновите список.</p>
       <code>{a.login}</code>
     </details>}
-    {!compact && a.checkedAt > 0 && <small className="timestamp">CLI {a.version} · Проверено {clock(a.checkedAt)}</small>}
+    {a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>
+      {!compact && 'CLI ' + a.version + ' · '}Проверено {ageLabel(a.checkedAt, Date.now() / 1000)}
+    </small>}
   </div>
 }

@@ -135,3 +135,30 @@ it('counts local calendar days across a year boundary', () => {
   expect(until('2027-01-11', date)).toBe('Через 11 дней')
   expect(until('2027-01-21', date)).toBe('Через 21 день')
 })
+
+it('shows recovery only on the first confirmed refresh of the same enabled profile', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  let check = 0
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') {
+      check++
+      return {
+        ready: check > 1, identity: 'same', checkedAt: 100 + check, seen: {},
+        windows: [{ label: '5 ч', left: check === 1 ? 0 : 90, reset: null }],
+      }
+    }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('0%')
+  const refresh = screen.getByRole('button', { name: 'Обновить список' })
+  await user.click(refresh)
+  await screen.findByText('Лимит восстановлен · 5 ч')
+  await user.click(refresh)
+  await waitFor(() => expect(check).toBe(3))
+  await screen.findByText('90%')
+  expect(screen.queryByText(/Лимит восстановлен/)).toBeNull()
+})

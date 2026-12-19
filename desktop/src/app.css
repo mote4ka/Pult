@@ -179,3 +179,4 @@ main.chat-page { display: flex; flex-direction: column; padding-bottom: 20px; }
   .route { padding: 8px 0; }
   .compose textarea { min-height: 45px; }
 }
+.usage .recovery { color: var(--mint); font-weight: 600; }

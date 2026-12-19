@@ -55,11 +55,11 @@ function Account({ p, project, open, now, status }: {
 
 export default function App() {
   const { data, projectId, select, load, busy, error, clearError } = useWorkspace()
-  const { accounts, refresh: refreshUsage } = useAccounts(data?.profiles)
   const [sending, setSending] = useState(false)
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [tab, setTab] = useState<'pool' | 'chat'>('pool')
   const [now, setNow] = useState(() => new Date())
+  const { accounts, refresh: refreshUsage } = useAccounts(data?.profiles, now)
   useEffect(() => {
     void load()
     const refresh = () => setNow(new Date())
