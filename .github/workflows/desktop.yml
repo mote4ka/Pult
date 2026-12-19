@@ -57,11 +57,16 @@ jobs:
           app=Pult.app
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           test -x "$app/Contents/MacOS/$exe"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" Pult.zip
-          shasum -a 256 Pult.zip > SHA256SUMS
+          shasum -a 256 Pult.zip | tee SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+          ditto -x -k Pult.zip "$RUNNER_TEMP/verify-pult"
+          cd "$RUNNER_TEMP/verify-pult"
+          codesign --verify --deep --strict "$app"
+          file "$app/Contents/MacOS/$exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
