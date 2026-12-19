@@ -31,3 +31,12 @@ coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Tauri and Vite outputs
+/desktop/dist/
+/desktop/artifacts/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/.tauri/
+*.tsbuildinfo
+*.local

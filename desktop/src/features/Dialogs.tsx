@@ -1,0 +1,144 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, Asterisk, Check, SquareTerminal, X } from 'lucide-react'
+import type { Change, EventKind, Profile, Project, Provider, Snapshot } from '../ipc/workspace'
+import { canUse, useWorkspace } from '../state/workspace'
+
+export const service = { codex: 'Codex CLI', claude: 'Claude Code' } as const
+export function Avatar({ provider }: { provider: Provider }) {
+  return <span className={`avatar ${provider}`}>{provider === 'codex' ? <SquareTerminal /> : <Asterisk />}</span>
+}
+
+export type Dialog =
+  | { kind: 'newProject' | 'renameProject' | 'newProfile' | 'access' | 'note' | 'import' | 'about' }
+  | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
+
+const titles = {
+  newProject: 'Новый проект', renameProject: 'Название проекта',
+  newProfile: 'Новый профиль', renameProfile: 'Название профиля',
+  pool: 'Выключить профиль?', access: 'Доступ к проекту',
+  subscription: 'Срок подписки', note: 'Заметка проекта',
+  import: 'Импорт истории', about: 'О Пульте',
+}
+
+interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void }
+
+export function Dialogs({ model, data, project, close }: Props) {
+  const box = useRef<HTMLDialogElement>(null)
+  const { busy, error, save } = useWorkspace()
+  const profile = 'profile' in model ? model.profile : undefined
+  const [name, setName] = useState(profile?.name ?? (model.kind === 'renameProject' ? project.name : ''))
+  const [provider, setProvider] = useState<Provider>('codex')
+  const [restricted, restrict] = useState(project.restricted)
+  const [allowed, allow] = useState(project.allowed)
+  const [text, setText] = useState(project.note)
+  const [event, setEvent] = useState<EventKind>(profile?.eventKind ?? 'renewal')
+  const [date, setDate] = useState(profile?.eventDate ?? '')
+  useEffect(() => {
+    const node = box.current!
+    node.showModal()
+    node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[type=text],textarea')?.focus()
+    return () => node.close()
+  }, [])
+
+  async function submit(change: Change) {
+    if (await save(change)) close()
+  }
+  function change(): Change | null {
+    switch (model.kind) {
+      case 'newProject': return { type: 'createProject', name }
+      case 'renameProject': return { type: 'renameProject', id: project.id, name }
+      case 'newProfile': return { type: 'createProfile', provider, name }
+      case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
+      case 'pool': return { type: 'pool', profile: model.profile.id, enabled: false }
+      case 'access': return { type: 'access', project: project.id, restricted, allowed }
+      case 'note': return { type: 'note', project: project.id, text }
+      case 'subscription': return { type: 'subscription', profile: model.profile.id, event: date ? { kind: event, date } : null }
+      case 'import': return { type: 'import' }
+      case 'about': return null
+    }
+  }
+
+  const affected = profile ? data.projects.filter(p => canUse(p, profile.id)) : []
+  const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
+  const kind = model.kind
+  const confirm = kind === 'pool' ? 'Выключить' : kind === 'import' ? 'Импортировать'
+    : kind === 'about' ? 'Понятно' : kind.startsWith('new') ? 'Создать' : 'Сохранить'
+
+  return <dialog ref={box} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    <form onSubmit={e => {
+      e.preventDefault()
+      const edit = change()
+      if (edit) void submit(edit)
+      else close()
+    }}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="modal-title">{titles[kind]}</h2>
+        <button type="button" className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
+      </div>
+      {kind === 'newProfile' && <>
+        <p>Профиль появится в общем пуле. Вход в CLI подключим на этапе 2.</p>
+        <fieldset><legend>Сервис</legend>
+          <div className="flex gap-2">
+            {(['codex', 'claude'] as const).map(s =>
+              <button type="button" className="choice flex-1" key={s} onClick={() => setProvider(s)}
+                aria-pressed={s === provider}><Avatar provider={s} />{service[s]}</button>)}
+          </div>
+        </fieldset>
+      </>}
+      {(kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
+        <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
+          placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
+      {kind === 'newProject' && <p>По умолчанию доступны все включённые профили. Изменить это можно в разделе «Доступ».</p>}
+      {kind === 'access' && <>
+        <p>Выберите, какие профили можно закрепить в проекте «{project.name}».</p>
+        <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />Все профили, включая новые</label>
+        <label className="check"><input type="radio" name="mode" checked={restricted} onChange={() => restrict(true)} />Только выбранные</label>
+        {restricted && <div className="checklist">{data.profiles.map(p => <label className="check" key={p.id}>
+          <input type="checkbox" checked={allowed.includes(p.id)} onChange={e => allow(e.target.checked ? [...allowed, p.id] : allowed.filter(id => id !== p.id))} />
+          <span className="truncate">{p.name}</span><small>{service[p.provider]}{!p.enabled && ' · выключен'}</small>
+        </label>)}</div>}
+        {restricted && !allowed.length && <p className="warning">Доступ будет закрыт для всех профилей.</p>}
+        {pinLost && <p className="warning">Текущее закрепление будет снято.</p>}
+      </>}
+      {kind === 'pool' && <>
+        <p>«{name}» станет недоступен во всех проектах. История и настройки сохранятся. Другой профиль автоматически не выбирается.</p>
+        {affected.length > 0 && <div className="checklist">{affected.map(p =>
+          <div className="check" key={p.id}><span className="truncate">{p.name}</span>
+            {p.pinned === profile?.id && <small className="warning">Закрепление приостановится</small>}</div>)}</div>}
+      </>}
+      {kind === 'note' && <>
+        <p>Локальная заметка для «{project.name}». Текст останется на этом компьютере.</p>
+        <textarea rows={9} aria-label="Текст заметки" maxLength={12000} value={text} placeholder="Цель, решения и следующий шаг" onChange={e => setText(e.target.value)} />
+        <small>{text.length.toLocaleString('ru')} / 12 000</small>
+      </>}
+      {kind === 'subscription' && <>
+        <p>Укажите дату из раздела оплаты для «{name}». Сброс квоты учитывается отдельно.</p>
+        <label>Событие<select value={event} onChange={e => setEvent(e.target.value as EventKind)}>
+          <option value="renewal">Продление</option><option value="end">Окончание доступа</option>
+        </select></label>
+        <label>Дата<input type="date" min="0001-01-01" max="9999-12-31" required value={date} onChange={e => setDate(e.target.value)} /></label>
+      </>}
+      {kind === 'import' && !data.sourceAvailable && <p>Локальная база этапа 0 не найдена. Запустите прототип из корня проекта через npm start, затем обновите список в этом окне.</p>}
+      {kind === 'import' && data.sourceAvailable && <>
+        <p>Скопировать проекты, профили, заметки и переписку из локального чата этапа 0? Завершите текущий диалог в прототипе перед импортом.</p>
+        <p>{data.revision === 0 ? 'Исходные записи «Мой проект», Codex и Claude Code заменятся импортированными.' :
+          'Новые записи добавятся к существующим. Одноимённые профили останутся раздельными.'}</p>
+        <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
+      </>}
+      {kind === 'about' && <>
+        <p>Пульт · 0.2.0</p>
+        <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
+        <p>В этой сборке история открывается для чтения. Для отправки сообщений запустите прототип из корня проекта через npm start.</p>
+      </>}
+      {error && <p role="alert" className="warning">{error}</p>}
+      <div className="actions flex items-center justify-end gap-2">
+        {model.kind === 'subscription' && model.profile.eventDate && <button className="plain mr-auto" type="button"
+          disabled={busy} onClick={() => void submit({ type: 'subscription', profile: model.profile.id, event: null })}>Убрать дату</button>}
+        {kind !== 'about' && <button type="button" className="plain" onClick={close} disabled={busy}>Отмена</button>}
+        <button type="submit" className="primary" disabled={busy || (kind === 'import' && !data.sourceAvailable)}>
+          {kind === 'import' ? <ArrowDownToLine /> : kind !== 'pool' && <Check />}{confirm}
+        </button>
+      </div>
+    </form>
+  </dialog>
+}
