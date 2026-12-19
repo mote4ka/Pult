@@ -76,7 +76,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <button type="button" className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
       </div>
       {kind === 'newProfile' && <>
-        <p>Профиль появится в общем пуле. Вход в CLI подключим на этапе 2.</p>
+        <p>Создадим отдельную папку профиля. После добавления откройте «Как войти» в списке аккаунтов.</p>
         <fieldset><legend>Сервис</legend>
           <div className="flex gap-2">
             {(['codex', 'claude'] as const).map(s =>
@@ -126,9 +126,9 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.2.0</p>
+        <p>Пульт · 0.3.0</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
-        <p>В этой сборке история открывается для чтения. Для отправки сообщений запустите прототип из корня проекта через npm start.</p>
+        <p>Чат использует установленные Codex CLI и Claude Code. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}
       {error && <p role="alert" className="warning">{error}</p>}
       <div className="actions flex items-center justify-end gap-2">

@@ -60,19 +60,20 @@ pub fn copy_records(db: &Connection) -> Result<()> {
             SELECT 'legacy:'||id,name,provider,enabled FROM legacy.profiles ORDER BY rowid;
         INSERT INTO main.projects(id,name,note,restricted)
             SELECT 'legacy:'||id,name,note,1 FROM legacy.projects ORDER BY rowid;
+        CREATE TEMP TABLE id_offset AS SELECT coalesce(max(id),0) AS n FROM main.turns;
         INSERT INTO main.turns(id,project,profile,identity,text,context,answer,state,error,created)
-            SELECT id,'legacy:'||project,'legacy:'||profile,identity,text,context,answer,
+            SELECT id+(SELECT n FROM id_offset),'legacy:'||project,'legacy:'||profile,identity,text,context,answer,
                 CASE state WHEN 'pending' THEN 'stopped' ELSE state END,
                 CASE state WHEN 'pending' THEN 'Запрос прерван до переноса.' ELSE error END,created
             FROM legacy.turns;
         INSERT INTO main.archived_sessions(project,profile,identity,session,seen)
-            SELECT 'legacy:'||project,'legacy:'||profile,identity,session,seen FROM legacy.sessions;
+            SELECT 'legacy:'||project,'legacy:'||profile,identity,session,seen+(SELECT n FROM id_offset) FROM legacy.sessions;
         UPDATE main.workspace SET imported=1 WHERE id=1;",
     )?;
     let invalid:bool=db.query_row(
         "SELECT EXISTS(SELECT 1 FROM archived_sessions s JOIN main.turns t ON t.id=s.seen
             WHERE t.profile<>s.profile OR t.project<>s.project OR t.identity<>s.identity OR t.state<>'done')
-         OR (SELECT COUNT(*) FROM main.turns)<>(SELECT COUNT(*) FROM legacy.turns)",
+         OR (SELECT COUNT(*) FROM main.turns WHERE project LIKE 'legacy:%')<>(SELECT COUNT(*) FROM legacy.turns)",
         [],|r|r.get(0))?;
     if invalid {
         return Err(Failure("Нарушена связь ходов и сессий. Импорт отменён."));

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
 import { until, useWorkspace } from './state/workspace'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false), Channel: class {} }))
 
 function seed(): Snapshot {
   return {
@@ -81,13 +81,49 @@ describe('Workspace', () => {
     ])
     const user = userEvent.setup()
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: /История чата/ }))
+    await user.click(await screen.findByRole('button', { name: /^Чат/ }))
     await screen.findByText('Только Atlas')
     expect(invoke).toHaveBeenLastCalledWith('history', { project: 'atlas' })
     await user.click(screen.getByRole('button', { name: 'Forma' }))
     await waitFor(() => expect(screen.queryByText('Только Atlas')).toBeNull())
     expect(screen.getByText('История пока пуста')).toBeDefined()
   })
+})
+
+it('shows remaining quota, streams a reply and drops shared context when switching profiles', async () => {
+  const user = userEvent.setup()
+  vi.mocked(isTauri).mockReturnValue(true)
+  const state = seed()
+  state.projects[0]!.note = 'Private note'
+  let resolve!: () => void
+  const pending = new Promise<void>(done => { resolve = done })
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      ready: true, identity: args.profile, user: 'user-' + args.profile, space: '', plan: 'Pro',
+      windows: [{ label: 'Неделя', left: 67, reset: null }], seen: {},
+    }
+    if (cmd === 'send_message') {
+      args.stream.onmessage('partial')
+      return pending
+    }
+    if (cmd === 'cancel_turn') resolve()
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findAllByText('67%')
+  await user.click(screen.getByRole('button', { name: 'Чат' }))
+  await user.click(screen.getByRole('button', { name: 'Заметка' }))
+  expect(screen.getByDisplayValue('Private note')).toBeDefined()
+  await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
+  expect(screen.queryByDisplayValue('Private note')).toBeNull()
+  await user.type(screen.getByLabelText('Сообщение'), 'hello{Enter}')
+  await screen.findByText('partial')
+  expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
+    request: expect.objectContaining({ profile: 'b', identity: 'b', context: '', text: 'hello', project: 'atlas' }),
+  }))
+  await user.click(screen.getByRole('button', { name: 'Остановить' }))
+  await screen.findByRole('button', { name: 'Отправить' })
+  expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
 })
 
 it('counts local calendar days across a year boundary', () => {

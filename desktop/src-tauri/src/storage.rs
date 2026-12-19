@@ -17,7 +17,12 @@ fn require(changed: usize) -> Result<()> {
     }
 }
 
-fn permitted(db: &Connection, project: &str, profile: &str, check_pool: bool) -> Result<bool> {
+pub(crate) fn permitted(
+    db: &Connection,
+    project: &str,
+    profile: &str,
+    check_pool: bool,
+) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM projects p JOIN profiles f ON f.id=?2 WHERE p.id=?1
          AND (f.enabled=1 OR ?3=0) AND (p.restricted=0 OR EXISTS(
@@ -163,15 +168,20 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
 }
 
 impl Store {
-    fn open(&self) -> Result<Connection> {
+    pub(crate) fn open(&self) -> Result<Connection> {
         let mut db = Connection::open(&self.file)?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000;",
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-            0 => tx.execute_batch(include_str!("../migrations/001_workspace.sql"))?,
-            1 => (),
+            v @ 0..=1 => {
+                if v == 0 {
+                    tx.execute_batch(include_str!("../migrations/001_workspace.sql"))?;
+                }
+                tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
+            }
+            2 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Пульта.",
