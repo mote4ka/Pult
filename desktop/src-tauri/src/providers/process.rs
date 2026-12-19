@@ -133,7 +133,7 @@ impl Config {
     }
 
     pub async fn sign_in(&self) -> Result<()> {
-        let failure =
+        const LOGIN_FAILED: Failure =
             Failure("Вход не завершён. Проверьте статус или используйте команду в терминале.");
         // The CLI owns the browser flow. Its output can contain private login URLs.
         let mut child = self
@@ -143,10 +143,10 @@ impl Config {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| failure)?;
+            .map_err(|_| LOGIN_FAILED)?;
         match tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await {
             Ok(Ok(status)) if status.success() => Ok(()),
-            Ok(_) => Err(failure),
+            Ok(_) => Err(LOGIN_FAILED),
             Err(_) => {
                 let _ = child.kill().await;
                 Err(Failure(
