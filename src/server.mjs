@@ -7,6 +7,7 @@ import { Chat, describe } from './chat.mjs'
 import { check, dataRoot, Problem } from './process.mjs'
 
 const assets=new Map([['/','index.html','text/html'],['/app.js','app.js','text/javascript'],
+  ['/router.js','router.js','text/javascript'],
   ['/app.css','app.css','text/css']].map(([path,name,type])=>[path,{type,body:readFileSync(new URL('../public/'+name,import.meta.url))}]))
 
 async function body(req) {

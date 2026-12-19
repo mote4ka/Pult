@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { check, Problem, loginCommand } from './process.mjs'
 import { localProfiles, runOllama } from './ollama.mjs'
+import { routeLocal } from '../public/router.js'
 import { runCLI } from './cli.mjs'
 
 const label = value => {
@@ -145,16 +146,31 @@ export class Chat {
     check(id && this.active?.id===id,'Запрос уже завершён.')
     this.active.controller.abort()
   }
-  async send({project,profile,identity,text,context='',revision,operation},emit) {
+  autoTarget(project,text,context) {
+    const profiles=Array.from(localProfiles.keys(),id=>{
+      const p=this.profile(id), status=this.status.get(id)
+      const seen=status?.ready && this.binding(project,id,status.identity)?.seen
+      return {...p,...status,seen}
+    })
+    const last=this.query('SELECT id,profile,state FROM turns WHERE project=? ORDER BY id DESC LIMIT 1').get(project)
+    const {target,reason}=routeLocal(text,context,profiles,last)
+    check(target,reason)
+    return target.id
+  }
+  async send({project,profile,target,identity,text,context='',revision,operation},emit) {
     this.idle()
     check(typeof operation==='string' && /^[a-f0-9-]{36}$/.test(operation),'Не указан номер операции.')
+    check(this.project(project).revision===revision,'Разговор изменился. Обновите страницу перед отправкой.')
+    check(typeof text==='string' && text.trim() && text.length<=32000,'Введите сообщение до 32 000 знаков.')
+    check(typeof context==='string' && context.length<=24000,'Сократите контекст до 24 000 знаков.')
+    if (profile==='auto') {
+      profile=this.autoTarget(project,text,context)
+      check(profile===target,'Выбор модели изменился. Обновите статус и проверьте получателя.')
+    }
     const p=this.profile(profile)
     check(p.enabled,'Аккаунт выключен.')
     const s=this.status.get(profile)
     check(s?.ready && identity && s.identity===identity,'Проверьте вход и выберите аккаунт ещё раз.')
-    check(this.project(project).revision===revision,'Разговор изменился. Обновите страницу перед отправкой.')
-    check(typeof text==='string' && text.trim() && text.length<=32000,'Введите сообщение до 32 000 знаков.')
-    check(typeof context==='string' && context.length<=24000,'Сократите контекст до 24 000 знаков.')
     const session=this.binding(project,profile,identity)?.session
     const controller=new AbortController()
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(300000)])

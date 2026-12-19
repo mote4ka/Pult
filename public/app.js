@@ -1,3 +1,5 @@
+import { routeLocal } from './router.js'
+
 const $=id=>document.getElementById(id)
 const msg=$('message'), dialog=$('dialog')
 const paths={
@@ -7,6 +9,7 @@ const paths={
   paperclip:'M20 11l-9 9a5.6 5.6 0 01-8-8L13 2a4 4 0 016 6L9 18a2.1 2.1 0 01-3-3l9-9',
   shield:'M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM8 11l3 3 5-5',
   sliders:'M3 7h3m5 0h10M3 17h10m5 0h3M6 5h5v4H6zM13 15h5v4h-5z',
+  auto:'M4 5h4c4 0 4 14 8 14h4m-3-3 3 3-3 3M4 19h4c4 0 4-14 8-14h4m-3-3 3 3-3 3',
   ollama:'M5 4h14a2 2 0 012 2v10H3V6a2 2 0 012-2ZM2 20h20M8 9l2 2-2 2m5 0h3',
   codex:'M8 4h8l6 8-6 8H8l-6-8zM8 10l2 2-2 2m4 0h4',
   claude:'M12 2v20M2 12h20M5 5l14 14M5 19L19 5M3 8l18 8M3 16l18-8M8 3l8 18M16 3L8 21',
@@ -29,11 +32,19 @@ async function api(path,b) {
 let data, active, project=localStorage.getItem('project')||'first', operation, attached='', busyCheck=new Set()
 let targetId, targetIdentity, selectedKey='', pollTimer
 const drafts=new Map()
-const profile=id=>data.profiles.find(p=>p.id===id)
+const AUTO='auto'
+const routing=()=>routeLocal(msg.value,attached,data.profiles,data.turns.at(-1))
+const checkingLocal=()=>data.profiles.some(p=>local(p) && busyCheck.has(p.id))
+function autoProfile() {
+  const available=data.profiles.filter(p=>local(p) && p.enabled && p.ready && p.identity)
+  return {id:AUTO,provider:AUTO,name:'Авто',enabled:true,ready:available.length>0,seen:0,
+    reason:'Включите Fast или Coding',model:available.map(p=>p.name).join(' · ')}
+}
+const profile=id=>id===AUTO?autoProfile():data.profiles.find(p=>p.id===id)
 const current=()=>profile(active)
 const local=p=>p.provider==='ollama'
 const provider=p=>({codex:'Codex',claude:'Claude Code',ollama:'Ollama'})[p.provider]
-const checking=p=>local(p)?'Проверяю модель…':'Проверяю вход…'
+const checking=p=>p.id===AUTO?'Проверяю модели…':local(p)?'Проверяю модель…':'Проверяю вход…'
 const plan=p=>({prolite:'Pro Lite',promax:'Pro Max'}[p.plan] || (p.plan?p.plan[0].toUpperCase()+p.plan.slice(1):''))
 const identity=p=>p.model||[p.user,p.space].filter(Boolean).join(' · ')
 const label=p=>local(p)?'Ollama · локально':[provider(p),plan(p)].filter(Boolean).join(' · ')
@@ -53,7 +64,18 @@ function edit() {
   msg.style.height='auto'
   msg.style.height= Math.min(msg.scrollHeight,innerHeight*.25)+'px'
   const p=current()
-  $('send').disabled=!operation && (!msg.value.trim() || !p?.ready || !!data.busy || busyCheck.has(active))
+  const auto=active===AUTO
+  const waiting=auto?checkingLocal():busyCheck.has(active)
+  $('route').hidden=!auto
+  if(auto && !operation) {
+    const {target,reason}=routing()
+    const hasInput=!!(msg.value.trim() || attached)
+    const title=waiting?checking(p):!target?reason:hasInput?target.name:'Автовыбор'
+    const hint=!target || waiting?'':hasInput?reason:'Только локальные модели'
+    $('route').innerHTML='<b>'+esc(title)+'</b>'+esc(hint)+(!target && !waiting?btn('auto-setup','Настроить','link'):'')
+    $('recipient').textContent=target && !waiting && msg.value.trim()?'Авто → '+target.name:'Авто · локально'
+  }
+  $('send').disabled=!operation && (!msg.value.trim() || !p?.ready || !!data.busy || waiting)
   $('send').innerHTML=icon(operation?'stop':'arrow')
   $('send').classList.toggle('stop',!!operation)
   $('send').title=operation?'Остановить ответ':'Отправить · Enter'
@@ -67,8 +89,8 @@ function compose() {
     attached=''
     selectedKey=key
   }
-  $('recipient').textContent=p.ready?[p.name,local(p)?'локально':plan(p)].filter(Boolean).join(' · '):p.name
-  msg.placeholder=p.enabled?'Сообщение для '+p.name+'…':'Аккаунт выключен'
+  if(p.id!==AUTO) $('recipient').textContent=p.ready?[p.name,local(p)?'локально':plan(p)].filter(Boolean).join(' · '):p.name
+  msg.placeholder=p.id===AUTO?'Задайте вопрос или вставьте код…':p.enabled?'Сообщение для '+p.name+'…':'Аккаунт выключен'
   $('attachment').innerHTML=attached?btn('context','Приложено · '+size(attached.length),'','','note')+mini('detach','Убрать контекст','close'):''
   $('attach').disabled=!!operation || !p.ready
   msg.disabled=!!operation || !p.enabled
@@ -86,11 +108,11 @@ function renderNav() {
   $('projects').innerHTML=data.projects.map(x=>`<button data-act="project" data-id="${x.id}" class="${x.id===project?'selected':''}">${icon('folder')}<span class="truncate">${esc(x.name)}</span></button>`).join('')
   const row=x=>`<button class="${p.id===x.id?'selected':''}" data-act="pick" data-id="${x.id}" title="${esc(x.ready?identity(x):info(x))}">${avatar(x)}${stack(x.name,info(x))}${dot(x)}</button>`
   $('profiles').innerHTML=data.profiles.filter(x=>!local(x)).map(row).join('')+
-    '<div class="section">Локальные модели</div>'+data.profiles.filter(local).map(row).join('')
+    '<div class="section">Локальные модели</div>'+row(autoProfile())+data.profiles.filter(local).map(row).join('')
   $('target').innerHTML=`<button class="account plain" data-act="accounts">${avatar(p)}${stack(p.name,identity(p)||info(p))}${icon('down')}</button><div class="spacer"></div>`+
-    (p.ready?`<small class="optional">${esc(label(p))} · ${p.seen?'Сессия сохранена':'Новая сессия'}</small>`+(p.windows||[]).map(quota).join(''):p.login?btn('login','Войти','',p.id):'')+
+    (p.id===AUTO?btn('auto-setup','Настроить','plain'):p.ready?`<small class="optional">${esc(label(p))} · ${p.seen?'Сессия сохранена':'Новая сессия'}</small>`+(p.windows||[]).map(quota).join(''):p.login?btn('login','Войти','',p.id):'')+
     mini('refresh','Обновить статус','refresh',p.id)
-  $('target').querySelector('.mini').disabled=busyCheck.has(p.id) || !p.enabled
+  $('target').querySelector('.mini').disabled=p.id===AUTO?checkingLocal():busyCheck.has(p.id) || !p.enabled
   compose()
 }
 const drawing=`<svg viewBox="0 0 148 76" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -104,6 +126,9 @@ const drawing=`<svg viewBox="0 0 148 76" fill="none" stroke-linecap="round" stro
 </svg>`
 function empty() {
   const p=current(), waiting=busyCheck.has(active)
+  if(active===AUTO) return `<div class="empty">${drawing}<h2>${p.ready?'Что нужно сделать?':'Подключите Ollama'}</h2>
+    <p>Fast отвечает на короткие вопросы. Coding помогает с кодом и сложными задачами. Выбор появится над сообщением. У каждой модели своя история.</p>
+    <div class="line">${btn('auto-setup',p.ready?'Настроить модели':'Выбрать модели',p.ready?'':'primary')}</div></div>`
   const title=waiting?checking(p):p.ready?'С чего начнём?':!p.enabled?'Аккаунт выключен':p.login?'Подключите '+provider(p):'Проверьте подключение'
   const hint=waiting?'Подключаю локальный клиент.':p.ready && local(p)?'Ответит '+p.model+' на этом компьютере. Модель видит до 8 последних пар сообщений своей сессии.':p.ready?'История останется в проекте. При смене аккаунта вы сами выберете, что увидит следующий собеседник.':!p.enabled?'Верните аккаунт в пул или выберите другой.':p.login?'Войдите через официальный клиент. Пароль и ключи в Пульте не нужны.':p.reason
   const actions=waiting?'':p.ready?btn('note',data.project.note?'Заметка проекта':'Добавить заметку','','','note')+btn('about','Как устроен чат','plain'):
@@ -158,6 +183,21 @@ function accounts() {
   }).join('')+`<div class="actions">${btn('refresh-all','Обновить','plain','','refresh')}<span class="spacer"></span>${btn('new-profile','Добавить аккаунт','primary','','plus')}</div>`)
   dialog.dataset.mode='accounts'
 }
+function autoSetup() {
+  const models=data.profiles.filter(local)
+  const rows=models.map(p=>`<div class="account">${avatar(p)}${stack(p.name,p.model)}
+    <button class="toggle" role="switch" aria-label="${esc(p.name)} в пуле" aria-checked="${!!p.enabled}" data-act="auto-toggle" data-id="${p.id}"></button></div>
+    ${p.enabled && !p.ready?'<p class="warn">'+esc(info(p))+'</p>':''}`).join('')
+  modal('Авто · Ollama',`<p>Выберите локальные модели для пула. Если доступна одна, все вопросы получит она. При сбое Пульт не повторит отправку автоматически.</p>
+    ${rows}<p>Чтобы скачать недостающие модели, запустите Ollama и выполните нужную команду в терминале.</p>
+    <pre>${models.map(p=>'ollama pull '+esc(p.model)).join('\n')}</pre>
+    <div class="actions">${btn('auto-refresh','Проверить','plain','','refresh')}${btn('close','Готово','primary')}</div>`)
+  dialog.dataset.mode='auto'
+}
+async function refreshLocal() {
+  await Promise.all(data.profiles.filter(p=>local(p) && p.enabled).map(p=>refresh(p.id)))
+  if(dialog.open && dialog.dataset.mode==='auto') autoSetup()
+}
 function localSetup(p) {
   modal('Ollama · '+p.name,`<p>${p.id==='ollama-fast'?'Для коротких вопросов и учёбы.':'Для задач с кодом.'} Модель работает на этом компьютере без API-ключа.</p>
     <p>Запустите Ollama. Если модели ещё нет, выполните в терминале команду для загрузки.</p>
@@ -181,7 +221,7 @@ function context(p,reset=false) {
   targetId=p.id
   targetIdentity=p.identity
   const txt=(!switching && !reset && attached) || excerpt(target) || data.project.note
-  const subtitle=local(p)?(reset?'Пульт начнёт новую локальную сессию.':target.seen?'Модель получит до 8 последних пар своей сессии. Ниже можно добавить другие реплики.':'Модель получит только вопрос и выбранный фрагмент.'):
+  const subtitle=p.id===AUTO?'Пульт выберет Fast или Coding по вопросу и фрагменту. Перед отправкой вы подтвердите получателя.':local(p)?(reset?'Пульт начнёт новую локальную сессию.':target.seen?'Модель получит до 8 последних пар своей сессии. Ниже можно добавить другие реплики.':'Модель получит только вопрос и выбранный фрагмент.'):
     reset?'Прежняя сессия останется в CLI. Пульт начнёт новую при отправке.':
     target.seen?'Пульт продолжит сессию этого аккаунта. Ниже только новые реплики после его последнего ответа.':'Пульт создаст отдельную сессию при первой отправке.'
   modal(reset?'Начать новую сессию':switching?'Сменить аккаунт':'Контекст сообщения',`<div class="account">${avatar(p)}${stack(p.name,identity(p)||label(p))}</div>
@@ -211,6 +251,12 @@ function activate(p,txt='') {
   msg.focus()
 }
 function pick(p) {
+  if(p.id===AUTO) {
+    if(active!==AUTO) activate(p)
+    if(!p.ready) autoSetup()
+    else msg.focus()
+    return
+  }
   if(local(p) && !p.ready) return localSetup(p)
   if(!p.enabled) return accounts()
   if(!p.ready) return p.login?login(p):accounts()
@@ -230,12 +276,22 @@ async function refresh(id) {
   if(prev && current().identity!==prev) show('Подключение изменилось. Проверьте получателя и контекст.')
   if(dialog.open && dialog.dataset.mode==='accounts') accounts()
 }
-async function send() {
+async function send(approval) {
   if(operation) {await api('stop',{operation}); return}
   if($('send').disabled) return
-  const p=current(), text=msg.value, context=attached
+  const text=msg.value, context=attached
+  const p=active===AUTO?routing().target:current()
+  if(!p?.ready) return show('Проверьте доступность модели.')
+  if(active===AUTO && context && approval!==keyOf(p)) {
+    modal('Подтвердите получателя',`<div class="account">${avatar(p)}${stack(p.name,p.model)}</div>
+      <p>Вместе с вопросом модель получит этот фрагмент и историю своей сессии.</p>
+      <pre>${esc(context)}</pre>
+      <div class="actions">${btn('close','Отмена','plain')}${btn('send-confirmed','Отправить в '+p.name,'primary',keyOf(p))}</div>`)
+    return
+  }
   operation=crypto.randomUUID()
   const b={project,profile:active,identity:p.identity,revision:data.project.revision,operation,text,context}
+  if(active===AUTO) b.target=p.id
   show(checking(p))
   compose()
   let started=false, result=false, problem
@@ -283,7 +339,7 @@ async function send() {
       if(!started) {
         msg.value=text
         edit()
-        show(problem.message,'refresh-all','Обновить статус')
+        show(problem.message,active===AUTO?'auto-refresh':'refresh-all','Обновить статус')
       } else show('Прерванный ответ не войдёт в контекст. Сессия начнётся заново.','context','Выбрать контекст')
     } else {show();msg.focus()}
   }
@@ -330,6 +386,19 @@ async function action(a,id,el) {
       await reload(); accounts()
       if(!p.enabled) await refresh(id)
       break
+    case 'send-confirmed':dialog.close();return send(id)
+    case 'auto-setup':autoSetup();break
+    case 'auto-toggle':
+      el.disabled=true
+      dialog.dataset.mode='auto'
+      await api('pool',{profile:id,enabled:!p.enabled})
+      await reload()
+      if(!p.enabled) await refresh(id)
+      if(dialog.open && dialog.dataset.mode==='auto') autoSetup()
+      break
+    case 'auto-refresh':
+      if(dialog.open) dialog.dataset.mode='auto'
+      show();await refreshLocal();break
     case 'local-setup':localSetup(p);break
     case 'connect-local':
       el.disabled=true
@@ -353,7 +422,7 @@ async function action(a,id,el) {
       else {login(profile(id));$('issue').textContent=profile(id).reason}
       break
     case 'refresh-all':show(); await Promise.all(data.profiles.filter(p=>p.enabled).map(p=>refresh(p.id)));break
-    case 'refresh':show();await refresh(id);break
+    case 'refresh':show();if(id===AUTO) await refreshLocal();else await refresh(id);break
     case 'pick':pick(p);break
     case 'more':context(p,true);break
     case 'note':
@@ -387,12 +456,13 @@ async function action(a,id,el) {
     }
     case 'reuse': {
       const t=data.turns.find(x=>x.id===Number(id))
-      if(t.profile!==active) throw Error('Сначала выберите исходный профиль.')
+      if(t.profile!==active && !(active===AUTO && local(profile(t.profile)))) throw Error('Сначала выберите исходный профиль.')
       msg.value=t.text;edit();msg.focus();break
     }
     case 'about':
       modal('Данные и подписки',`<p>Пульт хранит текст чатов и заметки в локальной базе SQLite. Каждый аккаунт получает отдельную сессию для каждого проекта.</p>
       <p>При смене профиля проверьте фрагмент переписки. Он отправится вместе с вопросом. Внешние файлы и токены Пульт к нему не прикладывает.</p>
+      <p>Авто учитывает код, объём текста и количество шагов. Для короткого уточнения Пульт старается сохранить последнюю модель. Для ручного выбора нажмите Fast или Coding.</p>
       <p>Fast и Coding используют локальную Ollama. Пульт передаёт до 8 завершённых пар из той же сессии без старых вложений. При сбое другой профиль автоматически не подключается.</p>
       <p>Работают установленные Codex CLI и Claude Code. Запросы расходуют лимит плана. Если у провайдера включены дополнительные кредиты, возможны списания. Для Claude остаток здесь недоступен.</p>
       <p>Этап 0 · Личный локальный прототип. Чтобы начать заново, откройте управление пулом и нажмите «…» у текущего аккаунта.</p><div class="actions">${btn('quit','Остановить Пульт','plain')}<span class="spacer"></span>${btn('close','Понятно','primary')}</div>`);break
