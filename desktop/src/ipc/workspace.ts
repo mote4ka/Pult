@@ -19,7 +19,18 @@ export interface Project {
   pinned: string | null
   turns: number
 }
+export interface Conversation {
+  id: string
+  project: string
+  title: string
+  turns: number
+  pinned: boolean
+  archived: boolean
+  model: string | null
+  effort: string | null
+}
 export interface Snapshot {
+  chats: Conversation[]
   revision: number
   sourceAvailable: boolean
   imported: boolean
@@ -35,8 +46,15 @@ export interface Turn {
   error: string
   state: 'done' | 'stopped' | 'failed'
   created: number
+  model: string | null
+  effort: string | null
 }
 export type Change =
+  | { type: 'createChat', project: string }
+  | { type: 'renameChat', id: string, name: string }
+  | { type: 'pinChat', id: string, pinned: boolean }
+  | { type: 'archiveChat', id: string, archived: boolean }
+  | { type: 'setModel', id: string, model: string, effort: string | null }
   | { type: 'createProject', name: string }
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
   | { type: 'createProfile', name: string, provider: Provider }
@@ -50,7 +68,7 @@ export type Change =
 export const workspace = () => invoke<Snapshot>('workspace')
 export const update = (revision: number, change: Change) =>
   invoke<Snapshot>('apply_change', { revision, change })
-export const history = (project: string) => invoke<Turn[]>('history', { project })
+export const history = (chat: string) => invoke<Turn[]>('history', { chat })
 
 export const describe = (e: unknown) =>
   typeof e === 'string' ? e : 'Не удалось открыть хранилище. Запустите приложение через Tauri.'

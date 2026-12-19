@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownToLine, CalendarDays, Check, ChevronRight, CircleHelp, Database, FileText,
-  Folder, FolderLock, MessageSquare, Layers3, LockKeyhole, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react'
+import { CalendarDays, ChevronRight, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
 import { Chat } from './features/Chat'
 import { Usage, useAccounts } from './features/Usage'
@@ -55,13 +55,20 @@ function Account({ p, project, open, now, status, remember }: {
 }
 
 export default function App() {
-  const { data, projectId, select, load, busy, error, clearError } = useWorkspace()
+  const { data, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const { accounts, update, refresh: refreshUsage } = useAccounts(data?.profiles)
   const routing = useRouting(accounts, update)
   const [sending, setSending] = useState(false)
   const [dialog, openDialog] = useState<Dialog | null>(null)
-  const [tab, setTab] = useState<'pool' | 'chat'>('pool')
+  const [pool, setPool] = useState(false)
+  const [collapsed, collapse] = useState(false)
+  const [searching, showSearch] = useState(false)
+  const [theme, setTheme] = useState(savedTheme)
   const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('theme', theme)
+  }, [theme])
   useEffect(() => {
     void load()
     const refresh = () => setNow(new Date())
@@ -69,8 +76,28 @@ export default function App() {
     window.addEventListener('focus', refresh)
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh) }
   }, [load])
-  const open = (model: Dialog | null) => { clearError(); openDialog(model) }
+  const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
+  async function create(id: string) {
+    if (await save({ type: 'createChat', project: id })) {
+      showSearch(false)
+      setPool(false)
+    }
+  }
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (sending || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
+      if (e.code === 'KeyK') {
+        e.preventDefault()
+        collapse(false)
+        showSearch(true)
+        document.getElementById('chat-search')?.focus()
+      }
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
   if (!data || !project) return <div className="empty h-screen">
     <img src={mark} width={44} alt="" /><h2>Пульт</h2>
     <p>{error || 'Открываю проекты…'}</p>
@@ -78,63 +105,34 @@ export default function App() {
   </div>
 
   const profiles = data.profiles
+  const list = data.chats.filter(c => c.project === project.id && !c.archived)
+  const chat = list.find(c => c.id === chatId) ?? list[0]
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
-  const dates = profiles.filter(p => p.enabled && p.eventDate)
-    .sort((a,b) => a.eventDate!.localeCompare(b.eventDate!)).slice(0, 2)
   const importReady = data.sourceAvailable && !data.imported
-  return <div className="layout">
-    <aside inert={sending || busy}>
-      <div className="brand flex items-center gap-3"><img src={mark} alt="" width={34} height={34} />Пульт</div>
-      <div className="caption flex items-center justify-between">Проекты
-        <button className="icon" title="Новый проект" aria-label="Новый проект" onClick={() => open({ kind: 'newProject' })}><Plus /></button>
-      </div>
-      <nav className="projects" aria-label="Проекты">
-        {data.projects.map(p => <button key={p.id} className="plain" aria-current={p.id === project.id ? 'page' : undefined}
-          onClick={() => select(p.id)} title={p.id.startsWith('legacy:') ? p.name + ' · Этап 0' : p.name}>
-          {p.restricted ? <FolderLock /> : <Folder />}
-          <span className="truncate">{p.name}</span>
-          {p.id.startsWith('legacy:') && <ArrowDownToLine className="ml-auto" aria-label="Из прототипа" />}
-        </button>)}
-      </nav>
-      {dates.length > 0 && <section className="upcoming">
-        <h3 className="caption">Ближайшие даты</h3>
-        {dates.map(p => <button className="plain" key={p.id} onClick={() => open({ kind: 'subscription', profile: p })}>
-          <CalendarDays /><span className="min-w-0"><span className="block truncate">{p.name}</span>
-            <small>{until(p.eventDate!, now)} · {eventLabel(p).toLowerCase()}</small></span></button>)}
-      </section>}
-      <div className="foot mt-auto">
-        <button className="plain" disabled={data.imported} onClick={() => open({ kind: 'import' })}>
-          {data.imported ? <Check /> : <ArrowDownToLine />}{data.imported ? 'История перенесена' : 'Импорт истории'}
+  return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
+    {!collapsed && <Sidebar {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+      locked={sending || busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
+    <main className={pool ? 'pool-page' : 'chat-page'}>
+      <header inert={sending || busy} className="topline">
+        {collapsed && <button className="icon" title="Открыть панель" aria-label="Открыть панель" onClick={() => collapse(false)}><PanelLeftOpen /></button>}
+        <button className="plain location" title="Переименовать проект" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}>
+          <span className="truncate">{project.name}</span><Pencil />
         </button>
-        <button className="plain" onClick={() => open({ kind: 'about' })}><CircleHelp />О приложении</button>
-        <div className="local flex items-center gap-2"><Database />Локальная база <span className="ml-auto">0.4.0</span></div>
-      </div>
-    </aside>
-    <main className={tab === 'chat' ? 'chat-page' : ''}>
-      <header inert={sending || busy} className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <small className="crumb flex items-center gap-2"><Layers3 />Проекты<ChevronRight />Рабочая область</small>
-          <div className="flex items-center gap-2">
-            <h1 className="truncate" title={project.name}>{project.name}</h1>
-            <button className="icon" title="Изменить название" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}><Pencil /></button>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => open({ kind: 'access' })}><ShieldCheck />Доступ</button>
-          <button className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
+        {!pool && chat && <><ChevronRight /><span className="truncate chat-title">{titleOf(chat)}</span></>}
+        <div className="ml-auto flex items-center gap-1">
+          {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />Чат</button>}
+          <button className="icon" title="Заметка проекта" aria-label="Заметка проекта" onClick={() => open({kind:'note'})}><FileText /></button>
+          <button className="icon" aria-label="Доступ" title="Доступ" onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
+          <button className="icon" aria-label="Обновить список" title="Обновить список" onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
+          {!pool && <button className="icon" aria-label="Создать чат" title="Новый чат" onClick={() => void create(project.id)}><SquarePen /></button>}
         </div>
       </header>
-      <div inert={sending || busy} className="tabs flex items-center gap-6">
-        <button aria-pressed={tab === 'pool'} onClick={() => setTab('pool')}><Users />Аккаунты <span>{profiles.length}</span></button>
-        <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}><MessageSquare />Чат {project.turns > 0 && <span>{project.turns}</span>}</button>
-        <button className="icon ml-auto" aria-label="Обновить список" title="Обновить список" disabled={busy} onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
-      </div>
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {tab === 'pool' ? <>
+      {pool ? <>
         <div className="summary flex items-center justify-between gap-3">
-          <h2>Пул аккаунтов</h2>
-          <small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small>
+          <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>
+          <button className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
         </div>
         {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
         <section aria-label="Профили">
@@ -149,7 +147,8 @@ export default function App() {
           </div>
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
-      </> : <Chat routing={routing} accounts={accounts} refresh={refreshUsage} active={sending} setActive={setSending} key={project.id} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} />}
+      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} active={sending} setActive={setSending} key={chat.id} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+        <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {dialog && <Dialogs model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>

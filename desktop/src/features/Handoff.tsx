@@ -6,7 +6,7 @@ import { Usage } from './Usage'
 import type { Status } from './Usage'
 
 type Props = {
-  project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
+  chatId: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
   accept: (context: string, fresh: boolean, pin: boolean) => Promise<void>,
 }
@@ -14,10 +14,10 @@ type Props = {
 const pair = (row: Turn) => `Вы: ${row.text}\nОтвет: ${row.answer}`
 const max = 24000
 
-export function Handoff({ project, target, status, rows, switching, startFresh, close, accept }: Props) {
+export function Handoff({ chatId, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy, error } = useWorkspace()
-  const seen = status.seen[project.id] ?? 0
+  const seen = status.seen[chatId] ?? 0
   const completed = rows.filter(t => t.state === 'done')
   function recent(fresh: boolean) {
     const ids: number[] = []
@@ -75,11 +75,11 @@ export function Handoff({ project, target, status, rows, switching, startFresh, 
             <span className="truncate">{t.text}</span>{t.id > seen && <small>Новое</small>}
           </label>)}
         </div>
-        <textarea aria-label="Предпросмотр контекста" rows={4} value={preview}
-          placeholder="Можно перейти без вложения" onChange={e => edit(e.target.value)} />
-        <small className={over ? 'warning' : ''}>{preview.length} / {max} · Текст уйдёт только со следующим сообщением.</small>
-        {edited !== null && <small className="block">Изменение набора реплик заменит ваши правки.</small>}
       </>}
+      <textarea aria-label="Предпросмотр контекста" rows={4} value={preview}
+        placeholder="Добавьте контекст или оставьте поле пустым" onChange={e => edit(e.target.value)} />
+      <small className={over ? 'warning' : ''}>{preview.length} / {max} · Текст уйдёт только со следующим сообщением.</small>
+      {edited !== null && !!(project.note || completed.length) && <small className="block">Изменение набора реплик заменит ваши правки.</small>}
     </fieldset>
     {error && <p role="alert" className="warning">{error}</p>}
     <div className="actions flex justify-end items-center gap-2 flex-wrap">

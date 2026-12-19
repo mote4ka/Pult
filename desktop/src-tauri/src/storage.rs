@@ -1,4 +1,6 @@
-use crate::domain::{label, Change, Failure, Profile, Project, Result, Snapshot, Turn};
+use crate::domain::{
+    label, Change, Conversation, Failure, Profile, Project, Result, Snapshot, Turn,
+};
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -65,13 +67,62 @@ fn unique_name(db: &Connection, change: &Change) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn create_chat(db: &Connection, project: &str, id: &str) -> Result<()> {
+    require(db.execute(
+        "INSERT INTO chats(id,project,updated,model,effort)
+        SELECT ?1,?2,?3,last_model,last_effort FROM workspace WHERE id=1",
+        params![id, project, now_millis()],
+    )?)
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
         Change::CreateProject { name } => {
+            let id = Uuid::new_v4().to_string();
             db.execute(
                 "INSERT INTO projects(id,name) VALUES (?1,?2)",
-                params![Uuid::new_v4().to_string(), label(&name)?],
+                params![id, label(&name)?],
+            )?;
+            create_chat(db, &id, &id)?;
+        }
+        Change::CreateChat { project } => create_chat(db, &project, &Uuid::new_v4().to_string())?,
+        Change::RenameChat { id, name } => require(db.execute(
+            "UPDATE chats SET title=?2 WHERE id=?1",
+            params![id, label(&name)?],
+        )?)?,
+        Change::PinChat { id, pinned } => require(db.execute(
+            "UPDATE chats SET pinned=?2 WHERE id=?1 AND archived=0",
+            params![id, pinned],
+        )?)?,
+        Change::ArchiveChat { id, archived } => require(db.execute(
+            "UPDATE chats SET archived=?2,pinned=0 WHERE id=?1",
+            params![id, archived],
+        )?)?,
+        Change::SetModel { id, model, effort } => {
+            if model.is_empty()
+                || model.len() > 200
+                || model.chars().any(char::is_control)
+                || effort.as_ref().is_some_and(|s| {
+                    s.is_empty() || s.len() > 32 || s.chars().any(char::is_control)
+                })
+            {
+                return Err(Failure("Проверьте модель и уровень рассуждения."));
+            }
+            require(db.execute(
+                "UPDATE chats SET model=?2,effort=?3 WHERE id=?1 AND archived=0",
+                params![id, model, effort],
+            )?)?;
+            db.execute(
+                "UPDATE workspace SET last_model=?1,last_effort=?2 WHERE id=1",
+                params![model, effort],
             )?;
         }
         Change::RenameProject { id, name } => {
@@ -181,20 +232,24 @@ impl Store {
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000;",
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        match version {
             v @ 0..=1 => {
                 if v == 0 {
                     tx.execute_batch(include_str!("../migrations/001_workspace.sql"))?;
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2 => (),
+            2 | 3 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Пульта.",
                 ))
             }
         };
+        if version < 3 {
+            tx.execute_batch(include_str!("../migrations/003_conversations.sql"))?;
+        }
         tx.commit()?;
         Ok(db)
     }
@@ -243,7 +298,27 @@ impl Store {
                 .query_map([&p.id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
         }
+        let chats = db
+            .prepare(
+                "SELECT id, project, title, pinned, archived, model, effort,
+                (SELECT count(*) FROM turns WHERE chat=c.id) AS turns
+             FROM chats c ORDER BY updated DESC, rowid DESC",
+            )?
+            .query_map([], |r| {
+                Ok(Conversation {
+                    id: r.get("id")?,
+                    project: r.get("project")?,
+                    title: r.get("title")?,
+                    pinned: r.get("pinned")?,
+                    archived: r.get("archived")?,
+                    model: r.get("model")?,
+                    effort: r.get("effort")?,
+                    turns: r.get("turns")?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
+            chats,
             revision,
             imported,
             source_available: self.source.is_file(),
@@ -252,11 +327,28 @@ impl Store {
         })
     }
 
-    pub fn history(&self, project: &str) -> Result<Vec<Turn>> {
+    pub fn history(&self, chat: &str) -> Result<Vec<Turn>> {
         let db = self.open()?;
-        let turns=db.prepare("SELECT id,profile,text,context,answer,state,error,created FROM turns WHERE project=?1 ORDER BY id")?
-            .query_map([project], |r|Ok(Turn{id:r.get(0)?,profile:r.get(1)?,text:r.get(2)?,context:r.get(3)?,answer:r.get(4)?,state:r.get(5)?,error:r.get(6)?,created:r.get(7)?}))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let turns = db
+            .prepare(
+                "SELECT id, profile, text, context, answer, state, error, created, model, effort
+             FROM turns WHERE chat=?1 ORDER BY id",
+            )?
+            .query_map([chat], |r| {
+                Ok(Turn {
+                    id: r.get("id")?,
+                    profile: r.get("profile")?,
+                    text: r.get("text")?,
+                    context: r.get("context")?,
+                    answer: r.get("answer")?,
+                    state: r.get("state")?,
+                    error: r.get("error")?,
+                    created: r.get("created")?,
+                    model: r.get("model")?,
+                    effort: r.get("effort")?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(turns)
     }
 }

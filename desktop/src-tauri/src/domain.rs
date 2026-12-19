@@ -41,7 +41,20 @@ pub struct Snapshot {
     pub imported: bool,
     pub source_available: bool,
     pub projects: Vec<Project>,
+    pub chats: Vec<Conversation>,
     pub profiles: Vec<Profile>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Conversation {
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    pub turns: i64,
+    pub pinned: bool,
+    pub archived: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -54,11 +67,33 @@ pub struct Turn {
     pub state: String,
     pub error: String,
     pub created: i64,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
+    CreateChat {
+        project: String,
+    },
+    RenameChat {
+        id: String,
+        name: String,
+    },
+    PinChat {
+        id: String,
+        pinned: bool,
+    },
+    ArchiveChat {
+        id: String,
+        archived: bool,
+    },
+    SetModel {
+        id: String,
+        model: String,
+        effort: Option<String>,
+    },
     CreateProject {
         name: String,
     },

@@ -3,7 +3,15 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
 
+export interface Model {
+  id: string
+  label: string
+  default: boolean
+  efforts: string[]
+  preferred: string | null
+}
 export interface Status {
+  models: Model[]
   identity: string
   plan: string
   version: string
@@ -35,7 +43,7 @@ export function useAccounts(profiles: Profile[] | undefined) {
           if (current) setAccounts(prev => ({ ...prev, [profile]: status }))
         } catch (e) {
           const offline: Status = {
-            identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
+            models: [], identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
             reason: describe(e), checkedAt: 0, login: null, seen: {},
           }
           if (current) setAccounts(prev => ({ ...prev, [profile]: offline }))

@@ -15,7 +15,6 @@ const OPTIONS: &[&str] = &[
     "web_search=\"disabled\"",
     "mcp_servers={}",
     "analytics.enabled=false",
-    "model_reasoning_effort=\"low\"",
     "service_tier=\"default\"",
 ];
 const PROTOCOL: Failure =
@@ -137,6 +136,58 @@ async fn rpc(pipe: &mut Pipe, id: u32, method: &str, params: Value, err: Failure
     }
 }
 
+pub(super) fn model_list(page: &Value) -> Vec<Model> {
+    page["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["hidden"] != true)
+        .filter_map(|row| {
+            let id = row["model"].as_str().filter(|s| !s.is_empty())?;
+            let efforts: Vec<String> = row["supportedReasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e["reasoningEffort"].as_str().map(str::to_owned))
+                .collect();
+            let preferred = row["defaultReasoningEffort"]
+                .as_str()
+                .map(str::to_owned)
+                .filter(|s| efforts.contains(s))
+                .or_else(|| efforts.first().cloned());
+            Some(Model {
+                id: id.into(),
+                label: row["displayName"].as_str().unwrap_or(id).into(),
+                default: row["isDefault"] == true,
+                efforts,
+                preferred,
+            })
+        })
+        .collect()
+}
+
+async fn models(pipe: &mut Pipe) -> Result<Vec<Model>> {
+    let mut list = Vec::new();
+    let mut cursor = Value::Null;
+    for id in 10..42 {
+        let page = rpc(
+            pipe,
+            id,
+            "model/list",
+            json!({"limit":100,"includeHidden":false,"cursor":cursor}),
+            PROTOCOL,
+        )
+        .await?;
+        list.extend(model_list(&page));
+        let next = &page["nextCursor"];
+        if !next.is_string() || next == &cursor {
+            break;
+        }
+        cursor = next.clone();
+    }
+    Ok(list)
+}
+
 pub(super) async fn connect(
     config: &Config,
     servers: &[String],
@@ -223,6 +274,14 @@ pub(super) async fn connect(
     } else {
         Account::blocked(BILLING)
     };
+    if status.ready {
+        status.models = models(&mut pipe).await.unwrap_or_default();
+        if status.models.is_empty() {
+            status.ready = false;
+            status.reason =
+                "Codex не вернул список моделей. Обновите CLI и повторите проверку.".into();
+        }
+    }
     status.servers = names;
     Ok((Some(pipe), status))
 }
@@ -232,10 +291,12 @@ pub(super) async fn chat(
     config: &Config,
     session: Option<&str>,
     prompt: &str,
+    generation: &Generation,
     interrupt: &mut Option<Value>,
     delta: &mut (impl FnMut(&str) -> Result<()> + Send),
 ) -> Result<(String, String)> {
     let mut params = json!({"sandbox":"read-only","approvalPolicy":"on-request","cwd":config.cwd,"modelProvider":"openai","developerInstructions":process::RULES});
+    params["model"] = json!(generation.model);
     let result = if let Some(id) = session {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
@@ -250,6 +311,11 @@ pub(super) async fn chat(
     if session.is_some_and(|s| s != thread) {
         return Err(STALE);
     }
+    if result["model"] != generation.model {
+        return Err(Failure(
+            "Codex не подтвердил выбранную модель. Обновите список.",
+        ));
+    }
     if result["modelProvider"] != "openai"
         || result["sandbox"]["type"] != "readOnly"
         || result["sandbox"]["networkAccess"] == true
@@ -257,7 +323,7 @@ pub(super) async fn chat(
     {
         return Err(PROTOCOL);
     }
-    pipe.write(json!({"id":6,"method":"turn/start","params":{"threadId":thread,
+    pipe.write(json!({"id":6,"method":"turn/start","params":{"threadId":thread,"model":generation.model,"effort":generation.effort,
         "input":[{"type":"text","text":prompt}],"sandboxPolicy":{"type":"readOnly","networkAccess":false},
         "approvalPolicy":"on-request"}})).await?;
     let mut answer = String::new();

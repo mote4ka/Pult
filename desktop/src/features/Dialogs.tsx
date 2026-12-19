@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, SquareTerminal, X } from 'lucide-react'
-import type { Change, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
+import type { Change, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
 import { canUse, useWorkspace } from '../state/workspace'
 
 export function Avatar() {
@@ -8,10 +8,12 @@ export function Avatar() {
 }
 
 export type Dialog =
+  | { kind: 'renameChat', chat: Conversation }
   | { kind: 'newProject' | 'renameProject' | 'newProfile' | 'access' | 'note' | 'import' | 'about' }
   | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
 
 const titles = {
+  renameChat: 'Название чата',
   newProject: 'Новый проект', renameProject: 'Название проекта',
   newProfile: 'Новый профиль', renameProfile: 'Название профиля',
   pool: 'Выключить профиль?', access: 'Доступ к проекту',
@@ -25,7 +27,7 @@ export function Dialogs({ model, data, project, close }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy, error, save } = useWorkspace()
   const profile = 'profile' in model ? model.profile : undefined
-  const [name, setName] = useState(profile?.name ?? (model.kind === 'renameProject' ? project.name : ''))
+  const [name, setName] = useState(profile?.name ?? (model.kind === 'renameChat' ? model.chat.title : model.kind === 'renameProject' ? project.name : ''))
   const [restricted, restrict] = useState(project.restricted)
   const [allowed, allow] = useState(project.allowed)
   const [text, setText] = useState(project.note)
@@ -43,6 +45,7 @@ export function Dialogs({ model, data, project, close }: Props) {
   }
   function change(): Change | null {
     switch (model.kind) {
+      case 'renameChat': return { type: 'renameChat', id: model.chat.id, name }
       case 'newProject': return { type: 'createProject', name }
       case 'renameProject': return { type: 'renameProject', id: project.id, name }
       case 'newProfile': return { type: 'createProfile', provider: 'codex', name }
@@ -77,7 +80,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Создадим отдельную папку входа Codex CLI. После добавления откройте «Как войти» в списке аккаунтов.</p>
 
       </>}
-      {(kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
+      {(kind === 'renameChat' || kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
         <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
           placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
       {kind === 'newProject' && <p>По умолчанию доступны все включённые профили. Изменить это можно в разделе «Доступ».</p>}
@@ -118,7 +121,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.4.0</p>
+        <p>Пульт · 0.5.0</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

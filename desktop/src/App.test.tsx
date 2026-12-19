@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { Answer } from './features/Message'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
 import { until, useWorkspace } from './state/workspace'
@@ -15,6 +16,9 @@ function seed(): Snapshot {
       { id: 'a', name: 'Студия', provider: 'codex', enabled: true, eventKind: null, eventDate: null },
       { id: 'b', name: 'Личный', provider: 'codex', enabled: true, eventKind: null, eventDate: null },
     ],
+    chats: ['atlas','forma'].map(id => ({
+      id, project: id, title: '', pinned: false, archived: false, turns: 0, model: null, effort: null,
+    })),
     projects: [
       { id: 'atlas', name: 'Atlas', restricted: false, allowed: [], note: '', pinned: null, turns: 0 },
       { id: 'forma', name: 'Forma', restricted: true, allowed: ['a'], note: '', pinned: 'a', turns: 0 },
@@ -25,7 +29,8 @@ function seed(): Snapshot {
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(isTauri).mockReturnValue(false)
-  useWorkspace.setState({ data: null, busy: false, error: '', projectId: '' })
+  localStorage.clear()
+  useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
   vi.mocked(invoke).mockResolvedValueOnce(seed())
@@ -33,12 +38,104 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('restores the selected theme independently of the current chat', async () => {
+    const user = userEvent.setup()
+    const first = render(<App />)
+    expect(document.documentElement.dataset.theme).toBe('standard')
+    for (const [label, id] of [['Codex', 'codex'], ['Claude Code', 'claude']] as const) {
+      await user.click(await screen.findByRole('button', { name: 'Оформление' }))
+      await user.click(screen.getByRole('button', { name: label }))
+      expect(document.documentElement.dataset.theme).toBe(id)
+      expect(localStorage.getItem('theme')).toBe(id)
+    }
+    first.unmount()
+    vi.mocked(invoke).mockResolvedValueOnce(seed())
+    render(<App />)
+    await screen.findByText('Чем могу помочь?')
+    expect(document.documentElement.dataset.theme).toBe('claude')
+  })
+
+  it('opens a recent chat from another project and searches with a collapsed sidebar', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.chats[1]!.title = 'Проработка идеи'
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce(state)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Проработка идеи' }))
+    expect(useWorkspace.getState().projectId).toBe('forma')
+    expect(document.querySelectorAll('.thread.current')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Скрыть панель' }))
+    await user.keyboard('{Control>}k{/Control}')
+    const search = screen.getByRole('textbox', { name: 'Поиск чатов' })
+    expect(document.activeElement).toBe(search)
+    await user.type(search, 'atlas')
+    expect(screen.queryByRole('button', { name: 'Проработка идеи' })).toBeNull()
+    await user.click(screen.getByTitle('Atlas / Новый чат'))
+    expect(useWorkspace.getState().chatId).toBe('atlas')
+  })
+
+  it('keeps the active model, reasoning level and draft scoped to their chat', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.chats.push({ ...state.chats[0]!, id: 'sibling', title: 'Второй чат' })
+    const models = [
+      { id: 'one', label: 'One', default: true, efforts: ['low'], preferred: 'low' },
+      { id: 'two', label: 'Two', default: false, efforts: ['medium', 'high'], preferred: 'medium' },
+    ]
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return { models, ready: true, identity: args.profile, version: '1',
+        user: 'studio', plan: 'Pro', windows: [], seen: {} }
+      if (cmd === 'apply_change') {
+        const { type, id, model, effort } = args.change
+        if (type !== 'setModel' || id !== 'atlas') throw Error('Unexpected change')
+        state.chats = state.chats.map(c => c.id === id ? { ...c, model, effort } : c)
+        return { ...state }
+      }
+      throw Error('Unexpected IPC')
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByText('One')
+    await user.type(screen.getByLabelText('Сообщение'), 'черновик')
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByRole('button', { name: 'Two' }))
+    expect(invoke).toHaveBeenLastCalledWith('apply_change', {
+      revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
+    })
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByRole('button', { name: /Рассуждение/ }))
+    await user.click(screen.getByRole('button', { name: 'Высокий' }))
+    await user.click(screen.getAllByTitle('Atlas / Второй чат')[0]!)
+    expect(screen.getByText('One')).toBeDefined()
+    expect(screen.queryByDisplayValue('черновик')).toBeNull()
+    await user.click(screen.getByTitle('Atlas / Новый чат'))
+    expect(screen.getByText('Two')).toBeDefined()
+    expect(screen.getByText('Высокий')).toBeDefined()
+    expect(screen.getByDisplayValue('черновик')).toBeDefined()
+  })
+
+  it('formats answers and code without loading remote images or active content', async () => {
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText')
+    const { container } = render(<Answer text={[
+      '## Ответ', '', '**Список**', '', '```ts', 'const a = 1', '```', '',
+      '![пиксель](https://example.org/a.png) [клик](javascript:alert)', '<script>alert(1)</script>',
+    ].join('\n')} />)
+    expect(screen.getByRole('heading', { name: 'Ответ' })).toBeDefined()
+    expect(container.querySelector('img,script,a')).toBeNull()
+    expect(container.querySelector('strong')?.textContent).toBe('Список')
+    await user.click(screen.getByRole('button', { name: 'Копировать код' }))
+    expect(copy).toHaveBeenCalledWith('const a = 1\n')
+  })
+
   it('only offers allowed profiles and confirms pausing an existing pin', async () => {
     const user = userEvent.setup()
     const off = seed()
     off.profiles[0]!.enabled = false
     vi.mocked(invoke).mockResolvedValueOnce(off)
     render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
     await user.click(await screen.findByRole('button', { name: 'Forma' }))
     expect(screen.queryByRole('button', { name: 'Закрепить Личный' })).toBeNull()
     await user.click(screen.getByRole('switch', { name: 'Студия в пуле' }))
@@ -66,7 +163,7 @@ describe('Workspace', () => {
     const user = userEvent.setup()
     vi.mocked(invoke).mockRejectedValueOnce('Обновите список.')
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Добавить заметку' }))
+    await user.click(await screen.findByRole('button', { name: 'Заметка проекта' }))
     const field = screen.getByLabelText('Текст заметки') as HTMLTextAreaElement
     await user.type(field, 'Следующий шаг')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
@@ -76,18 +173,18 @@ describe('Workspace', () => {
 
   it('reads history for the selected project only', async () => {
     const state = seed()
-    state.projects[0]!.turns = 1
+    state.chats[0]!.turns = 1
     vi.mocked(invoke).mockReset().mockResolvedValueOnce(state).mockResolvedValueOnce([
       { id: 5, text: 'Тест', profile: 'a', context: '', answer: 'Только Atlas', state: 'done', created: 1 },
     ])
     const user = userEvent.setup()
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: /^Чат/ }))
+
     await screen.findByText('Только Atlas')
-    expect(invoke).toHaveBeenLastCalledWith('history', { project: 'atlas' })
+    expect(invoke).toHaveBeenLastCalledWith('history', { chat: 'atlas' })
     await user.click(screen.getByRole('button', { name: 'Forma' }))
     await waitFor(() => expect(screen.queryByText('Только Atlas')).toBeNull())
-    expect(screen.getByText('История пока пуста')).toBeDefined()
+    expect(screen.getByText('Чем могу помочь?')).toBeDefined()
   })
 })
 
@@ -101,10 +198,10 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
     if (cmd === 'workspace') return state
     if (cmd === 'inspect_profile') return {
-      ready: true, version: '1', identity: args.profile, user: 'user-' + args.profile, space: '', plan: 'Pro',
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, version: '1', identity: args.profile, user: 'user-' + args.profile, space: '', plan: 'Pro',
       windows: [{ label: 'Неделя', left: 67, reset: null }], seen: {},
     }
-    if (cmd === 'choose_profile') return [state, { ready: true, identity: args.choice.profile, user: 'user-b', plan: 'Pro', space: '', version: '1', windows: [], seen: {} }]
+    if (cmd === 'choose_profile') return [state, { models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, identity: args.choice.profile, user: 'user-b', plan: 'Pro', space: '', version: '1', windows: [], seen: {} }]
     if (cmd === 'send_message') {
       args.stream.onmessage('partial')
       return pending
@@ -113,9 +210,9 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   }) as typeof invoke)
   render(<App />)
   await screen.findAllByText('67%')
-  await user.click(screen.getByRole('button', { name: 'Чат' }))
+
   await user.click(screen.getByRole('button', { name: 'Контекст' }))
-  await user.click(screen.getByLabelText('Заметка проекта'))
+  await user.click(screen.getByRole('checkbox', { name: 'Заметка проекта' }))
   await user.click(screen.getByRole('button', { name: 'Применить' }))
   expect(screen.getByDisplayValue('Private note')).toBeDefined()
   await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
@@ -134,9 +231,9 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
 it('restores scoped drafts and only proposes completed turns newer than the target cursor', async () => {
   const user = userEvent.setup()
   const state = seed()
-  state.projects[0]!.turns = 3
+  state.chats[0]!.turns = 3
   const status = (id: string) => ({
-    ready: true, version: '1', identity: id, user: 'user-' + id, space: '', plan: 'Pro',
+    models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, version: '1', identity: id, user: 'user-' + id, space: '', plan: 'Pro',
     windows: [], seen: { atlas: id === 'a' ? 1 : 0 },
   })
   let reject = true
@@ -156,7 +253,7 @@ it('restores scoped drafts and only proposes completed turns newer than the targ
     throw new Error('Unexpected send')
   }) as typeof invoke)
   render(<App />)
-  await user.click(await screen.findByRole('button', { name: /^Чат/ }))
+
   await screen.findByText('handoff')
   const input = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
   const picker = screen.getByLabelText('Получатель') as HTMLSelectElement

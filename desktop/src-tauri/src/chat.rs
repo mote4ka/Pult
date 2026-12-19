@@ -1,6 +1,6 @@
 use crate::{
     domain::{Failure, Result, Snapshot},
-    providers::{now, Account, Client, Config},
+    providers::{Account, Client, Config, Generation},
     storage::{permitted, Store},
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -38,6 +38,8 @@ impl Runtime {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    chat: String,
+    generation: Generation,
     project: String,
     profile: String,
     identity: String,
@@ -97,9 +99,21 @@ impl Store {
             return Ok(());
         }
         status.seen = db
-            .prepare("SELECT project,seen FROM chat_sessions WHERE profile=?1 AND identity=?2")?
+            .prepare("SELECT chat,seen FROM chat_sessions WHERE profile=?1 AND identity=?2")?
             .query_map(params![id, status.identity], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        Ok(())
+    }
+
+    fn check_chat(&self, db: &rusqlite::Connection, r: &Request) -> Result<()> {
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1 AND project=?2 AND archived=0 AND
+              (model IS NULL OR (model=?3 AND effort IS ?4)))",
+            params![r.chat, r.project, r.generation.model, r.generation.effort],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(STALE);
+        }
         Ok(())
     }
 
@@ -108,13 +122,14 @@ impl Store {
         if !permitted(&db, &r.project, &r.profile, true)? {
             return Err(UNAVAILABLE);
         }
+        self.check_chat(&db, r)?;
         if r.fresh {
             return Ok(None);
         }
         Ok(db
             .query_row(
-                "SELECT session FROM chat_sessions WHERE project=?1 AND profile=?2 AND identity=?3",
-                params![r.project, r.profile, r.identity],
+                "SELECT session FROM chat_sessions WHERE chat=?1 AND profile=?2 AND identity=?3",
+                params![r.chat, r.profile, r.identity],
                 |row| row.get(0),
             )
             .optional()?)
@@ -145,16 +160,27 @@ impl Store {
         )? {
             return Err(Failure(DRIFT));
         }
+        self.check_chat(&tx, r)?;
+        let title = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let created = crate::storage::now_millis();
         tx.execute(
-            "INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created)
-            VALUES(?1,?2,?3,?4,?5,'','stopped','Запрос был прерван.',?6)",
+            "UPDATE chats SET updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
+             model=?4,effort=?5 WHERE id=?1",
+            params![r.chat, created, title, r.generation.model, r.generation.effort],
+        )?;
+        tx.execute(
+            "INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created,chat,model,effort)
+            VALUES(?1,?2,?3,?4,?5,'','stopped','Запрос был прерван.',?6,?7,?8,?9)",
             params![
                 r.project,
                 r.profile,
                 r.identity,
                 r.text,
                 r.context,
-                now() * 1000
+                created,
+                r.chat,
+                r.generation.model,
+                r.generation.effort
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -166,8 +192,8 @@ impl Store {
             return Err(Failure("Этот запрос уже был отправлен."));
         }
         tx.execute(
-            "DELETE FROM chat_sessions WHERE project=?1 AND profile=?2 AND identity=?3",
-            params![r.project, r.profile, r.identity],
+            "DELETE FROM chat_sessions WHERE chat=?1 AND profile=?2 AND identity=?3",
+            params![r.chat, r.profile, r.identity],
         )?;
         tx.commit()?;
         Ok(id)
@@ -178,7 +204,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
-                tx.execute("INSERT INTO chat_sessions SELECT project,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
+                tx.execute("INSERT INTO chat_sessions SELECT chat,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
                 ("done", answer.as_str(), "")
             }
             Err(e) => (
@@ -322,6 +348,7 @@ pub async fn send_message(
         .cloned()
         .ok_or(STALE)?;
     cached.authorize(&request.identity)?;
+    request.generation.check(&cached)?;
     if cached.version != request.version {
         return Err(VERSION);
     }
@@ -339,6 +366,7 @@ pub async fn send_message(
             })=>res.map_err(|_|EXPIRED)??,
         };
         client.status.authorize(&request.identity)?;
+        request.generation.check(&client.status)?;
         let id=state.begin(&request)?;
         let mut partial=String::new();
         let mut delta=|part:&str|{
@@ -348,7 +376,7 @@ pub async fn send_message(
         let outcome=tokio::select!{
             biased;
             _=&mut stop=>Err(STOP),
-            res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
+            res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
         };
         client.close(outcome.is_err()).await;
         state.finish(id,&outcome,&partial)?;
@@ -363,6 +391,11 @@ mod tests {
     use super::*;
     fn request() -> Request {
         Request {
+            chat: "first".into(),
+            generation: Generation {
+                model: "test".into(),
+                effort: Some("low".into()),
+            },
             project: "first".into(),
             profile: "codex".into(),
             identity: "A".into(),
@@ -373,6 +406,121 @@ mod tests {
             context: "".into(),
             fresh: false,
         }
+    }
+    #[test]
+    fn old_sessions_migrate_and_new_chats_never_share_history_or_cursors() {
+        use crate::domain::Change::*;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("v2.sqlite"),
+            source: dir.path().join("absent"),
+        };
+        let legacy = rusqlite::Connection::open(&db.file).unwrap();
+        legacy
+            .execute_batch(include_str!("../migrations/001_workspace.sql"))
+            .unwrap();
+        legacy
+            .execute_batch(include_str!("../migrations/002_chat.sql"))
+            .unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO turns VALUES(1,'first','codex','A','old','','answer','done','',7);
+        INSERT INTO chat_sessions VALUES('first','codex','A','thread-a',1);
+        UPDATE workspace SET revision=2;",
+            )
+            .unwrap();
+        drop(legacy);
+        let snap = db.workspace().unwrap();
+        assert_eq!(snap.chats[0].title, "old");
+        let a = request();
+        assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("thread-a"));
+        db.apply(
+            2,
+            SetModel {
+                id: "first".into(),
+                model: "test".into(),
+                effort: Some("low".into()),
+            },
+        )
+        .unwrap();
+        let snapshot = db
+            .apply(
+                3,
+                CreateChat {
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let b_id = snapshot.chats[0].id.clone();
+        let mut b = request();
+        b.chat = b_id.clone();
+        b.revision = 4;
+        assert_eq!(snapshot.chats[0].model.as_deref(), Some("test"));
+        assert_eq!(snapshot.chats[0].effort.as_deref(), Some("low"));
+        assert!(db.cursor(&b).unwrap().is_none());
+        let id = db.begin(&b).unwrap();
+        db.finish(id, &Ok(("new".into(), "thread-b".into())), "")
+            .unwrap();
+        assert_eq!(db.history(&b_id).unwrap()[0].answer, "new");
+        assert_eq!(db.history("first").unwrap().len(), 1);
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("thread-a"));
+        let mut status = Account {
+            identity: "A".into(),
+            ..Default::default()
+        };
+        db.bind_status("codex", &mut status).unwrap();
+        assert_eq!(status.seen["first"], 1);
+        assert_eq!(status.seen[&b_id], id);
+        db.apply(
+            6,
+            SetModel {
+                id: "first".into(),
+                model: "other".into(),
+                effort: None,
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&a).is_err());
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        db.apply(
+            7,
+            ArchiveChat {
+                id: b_id.clone(),
+                archived: true,
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&b).is_err());
+        db.apply(
+            8,
+            ArchiveChat {
+                id: b_id,
+                archived: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        let snapshot = db
+            .apply(
+                9,
+                CreateProject {
+                    name: "Second project".into(),
+                },
+            )
+            .unwrap();
+        let other = snapshot
+            .chats
+            .iter()
+            .find(|c| c.project != "first")
+            .unwrap();
+        assert_eq!(other.model.as_deref(), Some("other"));
+        assert_eq!(other.effort, None);
+        b.project = other.project.clone();
+        b.revision = snapshot.revision;
+        assert!(db.cursor(&b).is_err());
+        assert!(db.begin(&b).is_err());
+        assert_eq!(db.workspace().unwrap().revision, snapshot.revision);
     }
     #[test]
     fn only_a_completed_turn_can_resume_on_the_same_login() {
@@ -472,6 +620,7 @@ mod tests {
         b.identity = "B".into();
         let mut other = request();
         other.project = forma.clone();
+        other.chat = forma.clone();
         let turn = |r: &mut Request, thread: &str| {
             r.revision = db.workspace().unwrap().revision;
             r.operation = uuid::Uuid::new_v4().to_string();

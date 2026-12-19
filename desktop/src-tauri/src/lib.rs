@@ -48,8 +48,8 @@ async fn apply_change(
 }
 
 #[tauri::command]
-async fn history(state: State<'_, Store>, project: String) -> Result<Vec<Turn>> {
-    worker(state, move |db| db.history(&project)).await
+async fn history(state: State<'_, Store>, chat: String) -> Result<Vec<Turn>> {
+    worker(state, move |db| db.history(&chat)).await
 }
 
 fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {

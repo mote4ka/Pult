@@ -8,8 +8,8 @@ import { available, useWorkspace } from './workspace'
 export type Target = { id: string, identity: string }
 type Route = { current: Target, previous?: Target | undefined }
 
-export const draftKey = (project: string, profile: string, identity: string) =>
-  JSON.stringify([project, profile, identity])
+export const draftKey = (chat: string, profile: string, identity: string) =>
+  JSON.stringify([chat, profile, identity])
 
 export function useRouting(accounts: Accounts, update: (id: string, status: Status) => void) {
   const [routes, setRoutes] = useState<Record<string, Route>>({})

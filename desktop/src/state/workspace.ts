@@ -18,18 +18,22 @@ export function until(date: string, now = new Date()): string {
 interface Workspace {
   data: Snapshot | null
   projectId: string
+  chatId: string
   busy: boolean
   error: string
-  select: (id: string) => void
+  select: (id: string, chat?: string) => void
   clearError: () => void
   load: () => Promise<void>
   save: (change: Change) => Promise<boolean>
 }
 export const useWorkspace = create<Workspace>((set, get) => ({
-  data: null, projectId: localStorage.getItem('project') ?? '', busy: false, error: '',
-  select: (id) => {
+  data: null, chatId: localStorage.getItem('chat') ?? '', projectId: localStorage.getItem('project') ?? '', busy: false, error: '',
+  select: (id, chat) => {
+    const saved = chat ?? localStorage.getItem('chat:' + id) ?? ''
     localStorage.setItem('project', id)
-    set({ projectId: id, error: '' })
+    localStorage.setItem('chat', saved)
+    localStorage.setItem('chat:' + id, saved)
+    set({ projectId: id, chatId: saved, error: '' })
   },
   clearError: () => set({ error: '' }),
   load: async () => {
@@ -46,6 +50,14 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     try {
       const next = await update(data.revision, change)
       set({ data: next })
+      if (change.type === 'createChat') {
+        const created = next.chats.find(c => !data.chats.some(before => before.id === c.id))
+        if (created) select(created.project, created.id)
+      }
+      if (change.type === 'archiveChat' && !change.archived) {
+        const restored = next.chats.find(c => c.id === change.id)
+        if (restored) select(restored.project, restored.id)
+      }
       if (change.type === 'createProject' || change.type === 'import') {
         const created = next.projects.find(p => !data.projects.some(before => before.id === p.id))
         if (created) select(created.id)

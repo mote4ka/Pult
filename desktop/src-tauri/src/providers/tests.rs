@@ -17,3 +17,24 @@ fn codex_requires_included_usage_and_checks_all_windows() {
     assert!(!codex::account(&auth, &json!({})).ready);
     assert!(!codex::account(&json!({"account":{"type":"apiKey"}}), &usage).ready);
 }
+
+#[test]
+fn validate_model_and_effort_together() {
+    let mut account = Account {
+        models: codex::model_list(&json!({"data":[
+            {"model":"main","displayName":"Visible","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]},
+            {"model":"hidden","hidden":true}
+        ]})),
+        ..Account::default()
+    };
+    assert_eq!(account.models.len(), 1);
+    let mut choice = Generation {
+        model: "main".into(),
+        effort: Some("medium".into()),
+    };
+    assert!(choice.check(&account).is_ok());
+    choice.effort = Some("unknown".into());
+    assert!(choice.check(&account).is_err());
+    account.models.clear();
+    assert!(choice.check(&account).is_err());
+}
