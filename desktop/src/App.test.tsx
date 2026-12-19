@@ -24,6 +24,7 @@ function seed(): Snapshot {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  localStorage.clear()
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -161,4 +162,61 @@ it('shows recovery only on the first confirmed refresh of the same enabled profi
   await waitFor(() => expect(check).toBe(3))
   await screen.findByText('90%')
   expect(screen.queryByText(/Лимит восстановлен/)).toBeNull()
+})
+
+it('retains the alert log and preferences across app restarts without repeating the notice', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  let check = 100
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      identity: 'same', checkedAt: ++check, seen: {}, ready: true,
+      windows: [{ label: 'Неделя', left: 14, reset: null }],
+    }
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Неделя · осталось 14%')
+  await user.click(screen.getByText('Уведомления о лимитах'))
+  await user.click(await screen.findByLabelText('5%'))
+  first.unmount()
+  render(<App />)
+  await screen.findByText('14%')
+  expect(screen.queryByText('Неделя · осталось 14%')).toBeNull()
+  await user.click(screen.getByText('Уведомления о лимитах'))
+  expect((await screen.findByLabelText('5%') as HTMLInputElement).checked).toBe(false)
+  expect(screen.getByText(/Неделя · осталось 14%/)).toBeDefined()
+  await user.click(screen.getByText('Очистить всю историю квот'))
+  expect(screen.queryByText(/Неделя · осталось 14%/)).toBeNull()
+})
+
+it('rechecks just the due profile on focus, without retrying a stale deadline', async () => {
+  const state = seed()
+  const now = Math.floor(Date.now() / 1000)
+  vi.mocked(isTauri).mockReturnValue(true)
+  const probes: string[] = []
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') {
+      probes.push(args.profile)
+      return {
+        identity: args.profile, ready: true, checkedAt: now, seen: {},
+        windows: [{ label: '5 ч', left: 80, reset: now + (args.profile === 'a' ? 60 : 5000) }],
+      }
+    }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findAllByText('80%')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime((now + 90) * 1000)
+    window.dispatchEvent(new Event('focus'))
+    await screen.findByText(/Время сброса прошло/)
+    await waitFor(() => expect(probes).toEqual(['a', 'b', 'a']))
+    window.dispatchEvent(new Event('focus'))
+    await screen.findByText(/Время сброса прошло/)
+    expect(probes).toEqual(['a', 'b', 'a'])
+  } finally { vi.useRealTimers() }
 })

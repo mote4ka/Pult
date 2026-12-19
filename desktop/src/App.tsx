@@ -3,7 +3,7 @@ import { ArrowDownToLine, CalendarDays, Check, ChevronRight, CircleHelp, Databas
   Folder, FolderLock, MessageSquare, Layers3, LockKeyhole, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react'
 import mark from '../mark.svg'
 import { Chat } from './features/Chat'
-import { Usage, useAccounts } from './features/Usage'
+import { QuotaSettings, Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
@@ -59,7 +59,7 @@ export default function App() {
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [tab, setTab] = useState<'pool' | 'chat'>('pool')
   const [now, setNow] = useState(() => new Date())
-  const { accounts, refresh: refreshUsage } = useAccounts(data?.profiles, now)
+  const { accounts, journal, refresh: refreshUsage } = useAccounts(data?.profiles, now, sending)
   useEffect(() => {
     void load()
     const refresh = () => setNow(new Date())
@@ -140,6 +140,7 @@ export default function App() {
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} />)}
         </section>
         <p className="hint">Лимиты сообщает CLI. Дата подписки задаётся вручную. Перед отправкой Пульт повторно проверяет вход и остаток.</p>
+        <QuotaSettings journal={journal} profiles={profiles} accounts={accounts} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2"><FileText />Заметка проекта</h2>

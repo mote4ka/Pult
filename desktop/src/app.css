@@ -180,3 +180,13 @@ main.chat-page { display: flex; flex-direction: column; padding-bottom: 20px; }
   .compose textarea { min-height: 45px; }
 }
 .usage .recovery { color: var(--mint); font-weight: 600; }
+.quota-settings { margin-top: 16px; border: 1px solid var(--edge); border-radius: 12px; padding: 14px 18px; }
+.quota-settings summary { cursor: pointer; color: var(--mint); font-weight: 550; }
+.quota-settings fieldset { margin: 14px 0 4px; }
+.quota-settings legend { margin-bottom: 6px; }
+.quota-settings input { accent-color: var(--mint); vertical-align: middle; }
+.quota-settings label { cursor: pointer; display: flex; align-items: center; gap: 7px; }
+.quota-settings > div { margin: 16px 0 6px; flex-wrap: wrap; }
+.quota-settings ol { max-height: 220px; overflow: auto; }
+.quota-settings li { border-top: 1px solid var(--edge); padding: 8px 0; overflow-wrap: anywhere; }
+.quota-settings li small { display: inline-block; min-width: 115px; }

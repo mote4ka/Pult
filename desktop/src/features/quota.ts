@@ -12,11 +12,11 @@ export function ageLabel(checked: number, now: number) {
 // A deadline alone never proves that the provider has granted more quota.
 export function currentStatus(status: Status, now: number): Status {
   if (!status.windows.some(w => w.reset !== null && w.reset <= now)) return status
-  return { ...status, ready: false, recovered: undefined,
+  return { ...status, ready: false, recovered: undefined, warnings: undefined,
     reason: [status.reason, 'Время сброса прошло. Обновите список для проверки.'].filter(Boolean).join(' ') }
 }
 
-export function recovery(previous: Status | undefined, next: Status) {
+export function recovery(previous: Pick<Status, 'identity' | 'checkedAt' | 'windows'> | undefined, next: Status) {
   if (!previous || !next.identity || previous.identity !== next.identity ||
       !previous.checkedAt || !(next.checkedAt > previous.checkedAt)) return []
   return next.windows.flatMap(w => {
