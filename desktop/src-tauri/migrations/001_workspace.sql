@@ -51,6 +51,5 @@ CREATE TABLE archived_sessions (
 
 INSERT INTO projects(id,name) VALUES ('first','Мой проект');
 INSERT INTO profiles(id,name,provider,enabled) VALUES
-    ('codex','Codex','codex',1),
-    ('claude','Claude Code','claude',1);
+    ('codex','Codex','codex',1);
 PRAGMA user_version=1;

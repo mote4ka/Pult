@@ -1,6 +1,6 @@
 mod chat;
 mod providers;
-use chat::{cancel_turn, inspect_profile, login_profile, send_message, Runtime};
+use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 mod domain;
 mod storage;
 #[cfg(test)]
@@ -35,6 +35,15 @@ async fn apply_change(
     change: Change,
 ) -> Result<Snapshot> {
     let _lock = runtime.lock()?;
+    if matches!(
+        change,
+        Change::Pin {
+            profile: Some(_),
+            ..
+        }
+    ) {
+        return Err(Failure("Сначала подтвердите вход в профиль."));
+    }
     worker(state, move |db| db.apply(revision, change)).await
 }
 
@@ -74,6 +83,7 @@ pub fn run() {
             history,
             inspect_profile,
             login_profile,
+            choose_profile,
             send_message,
             cancel_turn
         ])

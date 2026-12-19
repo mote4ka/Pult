@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Asterisk, Check, SquareTerminal, X } from 'lucide-react'
-import type { Change, EventKind, Profile, Project, Provider, Snapshot } from '../ipc/workspace'
+import { ArrowDownToLine, Check, SquareTerminal, X } from 'lucide-react'
+import type { Change, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
 import { canUse, useWorkspace } from '../state/workspace'
 
-export const service = { codex: 'Codex CLI', claude: 'Claude Code' } as const
-export function Avatar({ provider }: { provider: Provider }) {
-  return <span className={`avatar ${provider}`}>{provider === 'codex' ? <SquareTerminal /> : <Asterisk />}</span>
+export function Avatar() {
+  return <span className="avatar"><SquareTerminal /></span>
 }
 
 export type Dialog =
@@ -27,7 +26,6 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   const { busy, error, save } = useWorkspace()
   const profile = 'profile' in model ? model.profile : undefined
   const [name, setName] = useState(profile?.name ?? (model.kind === 'renameProject' ? project.name : ''))
-  const [provider, setProvider] = useState<Provider>('codex')
   const [restricted, restrict] = useState(project.restricted)
   const [allowed, allow] = useState(project.allowed)
   const [text, setText] = useState(project.note)
@@ -52,7 +50,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
     switch (model.kind) {
       case 'newProject': return { type: 'createProject', name }
       case 'renameProject': return { type: 'renameProject', id: project.id, name }
-      case 'newProfile': return { type: 'createProfile', provider, name }
+      case 'newProfile': return { type: 'createProfile', provider: 'codex', name }
       case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
       case 'pool': return { type: 'pool', profile: model.profile.id, enabled: false }
       case 'access': return { type: 'access', project: project.id, restricted, allowed }
@@ -82,13 +80,6 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       </div>
       {kind === 'newProfile' && <>
         <p>Дайте аккаунту понятное имя, например «Работа». Затем Пульт покажет, как войти через браузер. Пароль здесь не нужен.</p>
-        <fieldset><legend>Сервис</legend>
-          <div className="flex gap-2">
-            {(['codex', 'claude'] as const).map(s =>
-              <button type="button" className="choice flex-1" key={s} onClick={() => setProvider(s)}
-                aria-pressed={s === provider}><Avatar provider={s} />{s === 'codex' ? 'ChatGPT' : 'Claude'}</button>)}
-          </div>
-        </fieldset>
       </>}
       {(kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
         <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
@@ -100,7 +91,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         <label className="check"><input type="radio" name="mode" checked={restricted} onChange={() => restrict(true)} />Только выбранные</label>
         {restricted && <div className="checklist">{data.profiles.map(p => <label className="check" key={p.id}>
           <input type="checkbox" checked={allowed.includes(p.id)} onChange={e => allow(e.target.checked ? [...allowed, p.id] : allowed.filter(id => id !== p.id))} />
-          <span className="truncate">{p.name}</span><small>{service[p.provider]}{!p.enabled && ' · выключен'}</small>
+          <span className="truncate">{p.name}</span><small>Codex CLI{!p.enabled && ' · выключен'}</small>
         </label>)}</div>}
         {restricted && !allowed.length && <p className="warning">Доступ будет закрыт для всех профилей.</p>}
         {pinLost && <p className="warning">Текущее закрепление будет снято.</p>}
@@ -112,7 +103,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
             {p.pinned === profile?.id && <small className="warning">Закрепление приостановится</small>}</div>)}</div>}
       </>}
       {kind === 'note' && <>
-        <p>Локальная заметка для «{project.name}». Текст останется на этом компьютере.</p>
+        <p>Локальная заметка для «{project.name}». Заметка хранится локально. В чате её можно приложить к сообщению.</p>
         <textarea rows={9} aria-label="Текст заметки" maxLength={12000} value={text} placeholder="Цель, решения и следующий шаг" onChange={e => setText(e.target.value)} />
         <small>{text.length.toLocaleString('ru')} / 12 000</small>
       </>}
@@ -126,14 +117,14 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       {kind === 'import' && !data.sourceAvailable && <p>Локальная база этапа 0 не найдена. Запустите прототип из корня проекта через npm start, затем обновите список в этом окне.</p>}
       {kind === 'import' && data.sourceAvailable && <>
         <p>Скопировать проекты, профили, заметки и переписку из локального чата этапа 0? Завершите текущий диалог в прототипе перед импортом.</p>
-        <p>{data.revision === 0 ? 'Исходные записи «Мой проект», Codex и Claude Code заменятся импортированными.' :
+        <p>{data.revision === 0 ? 'Исходные записи «Мой проект», Codex заменятся импортированными.' :
           'Новые записи добавятся к существующим. Одноимённые профили останутся раздельными.'}</p>
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.3.1</p>
+        <p>Пульт · 0.4.1</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
-        <p>Чат использует установленные Codex CLI и Claude Code. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
+        <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}
       {error && <p role="alert" className="warning">{error}</p>}
       <div className="actions flex items-center justify-end gap-2">

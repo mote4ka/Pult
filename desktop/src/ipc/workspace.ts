@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export type Provider = 'codex' | 'claude'
+export type Provider = 'codex'
 export type EventKind = 'renewal' | 'end'
 export interface Profile {
   id: string
@@ -42,7 +42,7 @@ export type Change =
   | { type: 'createProfile', name: string, provider: Provider }
   | { type: 'pool', profile: string, enabled: boolean }
   | { type: 'access', project: string, restricted: boolean, allowed: string[] }
-  | { type: 'pin', project: string, profile: string | null }
+  | { type: 'pin', project: string, profile: null }
   | { type: 'subscription', profile: string, event: { kind: EventKind, date: string } | null }
   | { type: 'note', project: string, text: string }
   | { type: 'import' }

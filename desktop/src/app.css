@@ -74,8 +74,6 @@ main > * { max-width: 1180px; margin-inline: auto; }
 .edit svg { height: 14px; width: 14px; }
 .avatar { display: inline-grid; flex-shrink: 0; place-items: center; width: 37px; height: 37px; background: #25272a; border: 1px solid #393c3f; color: #e2e5e6; border-radius: 10px; }
 .avatar svg { width: 21px; height: 21px; }
-.avatar.claude { color: #f1ae88; }
-.avatar.claude svg { width: 28px; height: 28px; stroke-width: 2.2; }
 button.cell { width: fit-content; max-width: 100%; padding: 6px; margin-inline-start: -7px; font-weight: 500; font-size: 13px; text-align: left; white-space: normal; }
 button.cell.date span { line-height: 1.4; color: #e1e4e6; }
 button.cell.date small { font-size: 12px; }
@@ -109,9 +107,6 @@ dialog .check { display: flex; align-items: center; gap: 10px; cursor: pointer; 
 .check small { margin-left: auto; white-space: nowrap; }
 .checklist { background: #141517; border-radius: 8px; padding: 2px 12px; margin: 16px 0; max-height: 235px; overflow: auto; }
 .checklist .check { min-height: 28px; }
-.choice { gap: 8px; }
-.choice[aria-pressed=true] { border-color: var(--mint); }
-.choice .avatar { height: 25px; width: 25px; border: none; background: none; }
 input, textarea, select { background: #141517; border: 1px solid #404347; padding: 10px 12px; border-radius: 8px; font-size: 14px; display: block; margin-top: 6px; width: 100%; }
 textarea { resize: vertical; margin-bottom: 6px; min-height: 120px; }
 input[type=radio], input[type=checkbox] { margin: 0; padding: 0; width: 16px; height: 16px; accent-color: var(--mint); flex: none; }
@@ -225,4 +220,29 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
   .setup-card ol { padding: 14px 18px; }
   .setup-bar select { max-width: 210px; }
   .tabs { gap: 13px; }
+}
+.waiting { display: flex; align-items: center; gap: 5px; height: 26px; margin: 6px 1px; }
+.waiting i { border-radius: 50%; width: 6px; height: 6px; background: var(--mint); animation: typing 1.14s ease-in-out infinite; }
+.waiting i:nth-child(2) { animation-delay: .14s; }
+.waiting i:nth-child(3) { animation-delay: .28s; }
+@keyframes typing {
+  0%, 62%, 100% { transform: translateY(0); opacity: .4; }
+  31% { transform: translateY(-4px); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .waiting i { animation: none; }
+}
+.handoff { width: min(570px, 90vw); }
+.handoff .usage { padding: 10px 0 12px; border-bottom: 1px solid var(--edge); margin-bottom: 12px; }
+.handoff .quota { grid-template-columns: 90px 1fr auto; }
+.handoff .checklist { margin: 4px 0 10px; max-height: 150px; }
+.handoff .checklist small, .route .return { color: var(--mint); }
+.handoff textarea { min-height: 94px; }
+.handoff small { font-size: 12px; }
+.route small { font-size: 12px; }
+@media (max-width: 930px) {
+  .route { gap: 8px; }
+  .route .return { padding: 5px; font-size: 12px; }
+  .route .usage { column-gap: 8px; }
+  .route .quota { grid-template-columns: auto 28px auto; }
 }

@@ -82,7 +82,11 @@ export function useAccounts(profiles: Profile[] | undefined, now: Date, sending:
   for (const [id, status] of Object.entries(accounts)) {
     if (status) visible[id] = currentStatus(status, now.getTime() / 1000)
   }
-  return { accounts: visible, journal, refresh: () => update(n => n + 1) }
+  function accept(id: string, value: Status) {
+    const observed = journal.observe(id, value)
+    setAccounts(prev => ({ ...prev, [id]: observed }))
+  }
+  return { accounts: visible, journal, update: accept, refresh: () => update(n => n + 1) }
 }
 
 export function recipient(a: Status) {

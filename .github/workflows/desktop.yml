@@ -3,8 +3,14 @@ name: Desktop
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac_demo:
+        description: Build only the Apple Silicon demo
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
     defaults:
       run:
         working-directory: desktop
@@ -46,7 +52,16 @@ jobs:
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build Windows executable
         if: runner.os == 'Windows'
-        run: npm run build
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath src-tauri/target/release/pult-desktop.exe -Destination Pult.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'Windows'
+        with:
+          name: Pult-Windows-x86_64
+          path: desktop/Pult.exe
+          if-no-files-found: error
       - name: Build macOS application
         if: runner.os == 'macOS'
         run: npm run tauri -- build --bundles app
@@ -60,23 +75,22 @@ jobs:
           lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" Pult.zip
-          shasum -a 256 Pult.zip | tee SHA256SUMS
+          ditto -c -k --sequesterRsrc --keepParent "$app" Pult-macOS.zip
+          shasum -a 256 Pult-macOS.zip > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
-          ditto -x -k Pult.zip "$RUNNER_TEMP/verify-pult"
+          ditto -x -k Pult-macOS.zip "$RUNNER_TEMP/verify-pult"
           cd "$RUNNER_TEMP/verify-pult"
           codesign --verify --deep --strict "$app"
           file "$app/Contents/MacOS/$exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
-          name: Pult-macOS-arm64
+          name: Pult-macOS
+          path: desktop/src-tauri/target/release/bundle/macos/Pult-macOS.zip
           if-no-files-found: error
-          path: |
-            desktop/src-tauri/target/release/bundle/macos/Pult.zip
-            desktop/src-tauri/target/release/bundle/macos/SHA256SUMS
 
   fedora:
+    if: startsWith(github.ref, 'refs/tags/v')
     name: Pult / Fedora 44 x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -117,3 +131,27 @@ jobs:
         run: |
           docker run --rm -i -v "$PWD/src-tauri/target/release/bundle/rpm:/rpm:ro" \
             registry.fedoraproject.org/fedora:44 bash -seu < scripts/test-fedora.sh
+
+  release:
+    name: Prepare desktop release
+    needs: [verify, fedora]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: Pult-*
+          merge-multiple: true
+          path: packages
+      - name: Create draft with all three builds
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          sha256sum Pult.exe Pult-macOS.zip ./*.rpm > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Pult $GITHUB_REF_NAME" --generate-notes Pult.exe Pult-macOS.zip ./*.rpm SHA256SUMS
