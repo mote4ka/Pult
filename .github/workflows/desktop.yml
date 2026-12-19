@@ -50,6 +50,26 @@ jobs:
       - name: Build macOS application
         if: runner.os == 'macOS'
         run: npm run tauri -- build --bundles app
+      - name: Package Apple Silicon demo
+        if: runner.os == 'macOS'
+        run: |
+          cd src-tauri/target/release/bundle/macos
+          app=Pult.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          test -x "$app/Contents/MacOS/$exe"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" Pult.zip
+          shasum -a 256 Pult.zip > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'macOS'
+        with:
+          name: Pult-macOS-arm64
+          if-no-files-found: error
+          path: |
+            desktop/src-tauri/target/release/bundle/macos/Pult.zip
+            desktop/src-tauri/target/release/bundle/macos/SHA256SUMS
 
   fedora:
     name: Pult / Fedora 44 x86_64
