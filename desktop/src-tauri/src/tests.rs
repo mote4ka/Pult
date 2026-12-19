@@ -1,0 +1,240 @@
+use crate::{
+    domain::{Change::*, Subscription as Event},
+    storage::Store,
+};
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+fn fixture() -> (TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("desktop.sqlite"),
+        source: dir.path().join("chat.sqlite"),
+    };
+    (dir, store)
+}
+
+fn legacy(store: &Store) -> Connection {
+    let src = Connection::open(&store.source).unwrap();
+    src.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    src.execute_batch(include_str!("../tests/fixtures/stage0.sql"))
+        .unwrap();
+    src
+}
+
+#[test]
+fn pin_respects_explicit_access_even_for_direct_commands() {
+    let (_dir, s) = fixture();
+    let snapshot = s
+        .apply(
+            0,
+            CreateProject {
+                name: "Forma".into(),
+            },
+        )
+        .unwrap();
+    let project = snapshot.projects[1].id.clone();
+    s.apply(
+        1,
+        Access {
+            project: project.clone(),
+            restricted: true,
+            allowed: vec!["codex".into()],
+        },
+    )
+    .unwrap();
+    let pin = |id: &str| Pin {
+        project: project.clone(),
+        profile: Some(id.into()),
+    };
+    assert!(s.apply(2, pin("claude")).is_err());
+    s.apply(2, pin("codex")).unwrap();
+    let both = s
+        .apply(
+            3,
+            Pin {
+                project: "first".into(),
+                profile: Some("claude".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(both.projects[1].pinned.as_deref(), Some("codex"));
+    let revoked = s
+        .apply(
+            4,
+            Access {
+                project: project.clone(),
+                restricted: true,
+                allowed: vec![],
+            },
+        )
+        .unwrap();
+    assert!(revoked.projects[1].pinned.is_none());
+    assert!(s.apply(5, pin("codex")).is_err());
+    let new_profile = s
+        .apply(
+            5,
+            CreateProfile {
+                provider: "codex".into(),
+                name: "Третий".into(),
+            },
+        )
+        .unwrap();
+    assert!(s.apply(6, pin(&new_profile.profiles[2].id)).is_err());
+}
+
+#[test]
+fn empty_pool_and_paused_pin_survive_restart() {
+    let (_dir, s) = fixture();
+    s.apply(
+        0,
+        Pin {
+            project: "first".into(),
+            profile: Some("codex".into()),
+        },
+    )
+    .unwrap();
+    for (rev, id) in [(1, "codex"), (2, "claude")] {
+        s.apply(
+            rev,
+            Pool {
+                profile: id.into(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+    }
+    let fresh = s.clone().workspace().unwrap();
+    assert!(fresh.profiles.iter().all(|p| !p.enabled));
+    assert_eq!(fresh.projects[0].pinned.as_deref(), Some("codex"));
+    assert!(s
+        .apply(
+            3,
+            Pin {
+                project: "first".into(),
+                profile: Some("claude".into())
+            }
+        )
+        .is_err());
+    assert!(
+        s.apply(
+            3,
+            Pool {
+                profile: "codex".into(),
+                enabled: true
+            }
+        )
+        .unwrap()
+        .profiles[0]
+            .enabled
+    );
+}
+
+#[test]
+fn stale_writes_and_invalid_dates_are_rejected() {
+    let (_dir, s) = fixture();
+    let date = |value: &str| Subscription {
+        profile: "codex".into(),
+        event: Some(Event {
+            kind: "renewal".into(),
+            date: value.into(),
+        }),
+    };
+    assert!(s.apply(0, date("2027-02-29")).is_err());
+    s.apply(0, date("2028-02-29")).unwrap();
+    assert!(s
+        .apply(
+            0,
+            RenameProfile {
+                id: "codex".into(),
+                name: "Stale".into()
+            }
+        )
+        .is_err());
+    assert_eq!(
+        s.workspace().unwrap().profiles[0].event_date.as_deref(),
+        Some("2028-02-29")
+    );
+    assert!(s
+        .apply(
+            1,
+            Subscription {
+                profile: "codex".into(),
+                event: None
+            }
+        )
+        .unwrap()
+        .profiles[0]
+        .event_date
+        .is_none());
+    assert!(s.apply(2, CreateProject { name: "   ".into() }).is_err());
+}
+
+#[test]
+fn imports_wal_snapshot_once_without_modifying_source() {
+    let (_dir, s) = fixture();
+    let src = legacy(&s);
+    let imported = s.apply(0, Import).unwrap();
+    assert!(imported.imported);
+    assert_eq!(imported.projects.len(), 2);
+    assert_eq!(imported.projects[0].note, "Правила тестового проекта");
+    assert_eq!(imported.projects[0].turns, 2);
+    assert!(imported
+        .projects
+        .iter()
+        .all(|p| p.restricted && p.allowed.is_empty()));
+    assert!(!imported.profiles[1].enabled);
+    let rows = s.history("legacy:atlas").unwrap();
+    assert_eq!(rows[0].context, "Проверить фильтры");
+    assert_eq!(rows[1].state, "stopped");
+    assert!(s.history("legacy:forma").unwrap().is_empty());
+    assert!(s.apply(1, Import).is_err());
+    assert_eq!(s.workspace().unwrap().revision, 1);
+    let db = Connection::open(&s.file).unwrap();
+    assert_eq!(
+        db.query_row("SELECT seen FROM archived_sessions", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        src.query_row("SELECT state FROM turns WHERE id=5", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "pending"
+    );
+}
+
+#[test]
+fn broken_import_rolls_back_and_retry_keeps_user_edits() {
+    let (_dir, s) = fixture();
+    let src = legacy(&s);
+    src.execute("UPDATE sessions SET seen=5", []).unwrap();
+    assert!(s.apply(0, Import).is_err());
+    let snapshot = s.workspace().unwrap();
+    assert_eq!(snapshot.revision, 0);
+    assert_eq!(snapshot.projects[0].id, "first");
+    assert!(!snapshot.imported);
+    s.apply(
+        0,
+        Note {
+            project: "first".into(),
+            text: "Оставить".into(),
+        },
+    )
+    .unwrap();
+    src.execute("UPDATE sessions SET seen=2", []).unwrap();
+    let next = s.apply(1, Import).unwrap();
+    assert_eq!(next.projects.len(), 3);
+    assert_eq!(next.projects[0].note, "Оставить");
+}
+
+#[test]
+fn newer_schema_is_never_downgraded() {
+    let (_dir, s) = fixture();
+    Connection::open(&s.file)
+        .unwrap()
+        .execute_batch("PRAGMA user_version=9")
+        .unwrap();
+    assert!(s.workspace().is_err());
+}

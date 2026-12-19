@@ -1,0 +1,81 @@
+mod chat;
+mod providers;
+use chat::{cancel_turn, inspect_profile, send_message, Runtime};
+mod domain;
+mod storage;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
+use domain::{Change, Failure, Result, Snapshot, Turn};
+use std::{env, fs, path::PathBuf};
+use storage::Store;
+use tauri::{Manager, State};
+
+async fn worker<T: Send + 'static>(
+    state: State<'_, Store>,
+    task: impl FnOnce(Store) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let store = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || task(store))
+        .await
+        .map_err(|_| Failure("Не удалось выполнить локальную операцию."))?
+}
+
+#[tauri::command]
+async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
+    worker(state, |db| db.workspace()).await
+}
+
+#[tauri::command]
+async fn apply_change(
+    runtime: State<'_, Runtime>,
+    state: State<'_, Store>,
+    revision: i64,
+    change: Change,
+) -> Result<Snapshot> {
+    let _lock = runtime.lock()?;
+    worker(state, move |db| db.apply(revision, change)).await
+}
+
+#[tauri::command]
+async fn history(state: State<'_, Store>, project: String) -> Result<Vec<Turn>> {
+    worker(state, move |db| db.history(&project)).await
+}
+
+fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
+    let path = env::var_os(key).map(PathBuf::from).unwrap_or(default);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Data directory must be absolute",
+        ))
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(Runtime::default())
+        .setup(|app| {
+            let dir = data_dir("PULT_DESKTOP_DATA_DIR", app.path().app_local_data_dir()?)?;
+            let legacy = data_dir("PULT_DATA_DIR", app.path().local_data_dir()?.join("Pult"))?;
+            fs::create_dir_all(&dir)?;
+            app.manage(Store {
+                file: dir.join("desktop.sqlite"),
+                source: legacy.join("chat.sqlite"),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            workspace,
+            apply_change,
+            history,
+            inspect_profile,
+            send_message,
+            cancel_turn
+        ])
+        .run(tauri::generate_context!())
+        .expect("Pult failed to start");
+}

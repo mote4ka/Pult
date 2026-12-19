@@ -1,0 +1,178 @@
+mod claude;
+mod codex;
+mod process;
+use crate::domain::{Failure, Result};
+pub use process::Config;
+use process::Pipe;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MISMATCH: Failure =
+    Failure("Вход или пространство изменились. Проверьте получателя и обновите данные.");
+const STALE: Failure =
+    Failure("Не удалось продолжить сессию. Проверьте вход или начните новый диалог.");
+const INCOMPLETE: Failure = Failure("Клиент не завершил ответ. Проверьте подключение и лимиты.");
+const NO_USAGE: &str = "Не удалось подтвердить остаток подписки. Обновите данные.";
+const LIMIT: &str = "Лимит подписки исчерпан или расход остановлен.";
+const BILLING: &str = "Нужен вход через поддерживаемую подписку. API и сторонние шлюзы отключены.";
+
+pub fn digest(text: &str) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(64);
+    for b in Sha256::digest(text.as_bytes()) {
+        write!(&mut result, "{b:02x}").expect("write to string");
+    }
+    result
+}
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+fn valid_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok()
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Window {
+    label: String,
+    left: f64,
+    reset: Option<i64>,
+}
+impl Window {
+    fn new(label: String, used: &Value, reset: Option<i64>) -> Option<Self> {
+        let used = used.as_f64()?;
+        if !(0.0..=100.0).contains(&used) {
+            return None;
+        }
+        Some(Self {
+            label,
+            left: 100.0 - used,
+            reset,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub identity: String,
+    pub user: String,
+    pub version: String,
+    pub space: String,
+    pub plan: String,
+    pub windows: Vec<Window>,
+    pub ready: bool,
+    pub reason: String,
+    pub login: Option<String>,
+    pub checked_at: i64,
+    pub seen: BTreeMap<String, i64>,
+    #[serde(skip)]
+    pub servers: Vec<String>,
+}
+
+impl Account {
+    pub fn blocked(reason: &str) -> Self {
+        Self {
+            checked_at: now(),
+            reason: reason.into(),
+            ..Default::default()
+        }
+    }
+    fn login(config: &Config) -> Self {
+        Self {
+            login: Some(config.login()),
+            ..Self::blocked("Требуется вход")
+        }
+    }
+    fn quota(&mut self, allowed: Option<bool>) {
+        if allowed == Some(false) || self.windows.iter().any(|w| w.left == 0.0) {
+            self.reason = LIMIT.into();
+        } else if allowed != Some(true)
+            || self
+                .windows
+                .iter()
+                .any(|w| w.reset.is_some_and(|t| t <= now()))
+        {
+            self.reason = NO_USAGE.into();
+        } else {
+            self.ready = true
+        }
+    }
+    pub fn authorize(&self, expected: &str) -> Result<()> {
+        if self.identity.is_empty() || self.identity != expected {
+            return Err(MISMATCH);
+        }
+        if !self.ready {
+            return Err(if self.reason == LIMIT {
+                Failure(LIMIT)
+            } else {
+                Failure(NO_USAGE)
+            });
+        }
+        Ok(())
+    }
+}
+
+pub struct Client {
+    pub status: Account,
+    pipe: Option<Pipe>,
+    codex: bool,
+    interrupt: Option<Value>,
+}
+
+impl Client {
+    pub async fn connect(
+        config: &Config,
+        servers: &[String],
+        sending: bool,
+        session: Option<&str>,
+    ) -> Result<Self> {
+        if session.is_some_and(|id| !valid_id(id)) {
+            return Err(STALE);
+        }
+        let codex = config.provider == "codex";
+        let (pipe, status) = if codex {
+            codex::connect(config, servers, sending).await?
+        } else {
+            claude::connect(config, sending, session).await?
+        };
+        Ok(Self {
+            status,
+            pipe,
+            codex,
+            interrupt: None,
+        })
+    }
+    pub async fn chat(
+        &mut self,
+        config: &Config,
+        session: Option<&str>,
+        prompt: &str,
+        delta: &mut (impl FnMut(&str) -> Result<()> + Send),
+    ) -> Result<(String, String)> {
+        let pipe = self.pipe.as_mut().ok_or(MISMATCH)?;
+        if self.codex {
+            codex::chat(pipe, config, session, prompt, &mut self.interrupt, delta).await
+        } else {
+            claude::chat(pipe, session, prompt, delta).await
+        }
+    }
+    pub async fn close(&mut self, stop: bool) {
+        if let Some(pipe) = self.pipe.as_mut() {
+            if stop {
+                if let Some(message) = self.interrupt.take() {
+                    let _ = pipe.write(message).await;
+                }
+            }
+            pipe.finish().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

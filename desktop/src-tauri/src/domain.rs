@@ -1,0 +1,131 @@
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+pub type Result<T> = std::result::Result<T, Failure>;
+
+#[derive(Debug, Serialize)]
+pub struct Failure(pub &'static str);
+
+impl From<rusqlite::Error> for Failure {
+    fn from(_: rusqlite::Error) -> Self {
+        Self("Ошибка SQLite. Проверьте доступ к локальной базе и её формат.")
+    }
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub provider: String,
+    pub name: String,
+    pub enabled: bool,
+    pub event_kind: Option<String>,
+    pub event_date: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub note: String,
+    pub restricted: bool,
+    pub pinned: Option<String>,
+    pub allowed: Vec<String>,
+    pub turns: i64,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub revision: i64,
+    pub imported: bool,
+    pub source_available: bool,
+    pub projects: Vec<Project>,
+    pub profiles: Vec<Profile>,
+}
+
+#[derive(Serialize)]
+pub struct Turn {
+    pub id: i64,
+    pub profile: String,
+    pub text: String,
+    pub context: String,
+    pub answer: String,
+    pub state: String,
+    pub error: String,
+    pub created: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    CreateProject {
+        name: String,
+    },
+    RenameProject {
+        id: String,
+        name: String,
+    },
+    Note {
+        project: String,
+        text: String,
+    },
+    CreateProfile {
+        provider: String,
+        name: String,
+    },
+    RenameProfile {
+        id: String,
+        name: String,
+    },
+    Pool {
+        profile: String,
+        enabled: bool,
+    },
+    Access {
+        project: String,
+        restricted: bool,
+        allowed: Vec<String>,
+    },
+    Pin {
+        project: String,
+        profile: Option<String>,
+    },
+    Subscription {
+        profile: String,
+        event: Option<Subscription>,
+    },
+    Import,
+}
+
+#[derive(Deserialize)]
+pub struct Subscription {
+    pub kind: String,
+    pub date: String,
+}
+
+impl Subscription {
+    pub fn validate(&self) -> Result<()> {
+        if !matches!(self.kind.as_str(), "end" | "renewal")
+            || self.date.len() != 10
+            || self.date.starts_with("0000")
+            || !self.date.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            || NaiveDate::parse_from_str(&self.date, "%Y-%m-%d")
+                .map(|date| date.to_string() != self.date)
+                .unwrap_or(true)
+        {
+            return Err(Failure(
+                "Укажите вид события и существующую календарную дату.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn label(value: &str) -> Result<&str> {
+    let v = value.trim();
+    if v.is_empty() || v.encode_utf16().count() > 60 || v.chars().any(char::is_control) {
+        return Err(Failure("Введите название длиной от 1 до 60 символов."));
+    }
+    Ok(v)
+}
