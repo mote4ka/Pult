@@ -24,7 +24,7 @@ pub(crate) fn permitted(
     check_pool: bool,
 ) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects p JOIN profiles f ON f.id=?2 WHERE p.id=?1
+        "SELECT EXISTS(SELECT 1 FROM projects p JOIN profiles f ON f.id=?2 WHERE p.id=?1 AND f.provider='codex'
          AND (f.enabled=1 OR ?3=0) AND (p.restricted=0 OR EXISTS(
              SELECT 1 FROM access WHERE project=p.id AND profile=f.id)))",
         params![project, profile, check_pool],
@@ -90,7 +90,7 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
             )?)?;
         }
         Change::CreateProfile { provider, name } => {
-            if !matches!(provider.as_str(), "codex" | "claude") {
+            if provider != "codex" {
                 return Err(Failure("Неизвестный сервис."));
             }
             db.execute(
@@ -100,13 +100,13 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
         }
         Change::RenameProfile { id, name } => {
             require(db.execute(
-                "UPDATE profiles SET name=?2 WHERE id=?1",
+                "UPDATE profiles SET name=?2 WHERE id=?1 AND provider='codex'",
                 params![id, label(&name)?],
             )?)?;
         }
         Change::Pool { profile, enabled } => {
             require(db.execute(
-                "UPDATE profiles SET enabled=?2 WHERE id=?1",
+                "UPDATE profiles SET enabled=?2 WHERE id=?1 AND provider='codex'",
                 params![profile, enabled],
             )?)?;
         }
@@ -122,6 +122,13 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
             db.execute("DELETE FROM access WHERE project=?1", [&project])?;
             if restricted {
                 for id in allowed {
+                    if !db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND provider='codex')",
+                        [&id],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        return Err(Failure("Профиль недоступен."));
+                    }
                     db.execute(
                         "INSERT INTO access(project,profile) VALUES (?1,?2)",
                         params![project, id],
@@ -154,7 +161,7 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 value.validate()?;
             }
             require(db.execute(
-                "UPDATE profiles SET event_kind=?2,event_date=?3 WHERE id=?1",
+                "UPDATE profiles SET event_kind=?2,event_date=?3 WHERE id=?1 AND provider='codex'",
                 params![
                     profile,
                     event.as_ref().map(|e| &e.kind),
@@ -217,20 +224,20 @@ impl Store {
         Ok(result)
     }
 
-    fn snapshot(&self, db: &Connection) -> Result<Snapshot> {
+    pub(crate) fn snapshot(&self, db: &Connection) -> Result<Snapshot> {
         let (revision, imported) = db.query_row(
             "SELECT revision,imported FROM workspace WHERE id=1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles ORDER BY rowid")?
+        let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
             .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],turns:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
-            db.prepare("SELECT profile FROM access WHERE project=?1 ORDER BY profile")?;
+            db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
         for p in &mut projects {
             p.allowed = access
                 .query_map([&p.id], |r| r.get(0))?

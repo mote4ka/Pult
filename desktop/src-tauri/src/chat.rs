@@ -1,5 +1,5 @@
 use crate::{
-    domain::{Failure, Result},
+    domain::{Failure, Result, Snapshot},
     providers::{now, Account, Client, Config},
     storage::{permitted, Store},
 };
@@ -13,6 +13,8 @@ use tokio::{
 };
 
 const BUSY: Failure = Failure("Идёт отправка. Дождитесь ответа или остановите запрос.");
+const VERSION: Failure =
+    Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
 const STOP: Failure = Failure("Запрос остановлен.");
 const EXPIRED: Failure = Failure("Время ожидания CLI истекло. Проверьте подключение.");
@@ -39,6 +41,7 @@ pub struct Request {
     project: String,
     profile: String,
     identity: String,
+    version: String,
     operation: String,
     revision: i64,
     text: String,
@@ -194,6 +197,78 @@ impl Store {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    project: String,
+    profile: String,
+    identity: String,
+    version: String,
+    revision: i64,
+    remember: bool,
+}
+
+impl Store {
+    fn check_selection(&self, db: &rusqlite::Connection, choice: &Selection) -> Result<()> {
+        if !permitted(db, &choice.project, &choice.profile, true)? {
+            return Err(UNAVAILABLE);
+        }
+        let current: i64 =
+            db.query_row("SELECT revision FROM workspace WHERE id=1", [], |row| {
+                row.get(0)
+            })?;
+        if choice.revision != current {
+            return Err(STALE);
+        }
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM profile_logins WHERE profile=?1 AND identity<>?2)",
+            params![choice.profile, choice.identity],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Failure(DRIFT));
+        }
+        Ok(())
+    }
+
+    fn select_verified(&self, choice: &Selection, status: &Account) -> Result<Snapshot> {
+        status.authorize(&choice.identity)?;
+        if status.version != choice.version {
+            return Err(VERSION);
+        }
+        let mut db = self.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.check_selection(&tx, choice)?;
+        if choice.remember {
+            tx.execute(
+                "INSERT OR IGNORE INTO profile_logins VALUES(?1,?2)",
+                params![choice.profile, choice.identity],
+            )?;
+            tx.execute(
+                "UPDATE projects SET pinned=?2 WHERE id=?1",
+                params![choice.project, choice.profile],
+            )?;
+            tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+        }
+        let snapshot = self.snapshot(&tx)?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+}
+
+// Switching only probes the target. No prompt or session from the old profile crosses this boundary.
+#[tauri::command]
+pub async fn choose_profile(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    choice: Selection,
+) -> Result<(Snapshot, Account)> {
+    let _lock = runtime.lock()?;
+    state.check_selection(&state.open()?, &choice)?;
+    let status = inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?;
+    let snapshot = state.select_verified(&choice, &status)?;
+    Ok((snapshot, status))
+}
+
 #[tauri::command]
 pub async fn inspect_profile(
     state: State<'_, Store>,
@@ -247,6 +322,9 @@ pub async fn send_message(
         .cloned()
         .ok_or(STALE)?;
     cached.authorize(&request.identity)?;
+    if cached.version != request.version {
+        return Err(VERSION);
+    }
     let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
     let (tx, mut stop) = oneshot::channel();
@@ -255,7 +333,10 @@ pub async fn send_message(
         let mut client=tokio::select! {
             biased;
             _=&mut stop=>return Err(STOP),
-            res=timeout(Duration::from_secs(45),Client::connect(&cfg,&cached.servers,true,session.as_deref()))=>res.map_err(|_|EXPIRED)??,
+            res=timeout(Duration::from_secs(45),async {
+                if cfg.version().await?!=request.version {return Err(VERSION)}
+                Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
+            })=>res.map_err(|_|EXPIRED)??,
         };
         client.status.authorize(&request.identity)?;
         let id=state.begin(&request)?;
@@ -285,6 +366,7 @@ mod tests {
             project: "first".into(),
             profile: "codex".into(),
             identity: "A".into(),
+            version: "1".into(),
             operation: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             text: "hello".into(),
@@ -323,6 +405,127 @@ mod tests {
         db.apply(4, crate::domain::Change::Import).unwrap();
         assert_eq!(db.history("first").unwrap().len(), 2);
     }
+    #[test]
+    fn twenty_round_trips_keep_profiles_projects_and_cursors_independent() {
+        use crate::domain::Change::*;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("test.sqlite"),
+            source: dir.path().join("unused"),
+        };
+        let second = db
+            .apply(
+                0,
+                CreateProfile {
+                    provider: "codex".into(),
+                    name: "B".into(),
+                },
+            )
+            .unwrap()
+            .profiles[1]
+            .id
+            .clone();
+        let forma = db
+            .apply(
+                1,
+                CreateProject {
+                    name: "Forma".into(),
+                },
+            )
+            .unwrap()
+            .projects[1]
+            .id
+            .clone();
+        db.apply(
+            2,
+            Access {
+                project: forma.clone(),
+                restricted: true,
+                allowed: vec!["codex".into()],
+            },
+        )
+        .unwrap();
+        let choose = |project: &str, profile: &str, identity: &str, remember: bool| Selection {
+            project: project.into(),
+            profile: profile.into(),
+            identity: identity.into(),
+            version: "1".into(),
+            revision: db.workspace().unwrap().revision,
+            remember,
+        };
+        let status = |who: &str| Account {
+            identity: who.into(),
+            version: "1".into(),
+            ready: true,
+            ..Account::default()
+        };
+        db.select_verified(&choose("first", "codex", "A", true), &status("A"))
+            .unwrap();
+        db.select_verified(&choose(&forma, "codex", "A", true), &status("A"))
+            .unwrap();
+        assert!(db
+            .select_verified(&choose(&forma, &second, "B", false), &status("B"))
+            .is_err());
+        let mut a = request();
+        let mut b = request();
+        b.profile = second.clone();
+        b.identity = "B".into();
+        let mut other = request();
+        other.project = forma.clone();
+        let turn = |r: &mut Request, thread: &str| {
+            r.revision = db.workspace().unwrap().revision;
+            r.operation = uuid::Uuid::new_v4().to_string();
+            let id = db.begin(r).unwrap();
+            db.finish(id, &Ok((r.identity.clone(), thread.to_string())), "")
+                .unwrap();
+            id
+        };
+        turn(&mut other, "forma-a");
+        let mut seen = turn(&mut a, "atlas-a");
+        for i in 0..20 {
+            db.select_verified(&choose("first", &second, "B", false), &status("B"))
+                .unwrap();
+            if i > 0 {
+                assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("atlas-b"));
+            }
+            let moved = turn(&mut b, "atlas-b");
+            let mut active = status("A");
+            db.bind_status("codex", &mut active).unwrap();
+            let snapshot = db
+                .select_verified(&choose("first", "codex", "A", false), &active)
+                .unwrap();
+            assert_eq!(active.seen["first"], seen);
+            assert!(moved > seen);
+            assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("atlas-a"));
+            assert!(snapshot
+                .projects
+                .iter()
+                .all(|p| p.pinned.as_deref() == Some("codex")));
+            assert_eq!(db.cursor(&other).unwrap().as_deref(), Some("forma-a"));
+            assert_eq!(db.history(&forma).unwrap().len(), 1);
+            seen = turn(&mut a, "atlas-a");
+        }
+        let stale = choose("first", &second, "B", true);
+        assert!(db.select_verified(&stale, &status("wrong")).is_err());
+        let mut changed = status("B");
+        changed.version = "2".into();
+        assert!(db.select_verified(&stale, &changed).is_err());
+        db.apply(
+            stale.revision,
+            Pool {
+                profile: second.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(db.select_verified(&stale, &status("B")).is_err());
+        assert!(db.cursor(&b).is_err());
+        assert_eq!(
+            db.workspace().unwrap().projects[0].pinned.as_deref(),
+            Some("codex")
+        );
+    }
+
     #[test]
     fn empty_or_oversized_input_is_refused() {
         let mut r = request();

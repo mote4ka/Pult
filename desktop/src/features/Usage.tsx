@@ -46,7 +46,7 @@ export function useAccounts(profiles: Profile[] | undefined) {
     void probe()
     return () => { current = false }
   }, [ids, counter])
-  return { accounts, refresh: () => update(n => n + 1) }
+  return { accounts, update: (id: string, value: Status) => setAccounts(prev => ({ ...prev, [id]: value })), refresh: () => update(n => n + 1) }
 }
 
 export function recipient(a: Status) {

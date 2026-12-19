@@ -25,9 +25,21 @@ fn legacy(store: &Store) -> Connection {
 #[test]
 fn pin_respects_explicit_access_even_for_direct_commands() {
     let (_dir, s) = fixture();
-    let snapshot = s
+    let extra = s
         .apply(
             0,
+            CreateProfile {
+                provider: "codex".into(),
+                name: "Второй".into(),
+            },
+        )
+        .unwrap()
+        .profiles[1]
+        .id
+        .clone();
+    let snapshot = s
+        .apply(
+            1,
             CreateProject {
                 name: "Forma".into(),
             },
@@ -35,7 +47,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         .unwrap();
     let project = snapshot.projects[1].id.clone();
     s.apply(
-        1,
+        2,
         Access {
             project: project.clone(),
             restricted: true,
@@ -47,21 +59,21 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         project: project.clone(),
         profile: Some(id.into()),
     };
-    assert!(s.apply(2, pin("claude")).is_err());
-    s.apply(2, pin("codex")).unwrap();
+    assert!(s.apply(3, pin(&extra)).is_err());
+    s.apply(3, pin("codex")).unwrap();
     let both = s
         .apply(
-            3,
+            4,
             Pin {
                 project: "first".into(),
-                profile: Some("claude".into()),
+                profile: Some(extra),
             },
         )
         .unwrap();
     assert_eq!(both.projects[1].pinned.as_deref(), Some("codex"));
     let revoked = s
         .apply(
-            4,
+            5,
             Access {
                 project: project.clone(),
                 restricted: true,
@@ -70,17 +82,17 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         )
         .unwrap();
     assert!(revoked.projects[1].pinned.is_none());
-    assert!(s.apply(5, pin("codex")).is_err());
+    assert!(s.apply(6, pin("codex")).is_err());
     let new_profile = s
         .apply(
-            5,
+            6,
             CreateProfile {
                 provider: "codex".into(),
                 name: "Третий".into(),
             },
         )
         .unwrap();
-    assert!(s.apply(6, pin(&new_profile.profiles[2].id)).is_err());
+    assert!(s.apply(7, pin(&new_profile.profiles[2].id)).is_err());
 }
 
 #[test]
@@ -94,22 +106,29 @@ fn empty_pool_and_paused_pin_survive_restart() {
         },
     )
     .unwrap();
-    for (rev, id) in [(1, "codex"), (2, "claude")] {
-        s.apply(
-            rev,
+    assert!(s
+        .apply(
+            1,
             Pool {
-                profile: id.into(),
-                enabled: false,
-            },
+                profile: "claude".into(),
+                enabled: true
+            }
         )
-        .unwrap();
-    }
+        .is_err());
+    s.apply(
+        1,
+        Pool {
+            profile: "codex".into(),
+            enabled: false,
+        },
+    )
+    .unwrap();
     let fresh = s.clone().workspace().unwrap();
     assert!(fresh.profiles.iter().all(|p| !p.enabled));
     assert_eq!(fresh.projects[0].pinned.as_deref(), Some("codex"));
     assert!(s
         .apply(
-            3,
+            2,
             Pin {
                 project: "first".into(),
                 profile: Some("claude".into())
@@ -118,7 +137,7 @@ fn empty_pool_and_paused_pin_survive_restart() {
         .is_err());
     assert!(
         s.apply(
-            3,
+            2,
             Pool {
                 profile: "codex".into(),
                 enabled: true
@@ -183,7 +202,8 @@ fn imports_wal_snapshot_once_without_modifying_source() {
         .projects
         .iter()
         .all(|p| p.restricted && p.allowed.is_empty()));
-    assert!(!imported.profiles[1].enabled);
+    assert_eq!(imported.profiles.len(), 1);
+    assert_eq!(imported.profiles[0].provider, "codex");
     let rows = s.history("legacy:atlas").unwrap();
     assert_eq!(rows[0].context, "Проверить фильтры");
     assert_eq!(rows[1].state, "stopped");

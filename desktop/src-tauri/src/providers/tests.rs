@@ -17,20 +17,3 @@ fn codex_requires_included_usage_and_checks_all_windows() {
     assert!(!codex::account(&auth, &json!({})).ready);
     assert!(!codex::account(&json!({"account":{"type":"apiKey"}}), &usage).ready);
 }
-
-#[test]
-fn claude_requires_first_party_login_and_real_usage() {
-    let mut auth = json!({"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"a@example.org","subscriptionType":"Max"});
-    let mut a = claude::account(&auth);
-    assert!(!a.ready);
-    claude::limits(
-        &mut a,
-        &json!({"rate_limits_available":true,"rate_limits":{"five_hour":{
-        "utilization":12.5,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":null}}),
-    );
-    assert!(a.ready);
-    assert_eq!(a.windows[0].left, 87.5);
-    assert!(a.windows[0].reset.unwrap() > now());
-    auth["apiProvider"] = json!("bedrock");
-    assert!(claude::account(&auth).identity.is_empty());
-}

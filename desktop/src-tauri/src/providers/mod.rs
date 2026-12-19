@@ -1,4 +1,3 @@
-mod claude;
 mod codex;
 mod process;
 use crate::domain::{Failure, Result};
@@ -121,7 +120,6 @@ impl Account {
 pub struct Client {
     pub status: Account,
     pipe: Option<Pipe>,
-    codex: bool,
     interrupt: Option<Value>,
 }
 
@@ -135,16 +133,10 @@ impl Client {
         if session.is_some_and(|id| !valid_id(id)) {
             return Err(STALE);
         }
-        let codex = config.provider == "codex";
-        let (pipe, status) = if codex {
-            codex::connect(config, servers, sending).await?
-        } else {
-            claude::connect(config, sending, session).await?
-        };
+        let (pipe, status) = codex::connect(config, servers, sending).await?;
         Ok(Self {
             status,
             pipe,
-            codex,
             interrupt: None,
         })
     }
@@ -156,11 +148,7 @@ impl Client {
         delta: &mut (impl FnMut(&str) -> Result<()> + Send),
     ) -> Result<(String, String)> {
         let pipe = self.pipe.as_mut().ok_or(MISMATCH)?;
-        if self.codex {
-            codex::chat(pipe, config, session, prompt, &mut self.interrupt, delta).await
-        } else {
-            claude::chat(pipe, session, prompt, delta).await
-        }
+        codex::chat(pipe, config, session, prompt, &mut self.interrupt, delta).await
     }
     pub async fn close(&mut self, stop: bool) {
         if let Some(pipe) = self.pipe.as_mut() {
