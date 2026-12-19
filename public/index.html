@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Пульт · Чат проекта</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2371dfb0'/%3E%3Cpath d='M6 22L12 8M13 25L20 7M21 21L26 10' stroke='%23111514' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside id="side">
+    <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#70dfaf"/><path d="M7 22L12 9M14 24L20 7M22 20L26 10" stroke="#101b16" stroke-width="2.8" stroke-linecap="round"/></svg>Пульт<button class="mini mobile" data-act="menu" data-icon="close" aria-label="Скрыть меню"></button></div>
+    <div class="section"><span>Проекты</span><button class="mini" data-act="new-project" data-icon="plus" title="Создать проект" aria-label="Создать проект"></button></div>
+    <nav id="projects" aria-label="Проекты"></nav>
+    <div class="section"><span>Аккаунты</span><button class="mini" data-act="new-profile" data-icon="plus" title="Добавить аккаунт" aria-label="Добавить аккаунт"></button></div>
+    <nav id="profiles" aria-label="Аккаунты"></nav>
+    <div class="bottom">
+      <button class="plain" data-icon="sliders" data-act="accounts">Управление пулом</button>
+      <button class="plain muted" data-icon="shield" data-act="about">Данные и подписки</button>
+    </div>
+  </aside>
+  <button id="shade" data-act="menu" aria-label="Закрыть меню"></button>
+  <main>
+    <header>
+      <button class="mini mobile" data-act="menu" data-icon="menu" aria-label="Меню"></button>
+      <div class="heading"><span class="muted">Чат проекта</span><h1 id="project">Пульт</h1></div>
+      <button data-icon="note" data-act="note" id="note">Заметка</button>
+      <button data-icon="swap" data-act="accounts" class="primary" id="switch">Сменить аккаунт</button>
+    </header>
+    <div id="target"></div>
+    <div id="scroll"><div id="history" class="measure" aria-label="История чата"></div></div>
+    <div class="measure write">
+      <div id="status" role="status"></div>
+      <div id="composer">
+        <div id="attachment"></div>
+        <textarea id="message" rows="2" placeholder="Напишите сообщение…" maxlength="32000" aria-label="Сообщение"></textarea>
+        <div class="bar">
+          <button class="plain" data-icon="paperclip" data-act="context" id="attach">Контекст</button>
+          <div class="spacer"></div>
+          <span id="recipient" class="muted"></span>
+          <button class="primary" id="send" data-act="send" aria-label="Отправить" title="Отправить · Enter" disabled></button>
+        </div>
+      </div>
+      <div class="caption"><span>Enter — отправить · Shift + Enter — новая строка</span><button data-act="about" class="link">Как работает чат</button></div>
+    </div>
+  </main>
+  <dialog id="dialog" aria-labelledby="modal-title"></dialog>
+</body>
+</html>

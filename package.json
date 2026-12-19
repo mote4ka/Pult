@@ -1,0 +1,11 @@
+{
+  "name": "pult-local-chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/server.mjs --open",
+    "test": "node --test test/*.test.mjs"
+  }
+}

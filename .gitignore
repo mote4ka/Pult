@@ -1,0 +1,33 @@
+# Local data and CLI profiles
+.env
+.env.*
+!.env.example
+.codex/
+.claude/
+profiles/
+auth.json
+credentials.json
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
+
+# Local project handoffs and earlier design studies
+/original/
+/Pult.html
+/Pult-*.png
+/Pult-Plan.md
+/Chat-Integration.md
+/Design.md
+/HANDOFF.md
+*.zip
+
+# Dependencies, editors and OS metadata
+node_modules/
+coverage/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
