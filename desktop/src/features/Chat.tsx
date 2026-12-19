@@ -8,7 +8,7 @@ import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = {
-  project: Project, profiles: Profile[], accounts: Accounts, refresh: () => void,
+  initialProfile?: string, project: Project, profiles: Profile[], accounts: Accounts, refresh: () => void,
   active: boolean, setActive: (value: boolean) => void, openImport: (() => void) | undefined,
 }
 
@@ -23,10 +23,10 @@ function excerpt(rows: Turn[], seen: number) {
   return text.trim()
 }
 
-export function Chat({ project, profiles, accounts, refresh, active, setActive, openImport }: Props) {
+export function Chat({ initialProfile, project, profiles, accounts, refresh, active, setActive, openImport }: Props) {
   const { data, load, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
-  const [selected, select] = useState(project.pinned ?? choices[0]?.id ?? '')
+  const [selected, select] = useState(initialProfile ?? project.pinned ?? choices[0]?.id ?? '')
   const profile = choices.find(p => p.id === selected)
   const account = profile && accounts[profile.id]
   const [rows, setRows] = useState<Turn[]>([])

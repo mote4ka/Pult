@@ -190,3 +190,39 @@ main.chat-page { display: flex; flex-direction: column; padding-bottom: 20px; }
 .quota-settings ol { max-height: 220px; overflow: auto; }
 .quota-settings li { border-top: 1px solid var(--edge); padding: 8px 0; overflow-wrap: anywhere; }
 .quota-settings li small { display: inline-block; min-width: 115px; }
+
+/* The first connection has one explicit action at each step. */
+.setup { max-width: 720px; margin: 24px auto; }
+.setup-bar, .setup-bar label, .setup-service, .setup-actions, .setup-command, .setup-foot { display: flex; align-items: center; gap: 10px; }
+.setup-bar { justify-content: space-between; margin-bottom: 16px; }
+.setup-bar label { color: var(--dim); font-size: 13px; min-width: 0; }
+.setup-bar select { min-width: 0; width: auto; max-width: 270px; margin: 0; color: white; }
+.setup-card { border: 1px solid #393d40; background: #1d1f21; border-radius: 16px; overflow: hidden; }
+.setup-card ol { display: flex; background: #202325; border-bottom: 1px solid var(--edge); padding: 18px 26px; }
+.setup-card li { display: flex; align-items: center; color: var(--muted); font-size: 13px; gap: 8px; }
+.setup-card li:not(:last-child) { flex: 1; }
+.setup-card li:not(:last-child)::after { content: ''; flex: 1; height: 1px; background: #3a4043; margin: 0 16px 0 8px; }
+.setup-card li span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: #363a3c; }
+.setup-card li[aria-current=step], .setup-card li.done, .setup-card summary { color: var(--mint); }
+.setup-card li[aria-current=step] span { background: var(--mint); color: #11291f; font-weight: 650; }
+.setup-card li.done span { background: #233e34; }
+.setup-body { padding: clamp(20px, 3vw, 32px); }
+.setup-service { color: #d3dbd9; margin-bottom: 20px; overflow-wrap: anywhere; }
+.setup-body h2 { font-size: 23px; letter-spacing: -.5px; }
+.setup-body p { color: #bec3c8; margin: 10px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.setup-body p.warning { color: var(--warning); }
+.setup-body summary { cursor: pointer; font-size: 13px; }
+.setup-body details { margin-top: 16px; }
+.setup-body .primary, .setup-actions { margin-top: 22px; }
+.setup-actions .primary { margin-top: 0; }
+.setup-actions { flex-wrap: wrap; }
+.setup-command { background: #121415; border: 1px solid var(--edge); padding: 8px 10px 8px 16px; border-radius: 10px; margin: 13px 0; justify-content: space-between; }
+.setup-command code { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; font-size: 13px; }
+.setup-command button { color: var(--mint); }
+.setup-foot { color: var(--dim); font-size: 13px; margin: 16px 4px; }
+button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; }
+@media (max-width: 980px) {
+  .setup-card ol { padding: 14px 18px; }
+  .setup-bar select { max-width: 210px; }
+  .tabs { gap: 13px; }
+}

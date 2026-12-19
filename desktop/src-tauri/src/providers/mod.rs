@@ -69,6 +69,7 @@ pub struct Account {
     pub ready: bool,
     pub reason: String,
     pub login: Option<String>,
+    pub missing_cli: bool,
     pub checked_at: i64,
     pub seen: BTreeMap<String, i64>,
     #[serde(skip)]
@@ -83,6 +84,21 @@ impl Account {
             ..Default::default()
         }
     }
+    pub fn missing_cli(provider: &str) -> Self {
+        let reason = match provider {
+            "codex" => "Codex CLI не найден. Установите codex и перезапустите Пульт.",
+            _ => "Claude Code не найден. Установите claude и перезапустите Пульт.",
+        };
+        Self {
+            missing_cli: true,
+            ..Self::blocked(reason)
+        }
+    }
+
+    pub fn requires_login(&self) -> bool {
+        !self.ready && !self.missing_cli && self.identity.is_empty() && self.login.is_some()
+    }
+
     fn login(config: &Config) -> Self {
         Self {
             login: Some(config.login()),

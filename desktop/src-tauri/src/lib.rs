@@ -1,6 +1,6 @@
 mod chat;
 mod providers;
-use chat::{cancel_turn, inspect_profile, send_message, Runtime};
+use chat::{cancel_turn, inspect_profile, login_profile, send_message, Runtime};
 mod domain;
 mod storage;
 #[cfg(test)]
@@ -73,6 +73,7 @@ pub fn run() {
             apply_change,
             history,
             inspect_profile,
+            login_profile,
             send_message,
             cancel_turn
         ])

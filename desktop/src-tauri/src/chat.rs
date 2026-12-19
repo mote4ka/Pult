@@ -12,7 +12,7 @@ use tokio::{
     time::timeout,
 };
 
-const BUSY: Failure = Failure("Идёт отправка. Дождитесь ответа или остановите запрос.");
+const BUSY: Failure = Failure("Идёт отправка или вход. Дождитесь завершения операции.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
 const STOP: Failure = Failure("Запрос остановлен.");
 const EXPIRED: Failure = Failure("Время ожидания CLI истекло. Проверьте подключение.");
@@ -194,6 +194,21 @@ impl Store {
     }
 }
 
+async fn inspect(cfg: &Config) -> Result<Account> {
+    if !cfg.installed() {
+        return Ok(Account::missing_cli(&cfg.provider));
+    }
+    timeout(Duration::from_secs(40), async {
+        let version = cfg.version().await?;
+        let mut client = Client::connect(cfg, &[], false, None).await?;
+        client.close(false).await;
+        client.status.version = version;
+        Ok::<_, Failure>(client.status)
+    })
+    .await
+    .map_err(|_| EXPIRED)?
+}
+
 #[tauri::command]
 pub async fn inspect_profile(
     state: State<'_, Store>,
@@ -201,15 +216,7 @@ pub async fn inspect_profile(
     profile: String,
 ) -> Result<Account> {
     let cfg = state.config(&profile)?;
-    let mut status = timeout(Duration::from_secs(40), async {
-        let version = cfg.version().await?;
-        let mut client = Client::connect(&cfg, &[], false, None).await?;
-        client.close(false).await;
-        client.status.version = version;
-        Ok::<_, Failure>(client.status)
-    })
-    .await
-    .map_err(|_| EXPIRED)??;
+    let mut status = inspect(&cfg).await?;
     state.bind_status(&profile, &mut status)?;
     runtime
         .cache
@@ -217,6 +224,44 @@ pub async fn inspect_profile(
         .map_err(|_| STALE)?
         .insert(profile, status.clone());
     Ok(status)
+}
+
+#[tauri::command]
+pub async fn login_profile(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    profile: String,
+) -> Result<()> {
+    // Serialize sign-in with sends and changes to the enabled profiles.
+    let _lock = runtime.lock()?;
+    let cfg = state.config(&profile)?;
+    let requested = runtime
+        .cache
+        .lock()
+        .map_err(|_| STALE)?
+        .get(&profile)
+        .is_some_and(Account::requires_login);
+    if !requested {
+        return Err(STALE);
+    }
+    // A login might have completed outside Pult since the last inspection.
+    let (tx, stop) = oneshot::channel();
+    *runtime.active.lock().map_err(|_| BUSY)? = Some((format!("login:{profile}"), tx));
+    let attempt = async {
+        let current = inspect(&cfg).await?;
+        if !current.requires_login() {
+            return Err(STALE);
+        }
+        cfg.sign_in().await
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stop => Err(Failure("Вход остановлен. Можно повторить попытку или войти через терминал.")),
+        result = attempt => result,
+    };
+    runtime.active.lock().map_err(|_| BUSY)?.take();
+    runtime.cache.lock().map_err(|_| STALE)?.remove(&profile);
+    result
 }
 
 #[tauri::command]
@@ -323,6 +368,42 @@ mod tests {
         db.apply(4, crate::domain::Change::Import).unwrap();
         assert_eq!(db.history("first").unwrap().len(), 2);
     }
+    #[test]
+    fn disabled_profile_cannot_start_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let profile = db
+            .workspace()
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|p| p.enabled)
+            .unwrap()
+            .id;
+        db.apply(
+            0,
+            crate::domain::Change::Pool {
+                profile: profile.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(db.config(&profile).is_err());
+        assert!(db.config("absent").is_err());
+    }
+
+    #[test]
+    fn concurrent_operations_do_not_share_the_login_gate() {
+        let runtime = Runtime::default();
+        let first = runtime.lock().unwrap();
+        assert!(runtime.lock().is_err());
+        drop(first);
+        assert!(runtime.lock().is_ok());
+    }
+
     #[test]
     fn empty_or_oversized_input_is_refused() {
         let mut r = request();

@@ -208,7 +208,9 @@ pub(super) async fn connect(
         PROTOCOL,
     )
     .await?;
-    let mut status = if auth["account"].is_null() {
+    // A missing field is not evidence that the CLI is signed out.
+    let account_info = auth.get("account").ok_or(PROTOCOL)?;
+    let mut status = if account_info.is_null() {
         Account::login(config)
     } else if auth["account"]["type"] == "chatgpt" {
         let usage = rpc(

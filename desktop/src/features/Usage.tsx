@@ -7,6 +7,7 @@ import { QuotaJournal, levels } from './quotaJournal'
 import { ageLabel, currentStatus } from './quota'
 
 export interface Status {
+  missingCli?: boolean
   warnings?: string[]
   recovered?: string[]
   identity: string
@@ -107,13 +108,13 @@ export function Usage({ status: a, compact = false }: { status?: Status | undefi
       {!compact && <small>{w.reset ? 'до ' + clock(w.reset) : 'Без даты сброса'}</small>}
     </div>)}
     {a.ready && !a.windows.length && <small>Остаток неизвестен</small>}
-    {a.reason && <small className="warning">{a.reason}</small>}
+    {a.reason && <small className="warning">{a.missingCli ? 'Нужна установка клиента. Откройте «Аккаунты» → «Как подключить».' : a.reason}</small>}
     {a.login && <details>
       <summary>Как войти</summary>
       <p>Выполните команду в терминале, завершите вход в браузере и обновите список.</p>
       <code>{a.login}</code>
     </details>}
-    {a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>
+    {a.version && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>
       {!compact && 'CLI ' + a.version + ' · '}Проверено {ageLabel(a.checkedAt, Date.now() / 1000)}
     </small>}
   </div>

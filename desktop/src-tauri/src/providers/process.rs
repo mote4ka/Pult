@@ -77,28 +77,37 @@ impl Config {
         }
     }
 
-    fn program(&self) -> Result<Command> {
-        let name = self.provider.as_str();
-        let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .filter(|p| p.is_absolute())
-            .collect();
+    fn search_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<_> =
+            env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
         paths.push(self.home.join(".local/bin"));
         #[cfg(not(windows))]
-        paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+        {
+            paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+            // Finder launches do not read interactive shell startup files.
+            paths.push(self.home.join(".npm-global/bin"));
+            paths.push(self.home.join(".volta/bin"));
+        }
         #[cfg(windows)]
         if let Some(app) = env::var_os("APPDATA") {
             paths.push(PathBuf::from(app).join("npm"));
         }
-        let bin = paths
-            .iter()
-            .find_map(|dir| binary(dir, name))
-            .ok_or_else(|| {
-                if name == "codex" {
-                    Failure("Codex CLI не найден. Установите codex и перезапустите Пульт.")
-                } else {
-                    Failure("Claude Code не найден. Установите claude и перезапустите Пульт.")
-                }
-            })?;
+        paths.retain(|p| p.is_absolute());
+        paths
+    }
+
+    fn executable(&self, paths: &[PathBuf]) -> Option<PathBuf> {
+        paths.iter().find_map(|dir| binary(dir, &self.provider))
+    }
+
+    pub fn installed(&self) -> bool {
+        self.executable(&self.search_paths()).is_some()
+    }
+
+    fn program(&self) -> Result<Command> {
+        let name = self.provider.as_str();
+        let paths = self.search_paths();
+        let bin = self.executable(&paths).ok_or(BROKEN)?;
         let mut cmd = Command::new(bin);
         cmd.env_clear().current_dir(&self.cwd).kill_on_drop(true);
         #[cfg(windows)]
@@ -148,6 +157,31 @@ impl Config {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         Ok(cmd)
+    }
+
+    pub async fn sign_in(&self) -> Result<()> {
+        let args = login_args(&self.provider)?;
+        let failure =
+            Failure("Вход не завершён. Проверьте статус или используйте команду в терминале.");
+        // The CLI owns the browser flow. Its output can contain private login URLs.
+        let mut child = self
+            .program()?
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| failure)?;
+        match tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(_) => Err(failure),
+            Err(_) => {
+                let _ = child.kill().await;
+                Err(Failure(
+                    "Время входа истекло. Обновите статус или войдите через терминал.",
+                ))
+            }
+        }
     }
 
     pub async fn version(&self) -> Result<String> {
@@ -201,6 +235,14 @@ impl Config {
             input,
             lines,
         })
+    }
+}
+
+fn login_args(provider: &str) -> Result<&'static [&'static str]> {
+    match provider {
+        "codex" => Ok(&["login"]),
+        "claude" => Ok(&["auth", "login", "--claudeai"]),
+        _ => Err(Failure("Неизвестный клиент.")),
     }
 }
 
@@ -293,6 +335,42 @@ impl Pipe {
             .is_err()
         {
             let _ = self.child.kill().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_only_accepts_fixed_provider_arguments() {
+        assert_eq!(login_args("codex").unwrap(), &["login"]);
+        assert_eq!(
+            login_args("claude").unwrap(),
+            &["auth", "login", "--claudeai"]
+        );
+        assert!(login_args("unknown").is_err());
+    }
+
+    #[test]
+    fn extra_profiles_use_distinct_provider_homes() {
+        let data = tempfile::tempdir().unwrap();
+        for (provider, key) in [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")] {
+            let profile = Profile {
+                id: uuid::Uuid::new_v4().to_string(),
+                provider: provider.into(),
+                name: "test".into(),
+                enabled: true,
+                event_kind: None,
+                event_date: None,
+            };
+            let cfg = Config::new(&profile, data.path()).unwrap();
+            assert!(!cfg.builtin);
+            assert_eq!(cfg.dir, data.path().join("profiles").join(&profile.id));
+            assert!(cfg.login().contains(key));
+            assert!(cfg.login().contains(&profile.id));
+            assert!(cfg.executable(&[data.path().to_owned()]).is_none());
         }
     }
 }

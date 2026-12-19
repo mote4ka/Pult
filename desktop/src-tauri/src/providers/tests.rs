@@ -34,3 +34,29 @@ fn claude_requires_first_party_login_and_real_usage() {
     auth["apiProvider"] = json!("bedrock");
     assert!(claude::account(&auth).identity.is_empty());
 }
+
+#[test]
+fn missing_cli_is_a_serializable_status_without_sign_in() {
+    for name in ["codex", "claude"] {
+        let account = Account::missing_cli(name);
+        let wire = serde_json::to_value(&account).unwrap();
+        assert_eq!(wire["missingCli"].as_bool(), Some(true));
+        assert_eq!(wire["ready"].as_bool(), Some(false));
+        assert!(wire["login"].is_null());
+        assert!(!account.reason.is_empty());
+        assert!(!account.requires_login());
+        assert!(account.authorize("").is_err());
+    }
+}
+
+#[test]
+fn sign_in_is_not_a_repair_for_an_existing_account() {
+    let mut account = Account::blocked(NO_USAGE);
+    assert!(!account.requires_login());
+    account.login = Some("codex login".into());
+    assert!(account.requires_login());
+    account.identity = "existing".into();
+    assert!(!account.requires_login());
+    account.ready = true;
+    assert!(!account.requires_login());
+}

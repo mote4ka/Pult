@@ -20,9 +20,9 @@ const titles = {
   import: 'Импорт истории', about: 'О Пульте',
 }
 
-interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void }
+interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void, created: (id: string) => void }
 
-export function Dialogs({ model, data, project, close }: Props) {
+export function Dialogs({ model, data, project, close, created }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy, error, save } = useWorkspace()
   const profile = 'profile' in model ? model.profile : undefined
@@ -41,7 +41,12 @@ export function Dialogs({ model, data, project, close }: Props) {
   }, [])
 
   async function submit(change: Change) {
-    if (await save(change)) close()
+    if (!await save(change)) return
+    close()
+    if (change.type === 'createProfile') {
+      const added = useWorkspace.getState().data?.profiles.find(p => !data.profiles.some(old => old.id === p.id))
+      if (added) created(added.id)
+    }
   }
   function change(): Change | null {
     switch (model.kind) {
@@ -62,7 +67,7 @@ export function Dialogs({ model, data, project, close }: Props) {
   const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
   const kind = model.kind
   const confirm = kind === 'pool' ? 'Выключить' : kind === 'import' ? 'Импортировать'
-    : kind === 'about' ? 'Понятно' : kind.startsWith('new') ? 'Создать' : 'Сохранить'
+    : kind === 'newProfile' ? 'Продолжить' : kind === 'about' ? 'Понятно' : kind.startsWith('new') ? 'Создать' : 'Сохранить'
 
   return <dialog ref={box} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <form onSubmit={e => {
@@ -76,19 +81,19 @@ export function Dialogs({ model, data, project, close }: Props) {
         <button type="button" className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
       </div>
       {kind === 'newProfile' && <>
-        <p>Создадим отдельную папку профиля. После добавления откройте «Как войти» в списке аккаунтов.</p>
+        <p>Дайте аккаунту понятное имя, например «Работа». Затем Пульт покажет, как войти через браузер. Пароль здесь не нужен.</p>
         <fieldset><legend>Сервис</legend>
           <div className="flex gap-2">
             {(['codex', 'claude'] as const).map(s =>
               <button type="button" className="choice flex-1" key={s} onClick={() => setProvider(s)}
-                aria-pressed={s === provider}><Avatar provider={s} />{service[s]}</button>)}
+                aria-pressed={s === provider}><Avatar provider={s} />{s === 'codex' ? 'ChatGPT' : 'Claude'}</button>)}
           </div>
         </fieldset>
       </>}
       {(kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
         <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
           placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
-      {kind === 'newProject' && <p>По умолчанию доступны все включённые профили. Изменить это можно в разделе «Доступ».</p>}
+      {kind === 'newProject' && <p>Проект хранит чат и заметку. Уже подключённые аккаунты можно использовать повторно. Выбрать их можно в разделе «Доступ».</p>}
       {kind === 'access' && <>
         <p>Выберите, какие профили можно закрепить в проекте «{project.name}».</p>
         <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />Все профили, включая новые</label>
@@ -112,7 +117,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <small>{text.length.toLocaleString('ru')} / 12 000</small>
       </>}
       {kind === 'subscription' && <>
-        <p>Укажите дату из раздела оплаты для «{name}». Сброс квоты учитывается отдельно.</p>
+        <p>Необязательное напоминание для «{name}». Дата не влияет на вход в аккаунт или сброс лимитов.</p>
         <label>Событие<select value={event} onChange={e => setEvent(e.target.value as EventKind)}>
           <option value="renewal">Продление</option><option value="end">Окончание доступа</option>
         </select></label>
@@ -126,7 +131,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.3.0</p>
+        <p>Пульт · 0.3.1</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленные Codex CLI и Claude Code. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

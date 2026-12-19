@@ -220,3 +220,72 @@ it('rechecks just the due profile on focus, without retrying a stale deadline', 
     expect(probes).toEqual(['a', 'b', 'a'])
   } finally { vi.useRealTimers() }
 })
+
+describe('Account setup', () => {
+  const loggedOut = { user: '', login: "CODEX_HOME='/example/one' codex login", identity: '', ready: false,
+    checkedAt: 1, windows: [], seen: {}, version: '1', reason: 'Требуется вход' }
+  const missing = { ...loggedOut, login: null, version: '', missingCli: true }
+  const signedIn = { ...loggedOut, login: null, identity: 'demo', user: 'one@example.org',
+    space: '', plan: 'plus', ready: true, reason: '' }
+  const initial = () => {
+    const data = seed()
+    data.profiles[0]!.enabled = false
+    data.profiles[1]!.enabled = false
+    data.profiles.push({ ...data.profiles[0]!, id: 'one', name: '1', enabled: true })
+    return data
+  }
+
+  it('walks an existing profile through installation and browser login and selects it for chat', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce(state).mockResolvedValueOnce(missing)
+      .mockResolvedValueOnce(loggedOut).mockResolvedValueOnce(undefined).mockResolvedValueOnce(signedIn)
+    render(<App />)
+    await screen.findByText('Установите Codex CLI')
+    expect(screen.getByText('ChatGPT · 1')).toBeDefined()
+    expect(screen.queryByText('Мои профили')).toBeNull()
+    await user.click(screen.getByText('Проверить установку'))
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    expect(invoke).toHaveBeenCalledWith('login_profile', { profile: 'one' })
+    expect(await screen.findByText(/one@example.org/)).toBeDefined()
+    await user.click(screen.getByText('Открыть чат'))
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
+  it('opens the guide for the new account even with another ready profile', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.profiles[1]!.enabled = false
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'apply_change') return { ...state, profiles: [...state.profiles, initial().profiles[2]] }
+      if (cmd === 'inspect_profile') return args.profile === 'one' ? loggedOut : signedIn
+    }) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByText('Добавить профиль'))
+    await user.type(screen.getByPlaceholderText('Рабочий'), '1')
+    await user.click(screen.getByText('Продолжить'))
+    await screen.findByText('Войти через ChatGPT')
+    await user.click(screen.getByText('Войти через терминал'))
+    expect(screen.getByText(loggedOut.login)).toBeDefined()
+    await user.click(screen.getByText('Все профили'))
+    await user.click(screen.getByText('Как подключить'))
+    expect(screen.getByText('ChatGPT · 1')).toBeDefined()
+  })
+
+  it('does not replace a connected account when quota is exhausted', async () => {
+    const user = userEvent.setup()
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce(initial()).mockResolvedValueOnce({
+      ...signedIn, ready: false, reason: 'Лимит исчерпан',
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Как подключить'))
+    await screen.findByText('Вход выполнен, чат недоступен')
+    expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
+    expect(screen.queryByText('Открыть чат')).toBeNull()
+  })
+})
