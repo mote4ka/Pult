@@ -44,6 +44,7 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
   const [error, fail] = useState('')
   const version = useRef(0)
   const writes = useRef(Promise.resolve())
+  const draft = useRef<{ timer: number, value: T } | null>(null)
   useEffect(() => {
     let current = true
     void invoke<Document>('local_document', { project, section, change: null }).then(doc => {
@@ -51,11 +52,17 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
       version.current = doc.version
       set(decode(doc.body))
     }).catch(e => { if (current) fail(describe(e)) })
-    return () => { current = false }
+    return () => {
+      current = false
+      if (draft.current) {
+        clearTimeout(draft.current.timer)
+        void persist(draft.current.value).catch(() => {})
+        draft.current = null
+      }
+    }
   }, [project, section, decode])
 
-  function save(next: T) {
-    set(next)
+  function persist(next: T) {
     const result = writes.current.then(async () => {
       const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)] })
       version.current = doc.version
@@ -64,5 +71,22 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
     writes.current = result.catch(e => fail(describe(e)))
     return result
   }
-  return { data, save, error }
+
+  function save(next: T) {
+    set(next)
+    if (draft.current) clearTimeout(draft.current.timer)
+    draft.current = null
+    return persist(next)
+  }
+
+  // Coalesce typing only. Queue checkpoints and explicit actions always save immediately.
+  function stage(next: T) {
+    set(next)
+    if (draft.current) clearTimeout(draft.current.timer)
+    draft.current = { value: next, timer: window.setTimeout(() => {
+      draft.current = null
+      void persist(next).catch(() => {})
+    }, 350) }
+  }
+  return { data, save, stage, error }
 }

@@ -1,3 +1,5 @@
+import { Agents } from './Agents'
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Cpu, RefreshCw, Send, Square } from 'lucide-react'
@@ -88,7 +90,8 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
   </>
 }
 
-export function Local({ project }: { project: string }) {
+export function Local({ project, review }: { project: string, review: (text: string) => ReactNode }) {
+  const [agents, toggle] = useState(false)
   const [models, list] = useState<LocalModel[]>([])
   const [problem, warn] = useState('')
   const [loading, setLoading] = useState(false)
@@ -111,6 +114,10 @@ export function Local({ project }: { project: string }) {
     </div>
     {problem && <p className="warning" role="alert">{problem}</p>}
     {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите модель, например <code>ollama pull qwen2.5:1.5b</code>.</p>}
-    <LocalChat project={project} models={models} />
+    <div className="local-row">
+      <button aria-pressed={!agents} onClick={() => toggle(false)}>Локальный чат</button>
+      <button aria-pressed={agents} onClick={() => toggle(true)}>Очередь агентов</button>
+    </div>
+    {agents ? <Agents project={project} models={models} review={review} /> : <LocalChat project={project} models={models} />}
   </section>
 }

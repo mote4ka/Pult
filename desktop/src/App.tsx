@@ -1,5 +1,5 @@
-import { Local } from './local/Local'
-import { useEffect, useState } from 'react'
+import { CodexReview } from './local/CodexReview'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
@@ -18,6 +18,8 @@ import { useStreams } from './state/streams'
 import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
+
+const Local = lazy(() => import('./local/Local').then(module => ({ default: module.Local })))
 
 const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('ru', {
   day: 'numeric', month: 'short', year: 'numeric',
@@ -212,7 +214,10 @@ export default function App() {
       </header>
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {local ? <Local key={project.id} project={project.id} /> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
+      {local ? <Suspense fallback={<p role="status">Загружаем локальные модели…</p>}><Local key={project.id} project={project.id} review={initial =>
+        <CodexReview key={initial} initial={initial} project={project} profiles={profiles} accounts={accounts}
+          choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
+      } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
         select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}>
         {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
           allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}

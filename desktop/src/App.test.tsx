@@ -581,6 +581,51 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('runs two of three local steps and requires explicit approval for one Codex verification', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    const account = { ...signedIn, windows: [{ label: 'Неделя', reset: null, left: 80 }] }
+    const model = { name: 'qwen2.5:1.5b', digest: 'abc' }
+    const created = { ...state, revision: state.revision + 1, chats: [...state.chats, { ...state.chats[0]!, id: 'check' }] }
+    let body = '{}'
+    let count = 0
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') return account
+      if (cmd === 'ollama_models') return [model]
+      if (cmd === 'local_document') {
+        if (args.section === 'chat') return { version: 0, body: '{}' }
+        if (args.change) body = args.change[1]
+        return { version: 1, body }
+      }
+      if (cmd === 'ollama_chat') return 'Ответ ' + ++count
+      if (cmd === 'apply_change' && args.change.type === 'createChat') return created
+      if (cmd === 'choose_profile') return [created, account]
+      if (cmd === 'approve_context') return 'approved'
+      if (cmd === 'history') return []
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Ollama и агенты'))
+    await user.click(await screen.findByText('Очередь агентов'))
+    await user.type(await screen.findByLabelText('Цель работы'), 'Тест')
+    await user.click(screen.getByText('Составить план'))
+    expect(count).toBe(0)
+    await user.click(screen.getAllByText('Отменить шаг')[1]!)
+    await user.click(screen.getByText('Запустить очередь (2)'))
+    await screen.findByText('Готово 2 из 3')
+    expect(JSON.parse(body).tasks.map((t: {state: string}) => t.state)).toEqual(['done', 'cancelled', 'done'])
+    expect(count).toBe(2)
+    await user.click(screen.getByText('Проверить результаты через Codex CLI'))
+    await user.selectOptions(screen.getByLabelText('Профиль для проверки'), 'one')
+    expect(screen.getByText('80%')).toBeDefined()
+    await user.click(screen.getByText('Создать пустой чат для проверки'))
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+    await user.click(await screen.findByText('Подтвердить и отправить в Codex'))
+    await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1))
+    expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({ request: expect.objectContaining({
+      chat: 'check', profile: 'one', fresh: true, approval: 'approved', context: 'Тест\n\nАналитик\nОтвет 1\n\nРедактор\nОтвет 2',
+    }) }))
+  })
+
   it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
