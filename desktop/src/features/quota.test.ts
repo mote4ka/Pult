@@ -3,7 +3,7 @@ import type { Status } from './Usage'
 import { ageLabel, currentStatus, recovery } from './quota'
 
 const snapshot = (checkedAt: number, left: number, reset: number | null): Status => ({
-  identity: 'one', checkedAt, ready: left > 0, seen: {}, user: '', plan: '', version: '',
+  identity: 'one', checkedAt, ready: left > 0, models: [], user: '', plan: '', version: '',
   reason: '', login: null, space: '',
   windows: ['5 ч', 'Неделя'].map(label => ({ label, left, reset })),
 })

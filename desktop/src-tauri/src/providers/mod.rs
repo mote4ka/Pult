@@ -6,7 +6,6 @@ use process::Pipe;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MISMATCH: Failure =
@@ -56,6 +55,37 @@ impl Window {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct Model {
+    pub id: String,
+    pub label: String,
+    pub default: bool,
+    pub efforts: Vec<String>,
+    pub preferred: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Generation {
+    pub model: String,
+    pub effort: Option<String>,
+}
+impl Generation {
+    pub fn check(&self, status: &Account) -> Result<()> {
+        if status.models.iter().any(|m| {
+            m.id == self.model
+                && match &self.effort {
+                    Some(e) => m.efforts.contains(e),
+                    None => m.efforts.is_empty(),
+                }
+        }) {
+            Ok(())
+        } else {
+            Err(Failure("Модель или уровень рассуждения недоступны. Обновите список и выберите другой вариант."))
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -64,13 +94,13 @@ pub struct Account {
     pub version: String,
     pub space: String,
     pub plan: String,
+    pub models: Vec<Model>,
     pub windows: Vec<Window>,
     pub ready: bool,
     pub reason: String,
     pub login: Option<String>,
     pub missing_cli: bool,
     pub checked_at: i64,
-    pub seen: BTreeMap<String, i64>,
     #[serde(skip)]
     pub servers: Vec<String>,
 }
@@ -158,10 +188,20 @@ impl Client {
         config: &Config,
         session: Option<&str>,
         prompt: &str,
+        generation: &Generation,
         delta: &mut (impl FnMut(&str) -> Result<()> + Send),
     ) -> Result<(String, String)> {
         let pipe = self.pipe.as_mut().ok_or(MISMATCH)?;
-        codex::chat(pipe, config, session, prompt, &mut self.interrupt, delta).await
+        codex::chat(
+            pipe,
+            config,
+            session,
+            prompt,
+            generation,
+            &mut self.interrupt,
+            delta,
+        )
+        .await
     }
     pub async fn close(&mut self, stop: bool) {
         if let Some(pipe) = self.pipe.as_mut() {

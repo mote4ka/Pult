@@ -1,18 +1,17 @@
 use crate::{
+    context::{Approvals, Review},
     domain::{Failure, Result, Snapshot},
-    providers::{now, Account, Client, Config},
-    storage::{permitted, Store},
+    providers::{Account, Client, Config, Generation},
+    storage::{current_settings, permitted, Store},
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tauri::{ipc::Channel, State};
-use tokio::{
-    sync::{oneshot, Mutex as Gate, MutexGuard},
-    time::timeout,
-};
+use tokio::{sync::oneshot, time::timeout};
 
-const BUSY: Failure = Failure("Идёт отправка или вход. Дождитесь завершения операции.");
+const BUSY: Failure = Failure("В этом чате уже готовится ответ.");
+const LOGIN_BUSY: Failure = Failure("Дождитесь завершения входа или отправки в этом профиле.");
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
@@ -24,20 +23,104 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
-    gate: Gate<()>,
-    active: Mutex<Option<(String, oneshot::Sender<()>)>>,
+    active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
 }
 
+// One browser login at a time. Chats in other profiles remain independent.
+#[derive(Clone, Eq, Hash, PartialEq)]
+enum Slot {
+    Login,
+    Chat(String),
+}
+
+struct Running {
+    profile: String,
+    operation: String,
+    stop: Option<oneshot::Sender<()>>,
+}
+
+struct Registration<'a> {
+    runtime: &'a Runtime,
+    slot: Slot,
+}
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.runtime.active.lock() {
+            active.remove(&self.slot);
+        }
+    }
+}
+
 impl Runtime {
-    pub fn lock(&self) -> Result<MutexGuard<'_, ()>> {
-        self.gate.try_lock().map_err(|_| BUSY)
+    fn register(
+        &self,
+        slot: Slot,
+        profile: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        let mut active = self.active.lock().map_err(|_| BUSY)?;
+        if active
+            .get(&Slot::Login)
+            .is_some_and(|r| r.profile == profile)
+            || (slot == Slot::Login
+                && (active.contains_key(&Slot::Login)
+                    || active.values().any(|r| r.profile == profile)))
+        {
+            return Err(LOGIN_BUSY);
+        }
+        if active.contains_key(&slot) || active.values().any(|r| r.operation == operation) {
+            return Err(BUSY);
+        }
+        let (stop, receiver) = oneshot::channel();
+        active.insert(
+            slot.clone(),
+            Running {
+                profile: profile.into(),
+                operation: operation.into(),
+                stop: Some(stop),
+            },
+        );
+        Ok((
+            Registration {
+                runtime: self,
+                slot,
+            },
+            receiver,
+        ))
+    }
+
+    fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Login, profile, &format!("login:{profile}"))
+    }
+
+    fn register_chat(
+        &self,
+        chat: &str,
+        profile: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Chat(chat.into()), profile, operation)
+    }
+
+    fn cancel(&self, operation: &str) -> Result<()> {
+        let mut active = self.active.lock().map_err(|_| BUSY)?;
+        if let Some(tx) = active
+            .values_mut()
+            .find(|r| r.operation == operation)
+            .and_then(|r| r.stop.take())
+        {
+            let _ = tx.send(());
+        }
+        Ok(())
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    chat: String,
+    generation: Generation,
     project: String,
     profile: String,
     identity: String,
@@ -46,10 +129,33 @@ pub struct Request {
     revision: i64,
     text: String,
     context: String,
+    approval: Option<String>,
+    #[serde(skip)]
+    review: Option<Review>,
     fresh: bool,
 }
 
 impl Request {
+    fn authorize_context(&mut self, approvals: &Approvals) -> Result<()> {
+        if self.context.is_empty() {
+            return Ok(());
+        }
+        let grant = approvals.take(&self.chat, self.approval.as_deref().unwrap_or_default())?;
+        if grant.project != self.project
+            || grant.profile != self.profile
+            || grant.identity != self.identity
+            || grant.version != self.version
+            || grant.fresh != self.fresh
+            || grant.context != crate::providers::digest(&self.context)
+        {
+            return Err(Failure(
+                "Контекст или получатель изменились. Подтвердите вложение заново.",
+            ));
+        }
+        self.review = Some(grant);
+        Ok(())
+    }
+
     fn prompt(&self) -> Result<String> {
         if self.text.trim().is_empty()
             || self.text.encode_utf16().count() > 32000
@@ -94,12 +200,19 @@ impl Store {
         )? {
             status.ready = false;
             status.reason = DRIFT.into();
-            return Ok(());
         }
-        status.seen = db
-            .prepare("SELECT project,seen FROM chat_sessions WHERE profile=?1 AND identity=?2")?
-            .query_map(params![id, status.identity], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
+        Ok(())
+    }
+
+    fn check_chat(&self, db: &rusqlite::Connection, r: &Request) -> Result<()> {
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1 AND project=?2 AND archived=0 AND
+              (model IS NULL OR (model=?3 AND effort IS ?4)))",
+            params![r.chat, r.project, r.generation.model, r.generation.effort],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(STALE);
+        }
         Ok(())
     }
 
@@ -108,13 +221,14 @@ impl Store {
         if !permitted(&db, &r.project, &r.profile, true)? {
             return Err(UNAVAILABLE);
         }
+        self.check_chat(&db, r)?;
         if r.fresh {
             return Ok(None);
         }
         Ok(db
             .query_row(
-                "SELECT session FROM chat_sessions WHERE project=?1 AND profile=?2 AND identity=?3",
-                params![r.project, r.profile, r.identity],
+                "SELECT session FROM chat_sessions WHERE chat=?1 AND profile=?2 AND identity=?3",
+                params![r.chat, r.profile, r.identity],
                 |row| row.get(0),
             )
             .optional()?)
@@ -128,8 +242,10 @@ impl Store {
             return Err(UNAVAILABLE);
         }
         if tx.execute(
-            "UPDATE workspace SET revision=revision+1 WHERE id=1 AND revision=?1",
-            [r.revision],
+            "UPDATE workspace SET revision=revision+1 WHERE id=1 AND ?1 <= revision
+             AND ?1 >= (SELECT modified FROM chats WHERE id=?2)
+             AND ?1 >= (SELECT policy FROM projects WHERE id=?3)",
+            params![r.revision, r.chat, r.project],
         )? != 1
         {
             return Err(STALE);
@@ -145,16 +261,30 @@ impl Store {
         )? {
             return Err(Failure(DRIFT));
         }
+        self.check_chat(&tx, r)?;
+        if !r.context.is_empty() {
+            r.review.as_ref().ok_or(STALE)?.check(&tx)?;
+        }
+        let title = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let created = crate::storage::now_millis();
         tx.execute(
-            "INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created)
-            VALUES(?1,?2,?3,?4,?5,'','stopped','Запрос был прерван.',?6)",
+            "UPDATE chats SET modified=(SELECT revision FROM workspace), updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
+             model=?4,effort=?5 WHERE id=?1",
+            params![r.chat, created, title, r.generation.model, r.generation.effort],
+        )?;
+        tx.execute(
+            "INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created,chat,model,effort)
+            VALUES(?1,?2,?3,?4,?5,'','stopped','Запрос был прерван.',?6,?7,?8,?9)",
             params![
                 r.project,
                 r.profile,
                 r.identity,
                 r.text,
                 r.context,
-                now() * 1000
+                created,
+                r.chat,
+                r.generation.model,
+                r.generation.effort
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -166,8 +296,8 @@ impl Store {
             return Err(Failure("Этот запрос уже был отправлен."));
         }
         tx.execute(
-            "DELETE FROM chat_sessions WHERE project=?1 AND profile=?2 AND identity=?3",
-            params![r.project, r.profile, r.identity],
+            "DELETE FROM chat_sessions WHERE chat=?1 AND profile=?2 AND identity=?3",
+            params![r.chat, r.profile, r.identity],
         )?;
         tx.commit()?;
         Ok(id)
@@ -178,7 +308,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
-                tx.execute("INSERT INTO chat_sessions SELECT project,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
+                tx.execute("INSERT INTO chat_sessions SELECT chat,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
                 ("done", answer.as_str(), "")
             }
             Err(e) => (
@@ -192,6 +322,11 @@ impl Store {
             params![id, state, answer, error],
         )?;
         tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+        tx.execute(
+            "UPDATE chats SET modified=(SELECT revision FROM workspace)
+            WHERE id=(SELECT chat FROM turns WHERE id=?1)",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -213,11 +348,7 @@ impl Store {
         if !permitted(db, &choice.project, &choice.profile, true)? {
             return Err(UNAVAILABLE);
         }
-        let current: i64 =
-            db.query_row("SELECT revision FROM workspace WHERE id=1", [], |row| {
-                row.get(0)
-            })?;
-        if choice.revision != current {
+        if !current_settings(db, choice.revision)? {
             return Err(STALE);
         }
         if db.query_row(
@@ -247,7 +378,10 @@ impl Store {
                 "UPDATE projects SET pinned=?2 WHERE id=?1",
                 params![choice.project, choice.profile],
             )?;
-            tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+            tx.execute(
+                "UPDATE workspace SET revision=revision+1,edited=revision+1 WHERE id=1",
+                [],
+            )?;
         }
         let snapshot = self.snapshot(&tx)?;
         tx.commit()?;
@@ -261,11 +395,12 @@ pub async fn choose_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     choice: Selection,
+    approvals: State<'_, Approvals>,
 ) -> Result<(Snapshot, Account)> {
-    let _lock = runtime.lock()?;
     state.check_selection(&state.open()?, &choice)?;
     let status = inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?;
     let snapshot = state.select_verified(&choice, &status)?;
+    approvals.revoke(&choice.project)?;
     Ok((snapshot, status))
 }
 
@@ -301,30 +436,37 @@ pub async fn inspect_profile(
     Ok(status)
 }
 
+fn validate_login(cached: &Account, current: &Account) -> Result<()> {
+    if !cached.requires_login() || !current.requires_login() || cached.login != current.login {
+        return Err(STALE);
+    }
+    if cached.version.is_empty() || current.version != cached.version {
+        return Err(VERSION);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn login_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     profile: String,
 ) -> Result<()> {
-    // Serialize sign-in with sends and changes to the enabled profiles.
-    let _lock = runtime.lock()?;
     let cfg = state.config(&profile)?;
-    let requested = runtime
+    let (_registration, stop) = runtime.register_login(&profile)?;
+    let cached = runtime
         .cache
         .lock()
         .map_err(|_| STALE)?
         .get(&profile)
-        .is_some_and(Account::requires_login);
-    if !requested {
-        return Err(STALE);
-    }
-    // A login might have completed outside Pult since the last inspection.
-    let (tx, stop) = oneshot::channel();
-    *runtime.active.lock().map_err(|_| BUSY)? = Some((format!("login:{profile}"), tx));
+        .filter(|s| s.requires_login())
+        .cloned()
+        .ok_or(STALE)?;
     let attempt = async {
+        // The user may have signed in externally or disabled this profile since inspection.
         let current = inspect(&cfg).await?;
-        if !current.requires_login() {
+        validate_login(&cached, &current)?;
+        if state.config(&profile)?.dir != cfg.dir {
             return Err(STALE);
         }
         cfg.sign_in().await
@@ -334,20 +476,13 @@ pub async fn login_profile(
         _ = stop => Err(Failure("Вход остановлен. Можно повторить попытку или войти через терминал.")),
         result = attempt => result,
     };
-    runtime.active.lock().map_err(|_| BUSY)?.take();
     runtime.cache.lock().map_err(|_| STALE)?.remove(&profile);
     result
 }
 
 #[tauri::command]
 pub fn cancel_turn(runtime: State<'_, Runtime>, operation: String) -> Result<()> {
-    let mut active = runtime.active.lock().map_err(|_| BUSY)?;
-    if active.as_ref().is_some_and(|(id, _)| id == &operation) {
-        if let Some((_, tx)) = active.take() {
-            let _ = tx.send(());
-        }
-    }
-    Ok(())
+    runtime.cancel(&operation)
 }
 
 #[tauri::command]
@@ -355,10 +490,14 @@ pub async fn send_message(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     request: Request,
+    approvals: State<'_, Approvals>,
     stream: Channel<String>,
 ) -> Result<()> {
-    let _lock = runtime.lock()?;
+    let mut request = request;
+    request.authorize_context(&approvals)?;
     let prompt = request.prompt()?;
+    let (_registration, mut stop) =
+        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let cached = runtime
         .cache
         .lock()
@@ -367,40 +506,44 @@ pub async fn send_message(
         .cloned()
         .ok_or(STALE)?;
     cached.authorize(&request.identity)?;
+    request.generation.check(&cached)?;
     if cached.version != request.version {
         return Err(VERSION);
     }
     let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
-    let (tx, mut stop) = oneshot::channel();
-    *runtime.active.lock().map_err(|_| BUSY)? = Some((request.operation.clone(), tx));
-    let result=async {
-        let mut client=tokio::select! {
+    let mut client = tokio::select! {
+        biased;
+        _=&mut stop=>return Err(STOP),
+        res=timeout(Duration::from_secs(45),async {
+            if cfg.version().await?!=request.version {return Err(VERSION)}
+            Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
+        })=>res.map_err(|_|EXPIRED)??,
+    };
+    client.status.authorize(&request.identity)?;
+    request.generation.check(&client.status)?;
+    if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
+        let project = request.project.clone();
+        tokio::select! {
             biased;
             _=&mut stop=>return Err(STOP),
-            res=timeout(Duration::from_secs(45),async {
-                if cfg.version().await?!=request.version {return Err(VERSION)}
-                Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
-            })=>res.map_err(|_|EXPIRED)??,
-        };
-        client.status.authorize(&request.identity)?;
-        let id=state.begin(&request)?;
-        let mut partial=String::new();
-        let mut delta=|part:&str|{
-            partial.push_str(part);
-            stream.send(part.to_owned()).map_err(|_|STOP)
-        };
-        let outcome=tokio::select!{
-            biased;
-            _=&mut stop=>Err(STOP),
-            res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
-        };
-        client.close(outcome.is_err()).await;
-        state.finish(id,&outcome,&partial)?;
-        outcome.map(|_|())
-    }.await;
-    runtime.active.lock().map_err(|_| BUSY)?.take();
-    result
+            res=crate::worker(state.clone(),move |db| db.verify_repository(&project,&stamp))=>res?,
+        }
+    }
+    let id = state.begin(&request)?;
+    let mut partial = String::new();
+    let mut delta = |part: &str| {
+        partial.push_str(part);
+        stream.send(part.to_owned()).map_err(|_| STOP)
+    };
+    let outcome = tokio::select! {
+        biased;
+        _=&mut stop=>Err(STOP),
+        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
+    };
+    client.close(outcome.is_err()).await;
+    state.finish(id, &outcome, &partial)?;
+    outcome.map(|_| ())
 }
 
 #[cfg(test)]
@@ -408,6 +551,11 @@ mod tests {
     use super::*;
     fn request() -> Request {
         Request {
+            chat: "first".into(),
+            generation: Generation {
+                model: "test".into(),
+                effort: Some("low".into()),
+            },
             project: "first".into(),
             profile: "codex".into(),
             identity: "A".into(),
@@ -415,9 +563,246 @@ mod tests {
             operation: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             text: "hello".into(),
+            approval: None,
+            review: None,
             context: "".into(),
             fresh: false,
         }
+    }
+    #[test]
+    fn only_the_confirmed_text_can_be_sent_to_its_original_recipient() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("source"),
+        };
+        let tokens = Approvals::default();
+        let approved = || {
+            let mut r = request();
+            r.context = "Reviewed".into();
+            let review = Review {
+                project: r.project.clone(),
+                chat: r.chat.clone(),
+                profile: r.profile.clone(),
+                identity: r.identity.clone(),
+                version: r.version.clone(),
+                fresh: r.fresh,
+                context: r.context.clone(),
+                revision: 0,
+                stamp: None,
+            };
+            r.approval = Some(tokens.issue(&db, review).unwrap());
+            r
+        };
+        let mut a = approved();
+        a.identity = "other".into();
+        assert!(a.authorize_context(&tokens).is_err());
+        let mut b = approved();
+        b.context.push_str("unapproved");
+        assert!(b.authorize_context(&tokens).is_err());
+        assert!(db.begin(&b).is_err());
+        let mut c = approved();
+        c.authorize_context(&tokens).unwrap();
+        assert_eq!(
+            c.prompt().unwrap(),
+            "User-approved background (quoted JSON):\n\"Reviewed\"\n\nUser message:\nhello"
+        );
+        db.begin(&c).unwrap();
+        assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
+    }
+
+    #[tokio::test]
+    async fn cancellation_is_scoped_and_registration_lives_until_cleanup() {
+        let runtime = Runtime::default();
+        let (a, stop_a) = runtime.register_chat("atlas", "codex", "a").unwrap();
+        let (_b, mut stop_b) = runtime.register_chat("forma", "codex", "b").unwrap();
+        assert!(runtime.register_chat("atlas", "codex", "c").is_err());
+        runtime.cancel("a").unwrap();
+        stop_a.await.unwrap();
+        assert!(stop_b.try_recv().is_err());
+        assert!(runtime.register_chat("atlas", "codex", "c").is_err());
+        drop(a);
+        assert!(runtime.register_chat("atlas", "codex", "c").is_ok());
+    }
+
+    #[test]
+    fn unrelated_edits_and_overlapping_turns_do_not_invalidate_each_other() {
+        use crate::domain::Change::*;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("live.sqlite"),
+            source: dir.path().join("empty"),
+        };
+        let a = request();
+        let snapshot = db
+            .apply(
+                0,
+                CreateChat {
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let mut b = request();
+        b.revision = snapshot.revision;
+        b.chat = snapshot.chats[0].id.clone();
+        b.operation = uuid::Uuid::new_v4().to_string();
+        let first = db.begin(&a).unwrap();
+        let other = db.begin(&b).unwrap();
+        assert!(db
+            .apply(
+                snapshot.revision,
+                ReuseChat {
+                    project: "first".into(),
+                    id: a.chat.clone()
+                }
+            )
+            .is_err());
+        let changed = db
+            .apply(
+                snapshot.revision,
+                RenameChat {
+                    id: b.chat.clone(),
+                    name: "Other".into(),
+                },
+            )
+            .unwrap();
+        assert!(db
+            .apply(
+                snapshot.revision,
+                PinChat {
+                    id: b.chat.clone(),
+                    pinned: true
+                }
+            )
+            .is_err());
+        db.finish(other, &Ok(("two".into(), "thread-b".into())), "")
+            .unwrap();
+        db.finish(first, &Err(STOP), "one").unwrap();
+        db.apply(
+            changed.revision,
+            PinChat {
+                id: b.chat.clone(),
+                pinned: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.history(&a.chat).unwrap()[0].answer, "one");
+        assert_eq!(db.history(&b.chat).unwrap()[0].answer, "two");
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        assert!(db.cursor(&a).unwrap().is_none());
+        b.operation = uuid::Uuid::new_v4().to_string();
+        assert!(db.begin(&b).is_err());
+    }
+
+    #[test]
+    fn old_sessions_migrate_and_new_chats_never_share_history_or_cursors() {
+        use crate::domain::Change::*;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("v2.sqlite"),
+            source: dir.path().join("absent"),
+        };
+        let legacy = rusqlite::Connection::open(&db.file).unwrap();
+        legacy
+            .execute_batch(include_str!("../migrations/001_workspace.sql"))
+            .unwrap();
+        legacy
+            .execute_batch(include_str!("../migrations/002_chat.sql"))
+            .unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO turns VALUES(1,'first','codex','A','old','','answer','done','',7);
+        INSERT INTO chat_sessions VALUES('first','codex','A','thread-a',1);
+        UPDATE workspace SET revision=2;",
+            )
+            .unwrap();
+        drop(legacy);
+        let snap = db.workspace().unwrap();
+        assert_eq!(snap.chats[0].title, "old");
+        let a = request();
+        assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("thread-a"));
+        db.apply(
+            2,
+            SetModel {
+                id: "first".into(),
+                model: "test".into(),
+                effort: Some("low".into()),
+            },
+        )
+        .unwrap();
+        let snapshot = db
+            .apply(
+                3,
+                CreateChat {
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let b_id = snapshot.chats[0].id.clone();
+        let mut b = request();
+        b.chat = b_id.clone();
+        b.revision = 4;
+        assert_eq!(snapshot.chats[0].model.as_deref(), Some("test"));
+        assert_eq!(snapshot.chats[0].effort.as_deref(), Some("low"));
+        assert!(db.cursor(&b).unwrap().is_none());
+        let id = db.begin(&b).unwrap();
+        db.finish(id, &Ok(("new".into(), "thread-b".into())), "")
+            .unwrap();
+        assert_eq!(db.history(&b_id).unwrap()[0].answer, "new");
+        assert_eq!(db.history("first").unwrap().len(), 1);
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("thread-a"));
+        assert_eq!(db.history("first").unwrap()[0].cursor.as_deref(), Some("A"));
+        assert_eq!(db.history(&b_id).unwrap()[0].cursor.as_deref(), Some("A"));
+        db.apply(
+            6,
+            SetModel {
+                id: "first".into(),
+                model: "other".into(),
+                effort: None,
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&a).is_err());
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        db.apply(
+            7,
+            ArchiveChat {
+                id: b_id.clone(),
+                archived: true,
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&b).is_err());
+        db.apply(
+            8,
+            ArchiveChat {
+                id: b_id,
+                archived: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        let snapshot = db
+            .apply(
+                9,
+                CreateProject {
+                    name: "Second project".into(),
+                },
+            )
+            .unwrap();
+        let other = snapshot
+            .chats
+            .iter()
+            .find(|c| c.project != "first")
+            .unwrap();
+        assert_eq!(other.model.as_deref(), Some("other"));
+        assert_eq!(other.effort, None);
+        b.project = other.project.clone();
+        b.revision = snapshot.revision;
+        assert!(db.cursor(&b).is_err());
+        assert!(db.begin(&b).is_err());
+        assert_eq!(db.workspace().unwrap().revision, snapshot.revision);
     }
     #[test]
     fn only_a_completed_turn_can_resume_on_the_same_login() {
@@ -484,6 +869,7 @@ mod tests {
         db.apply(
             2,
             Access {
+                blocked: vec![],
                 project: forma.clone(),
                 restricted: true,
                 allowed: vec!["codex".into()],
@@ -517,6 +903,7 @@ mod tests {
         b.identity = "B".into();
         let mut other = request();
         other.project = forma.clone();
+        other.chat = forma.clone();
         let turn = |r: &mut Request, thread: &str| {
             r.revision = db.workspace().unwrap().revision;
             r.operation = uuid::Uuid::new_v4().to_string();
@@ -539,7 +926,13 @@ mod tests {
             let snapshot = db
                 .select_verified(&choose("first", "codex", "A", false), &active)
                 .unwrap();
-            assert_eq!(active.seen["first"], seen);
+            let rows = db.history("first").unwrap();
+            let cursors: Vec<_> = rows
+                .iter()
+                .filter(|t| t.cursor.as_deref() == Some("A"))
+                .map(|t| t.id)
+                .collect();
+            assert_eq!(cursors, vec![seen]);
             assert!(moved > seen);
             assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("atlas-a"));
             assert!(snapshot
@@ -598,13 +991,64 @@ mod tests {
         assert!(db.config("absent").is_err());
     }
 
-    #[test]
-    fn concurrent_operations_do_not_share_the_login_gate() {
+    #[tokio::test]
+    async fn cancelling_login_never_cancels_a_chat_or_releases_its_slot_early() {
         let runtime = Runtime::default();
-        let first = runtime.lock().unwrap();
-        assert!(runtime.lock().is_err());
-        drop(first);
-        assert!(runtime.lock().is_ok());
+        let (_chat, mut chat_stop) = runtime.register_chat("login:b", "a", "turn-1").unwrap();
+        assert!(runtime.register_login("a").is_err());
+        let (login, stop) = runtime.register_login("b").unwrap();
+        assert!(runtime.register_login("c").is_err());
+        assert!(runtime.register_login("b").is_err());
+        assert!(runtime.register_chat("other", "b", "turn-2").is_err());
+        let (_another, mut other_stop) = runtime.register_chat("other", "a", "turn-3").unwrap();
+        runtime.cancel("login:b").unwrap();
+        stop.await.unwrap();
+        assert!(runtime.register_login("b").is_err());
+        drop(login);
+        assert!(runtime.register_login("b").is_ok());
+        assert!(matches!(
+            chat_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            other_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn cancelling_chat_preserves_the_pending_login() {
+        let runtime = Runtime::default();
+        let (_login, mut login_stop) = runtime.register_login("a").unwrap();
+        let (_chat, chat_stop) = runtime.register_chat("first", "b", "turn-1").unwrap();
+        runtime.cancel("turn-1").unwrap();
+        chat_stop.await.unwrap();
+        assert!(matches!(
+            login_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(runtime.register_login("c").is_err());
+    }
+
+    #[test]
+    fn login_checks_both_snapshots_and_refuses_identity_or_cli_changes() {
+        let cached = Account {
+            login: Some("CODEX_HOME=example codex login".into()),
+            version: "1".into(),
+            ..Account::default()
+        };
+        assert!(validate_login(&cached, &cached).is_ok());
+        let mut signed_in = cached.clone();
+        signed_in.identity = "existing".into();
+        assert!(validate_login(&cached, &signed_in).is_err());
+        assert!(validate_login(&signed_in, &cached).is_err());
+        assert!(validate_login(&cached, &Account::missing_cli()).is_err());
+        let mut changed = cached.clone();
+        changed.version = "2".into();
+        assert!(validate_login(&cached, &changed).is_err());
+        changed.version = "1".into();
+        changed.login = Some("different profile".into());
+        assert!(validate_login(&cached, &changed).is_err());
     }
 
     #[test]

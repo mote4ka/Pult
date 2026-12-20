@@ -1,13 +1,18 @@
 mod chat;
-mod providers;
-use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
+mod context;
 mod domain;
+mod providers;
+mod repository;
 mod storage;
 #[cfg(test)]
 mod tests;
 mod transfer;
+mod tray;
 
+use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
+use context::{approve_context, Approvals};
 use domain::{Change, Failure, Result, Snapshot, Turn};
+use repository::{link_repository, repository_status};
 use std::{env, fs, path::PathBuf};
 use storage::Store;
 use tauri::{Manager, State};
@@ -28,13 +33,7 @@ async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
 }
 
 #[tauri::command]
-async fn apply_change(
-    runtime: State<'_, Runtime>,
-    state: State<'_, Store>,
-    revision: i64,
-    change: Change,
-) -> Result<Snapshot> {
-    let _lock = runtime.lock()?;
+async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) -> Result<Snapshot> {
     if matches!(
         change,
         Change::Pin {
@@ -48,8 +47,8 @@ async fn apply_change(
 }
 
 #[tauri::command]
-async fn history(state: State<'_, Store>, project: String) -> Result<Vec<Turn>> {
-    worker(state, move |db| db.history(&project)).await
+async fn history(state: State<'_, Store>, chat: String) -> Result<Vec<Turn>> {
+    worker(state, move |db| db.history(&chat)).await
 }
 
 fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
@@ -67,6 +66,7 @@ fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Runtime::default())
+        .manage(Approvals::default())
         .setup(|app| {
             let dir = data_dir("PULT_DESKTOP_DATA_DIR", app.path().app_local_data_dir()?)?;
             let legacy = data_dir("PULT_DATA_DIR", app.path().local_data_dir()?.join("Pult"))?;
@@ -75,10 +75,19 @@ pub fn run() {
                 file: dir.join("desktop.sqlite"),
                 source: legacy.join("chat.sqlite"),
             });
+            #[cfg(any(windows, target_os = "macos"))]
+            let available = tray::install(app).is_ok();
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let available = false;
+            app.manage(tray::Tray::new(available));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            tray::connect_tray,
+            link_repository,
+            repository_status,
+            approve_context,
             apply_change,
             history,
             inspect_profile,

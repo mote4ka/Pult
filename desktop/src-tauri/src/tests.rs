@@ -49,6 +49,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
     s.apply(
         2,
         Access {
+            blocked: vec![],
             project: project.clone(),
             restricted: true,
             allowed: vec!["codex".into()],
@@ -75,6 +76,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         .apply(
             5,
             Access {
+                blocked: vec![],
                 project: project.clone(),
                 restricted: true,
                 allowed: vec![],
@@ -257,4 +259,137 @@ fn newer_schema_is_never_downgraded() {
         .execute_batch("PRAGMA user_version=9")
         .unwrap();
     assert!(s.workspace().is_err());
+}
+
+#[test]
+fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
+    let (_dir, store) = fixture();
+    let reuse = || ReuseChat {
+        project: "first".into(),
+        id: "first".into(),
+    };
+    let snap = store
+        .apply(
+            0,
+            CreateChat {
+                project: "first".into(),
+            },
+        )
+        .unwrap();
+    let second = snap.chats[0].id.clone();
+    store
+        .apply(
+            1,
+            SetModel {
+                id: second,
+                model: "test".into(),
+                effort: Some("high".into()),
+            },
+        )
+        .unwrap();
+    let snap = store.apply(2, reuse()).unwrap();
+    assert_eq!(snap.chats.len(), 2);
+    let chat = snap.chats.iter().find(|c| c.id == "first").unwrap();
+    assert_eq!(chat.model.as_deref(), Some("test"));
+    assert_eq!(chat.effort.as_deref(), Some("high"));
+    store
+        .apply(
+            3,
+            PinChat {
+                id: "first".into(),
+                pinned: true,
+            },
+        )
+        .unwrap();
+    assert!(store.apply(4, reuse()).is_err());
+    store
+        .apply(
+            4,
+            PinChat {
+                id: "first".into(),
+                pinned: false,
+            },
+        )
+        .unwrap();
+    store
+        .apply(
+            5,
+            TaskCard {
+                id: "first".into(),
+                task: crate::domain::Task {
+                    goal: "Keep me".into(),
+                    decisions: String::new(),
+                    next: String::new(),
+                },
+            },
+        )
+        .unwrap();
+    assert!(store.apply(6, reuse()).is_err());
+    assert_eq!(store.workspace().unwrap().revision, 6);
+}
+
+#[test]
+fn desktop_041_upgrade_preserves_pinned_login_chat_and_resume_cursor_twice() {
+    let (_dir, store) = fixture();
+    let db = Connection::open(&store.file).unwrap();
+    db.execute_batch(include_str!("../migrations/001_workspace.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../migrations/002_chat.sql"))
+        .unwrap();
+    db.execute_batch(
+        "UPDATE profiles SET enabled=0 WHERE id='codex';
+         INSERT INTO profiles(id,name,provider,enabled) VALUES('extra','1','codex',1);
+         UPDATE projects SET note='keep this',restricted=1,pinned='extra' WHERE id='first';
+         INSERT INTO access VALUES('first','extra');
+         INSERT INTO profile_logins VALUES('extra','login-1');
+         INSERT INTO turns VALUES(1,'first','extra','login-1','question','context','answer','done','',100);
+         INSERT INTO chat_sessions VALUES('first','extra','login-1','session-1',1);"
+    ).unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let state = store.workspace().unwrap();
+        assert_eq!(state.chats.len(), 1);
+        assert_eq!(state.chats[0].id, "first");
+        assert_eq!(state.projects[0].note, "keep this");
+        assert_eq!(state.projects[0].pinned.as_deref(), Some("extra"));
+        assert_eq!(state.projects[0].allowed, ["extra"]);
+        assert!(state.profiles.iter().any(|p| p.name == "1" && p.enabled));
+        let db = store.open().unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM chat_sessions s JOIN profile_logins l USING(profile,identity)
+             JOIN turns t ON t.id=s.seen AND t.chat=s.chat
+             WHERE s.session='session-1' AND s.chat='first' AND s.identity='login-1'
+             AND t.answer='answer' AND t.context='context'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        assert!(!db
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap());
+    }
+}
+
+#[test]
+fn failed_upgrade_leaves_old_database_at_its_original_revision() {
+    let (_dir, store) = fixture();
+    let db = Connection::open(&store.file).unwrap();
+    db.execute_batch(include_str!("../migrations/001_workspace.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../migrations/002_chat.sql"))
+        .unwrap();
+    // Simulate a conflict during migration 005, after 003 and 004 have run.
+    db.execute_batch("CREATE TABLE context_blocks (legacy TEXT);")
+        .unwrap();
+    assert!(store.open().is_err());
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    assert!(db.prepare("SELECT project FROM chat_sessions").is_ok());
+    assert!(db.prepare("SELECT * FROM chats").is_err());
 }

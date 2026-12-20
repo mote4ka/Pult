@@ -26,7 +26,7 @@ npm test
 npm start
 ```
 
-Сторонних npm-зависимостей у прототипа нет. Для реального диалога установите [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/setup) и выполните [вход](../README.md). На машине без CLI можно запускать модульные тесты. Предупреждение Node об экспериментальном статусе SQLite встречалось на версии 22.20.
+Сторонних npm-зависимостей у прототипа нет. Для реального диалога установите [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/setup) и выполните [вход](PROTOTYPE-GUIDE.md#первый-диалог). На машине без CLI можно запускать модульные тесты. Предупреждение Node об экспериментальном статусе SQLite встречалось на версии 22.20.
 
 Команды для проверки установленного клиента можно выполнять отдельно.
 

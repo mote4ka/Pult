@@ -5,9 +5,13 @@ import type { Change, Profile, Project, Snapshot } from '../ipc/workspace'
 export const canUse = (p: Project, id: string) => !p.restricted || p.allowed.includes(id)
 export const available = (p: Project, profile: Profile) => profile.enabled && canUse(p, profile.id)
 
-export function until(date: string, now = new Date()): string {
+export function daysLeft(date: string, now: Date) {
   const localDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const days = Math.round((Date.parse(date) - localDay) / 86_400_000)
+  return Math.round((Date.parse(date) - localDay) / 86_400_000)
+}
+
+export function until(date: string, now = new Date()): string {
+  const days = daysLeft(date, now)
   if (!Number.isFinite(days) || days < 0) return 'Уточнить дату'
   if (days === 0) return 'Сегодня'
   if (days === 1) return 'Завтра'
@@ -18,24 +22,28 @@ export function until(date: string, now = new Date()): string {
 interface Workspace {
   data: Snapshot | null
   projectId: string
+  chatId: string
   busy: boolean
   error: string
-  select: (id: string) => void
+  select: (id: string, chat?: string) => void
   clearError: () => void
   load: () => Promise<void>
   save: (change: Change) => Promise<boolean>
 }
 export const useWorkspace = create<Workspace>((set, get) => ({
-  data: null, projectId: localStorage.getItem('project') ?? '', busy: false, error: '',
-  select: (id) => {
+  data: null, chatId: localStorage.getItem('chat') ?? '', projectId: localStorage.getItem('project') ?? '', busy: false, error: '',
+  select: (id, chat) => {
+    const saved = chat ?? localStorage.getItem('chat:' + id) ?? ''
     localStorage.setItem('project', id)
-    set({ projectId: id, error: '' })
+    localStorage.setItem('chat', saved)
+    localStorage.setItem('chat:' + id, saved)
+    set({ projectId: id, chatId: saved, error: '' })
   },
   clearError: () => set({ error: '' }),
   load: async () => {
     if (get().busy) return
     set({ busy: true, error: '' })
-    try { set({ data: await workspace() }) }
+    try { publish(await workspace()) }
     catch (e) { set({ error: describe(e) }) }
     finally { set({ busy: false }) }
   },
@@ -45,7 +53,16 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     set({ busy: true, error: '' })
     try {
       const next = await update(data.revision, change)
-      set({ data: next })
+      publish(next)
+      if (change.type === 'reuseChat') select(change.project, change.id)
+      if (change.type === 'createChat') {
+        const created = next.chats.find(c => !data.chats.some(before => before.id === c.id))
+        if (created) select(created.project, created.id)
+      }
+      if (change.type === 'archiveChat' && !change.archived) {
+        const restored = next.chats.find(c => c.id === change.id)
+        if (restored) select(restored.project, restored.id)
+      }
       if (change.type === 'createProject' || change.type === 'import') {
         const created = next.projects.find(p => !data.projects.some(before => before.id === p.id))
         if (created) select(created.id)
@@ -57,3 +74,8 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     } finally { set({ busy: false }) }
   },
 }))
+
+// A background completion may return a more recent snapshot while an edit is in progress.
+export function publish(next: Snapshot) {
+  useWorkspace.setState(s => !s.data || next.revision >= s.data.revision ? { data: next } : s)
+}

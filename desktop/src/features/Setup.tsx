@@ -36,8 +36,8 @@ function Installation({ profile }: { profile: Profile }) {
     <p>{mac ? 'Нажмите ⌘ + Пробел и откройте «Терминал».' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'}{' '}
       {standalone ? 'Вставьте команду и нажмите Enter. Она скачает и запустит официальный установщик OpenAI.' :
         'При установленном Node.js выполните команду npm.'}</p>
-    <Command text={standalone ? 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' : mac ? brew : npm} />
-    {(mac || standalone) && <details>
+    <Command text={standalone ? 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' : npm} />
+    {standalone && <details>
       <summary>Другой способ установки</summary>
       <p>Достаточно одного способа. Если у вас уже есть {mac ? 'Homebrew' : 'Node.js с npm'}, можно использовать эту команду.</p>
       <Command text={mac ? brew : npm} />
@@ -49,6 +49,14 @@ function Installation({ profile }: { profile: Profile }) {
       <p>Инструкции по установке — developers.openai.com/codex/cli.</p>
     </details>
   </>
+}
+
+function VerificationHelp() {
+  return <details>
+    <summary>OpenAI просит номер телефона</summary>
+    <p>Это отдельная проверка доступа к Codex. Код из приложения-аутентификатора подходит для двухфакторного входа. Если сайт просит подтвердить номер, Пульт не может заменить этот шаг.</p>
+    <p>Если подтверждение недоступно, остановите попытку. Профиль сохранится. Для помощи с доступом обратитесь на help.openai.com.</p>
+  </details>
 }
 
 interface Props {
@@ -129,6 +137,7 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
           <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
           {problem && <p className="warning" role="alert">{problem}</p>}
           <button onClick={stopLogin}>Остановить вход</button>
+          <VerificationHelp />
         </> : !status ? <h2 role="status">Проверяем профиль…</h2>
           : status.missingCli ? <>
             <Installation profile={profile} />
@@ -136,13 +145,14 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
             {retry('Проверить установку')}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>
-            <p>В браузере выберите нужный аккаунт ChatGPT. Если потребуется вход, используйте Google, Apple или почту и пароль от ChatGPT. Пульту не нужны пароль от почты и API-ключ. Пароль и код подтверждения вводите только на сайте сервиса.</p>
+            <p>В браузере выберите нужный аккаунт ChatGPT. Если потребуется вход, используйте Google, Apple или почту и пароль от ChatGPT. Вводите пароль и код подтверждения только на сайте сервиса.</p>
             {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
             {problem && <p className="warning" role="alert">{problem}</p>}
             <div className="setup-actions">
               <button className="primary" disabled={locked} onClick={signIn}><ExternalLink />Войти через ChatGPT</button>
               <button disabled={locked} onClick={refresh}>Проверить вход</button>
             </div>
+            <VerificationHelp />
             <details>
               <summary>Войти через терминал</summary>
               <p>Выполните всю команду в {/Win/i.test(navigator.platform) ? 'PowerShell' : 'терминале'}. Она относится к «{profile.name}». Завершите вход в браузере и нажмите «Проверить вход».</p>

@@ -41,3 +41,24 @@ fn sign_in_is_not_a_repair_for_an_existing_account() {
     account.ready = true;
     assert!(!account.requires_login());
 }
+
+#[test]
+fn validate_model_and_effort_together() {
+    let mut account = Account {
+        models: codex::model_list(&json!({"data":[
+            {"model":"main","displayName":"Visible","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]},
+            {"model":"hidden","hidden":true}
+        ]})),
+        ..Account::default()
+    };
+    assert_eq!(account.models.len(), 1);
+    let mut choice = Generation {
+        model: "main".into(),
+        effort: Some("medium".into()),
+    };
+    assert!(choice.check(&account).is_ok());
+    choice.effort = Some("unknown".into());
+    assert!(choice.check(&account).is_err());
+    account.models.clear();
+    assert!(choice.check(&account).is_err());
+}

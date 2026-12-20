@@ -3,7 +3,7 @@ import type { Status } from './Usage'
 import { QuotaJournal } from './quotaJournal'
 
 const sample = (checkedAt: number, left: number, reset: number | null = 200): Status => ({
-  identity: 'fingerprint', checkedAt, ready: left > 0, seen: { privateProject: 10 },
+  identity: 'fingerprint', checkedAt, ready: left > 0, models: [],
   user: 'privateEmail', plan: 'privatePlan', space: 'privateSpace', version: 'v1',
   reason: 'privateError', login: 'privateCommand', windows: [{ label: '5 ч', left, reset }],
 })

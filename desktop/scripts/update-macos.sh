@@ -1,0 +1,93 @@
+#!/bin/bash
+# macOS 12+, including the system Bash 3.2. Run as the owner of the app.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+die() { printf 'Пульт: %s\n' "$*" >&2; exit 1; }
+
+version=0.7.1
+app=/Applications/Pult.app
+data=${PULT_DESKTOP_DATA_DIR:-"$HOME/Library/Application Support/app.pult.desktop"}
+[[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
+tag=$1
+expected=$2
+[[ $tag =~ ^mac-0\.7\.1-beta\.[0-9]+$ && $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте тег и SHA-256.'
+[[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64) == 1 ]] || die 'Нужен Mac с Apple Silicon.'
+[[ $data == /* && -w /Applications ]] || die 'Проверьте путь к данным и права записи в «Программы».'
+[[ ! -L "$app" ]] || die 'Путь установки занят символической ссылкой.'
+
+check_closed() {
+  local result=0
+  pgrep -x 'Pult|pult-desktop' >/dev/null || result=$?
+  [[ $result == 1 ]] || die 'Закройте Пульт через ⌘Q и повторите обновление.'
+}
+
+plist() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist"; }
+check_id() {
+  [[ $(plist "$1" CFBundleIdentifier) == app.pult.desktop ]] || die 'Не удалось подтвердить идентификатор Пульта.'
+}
+
+check_closed
+if [[ -e "$app" ]]; then
+  check_id "$app"
+  old=$(plist "$app" CFBundleShortVersionString)
+  [[ $old =~ ^0\.([0-9]{1,6})\.([0-9]{1,6})$ ]] || die 'Неизвестная версия установленного приложения.'
+  minor=$((10#${BASH_REMATCH[1]}))
+  patch=$((10#${BASH_REMATCH[2]}))
+  (( minor < 7 || (minor == 7 && patch <= 1) )) || die 'Установленная версия новее. Обновление отменено.'
+fi
+
+# Stage on the destination volume so that both renames stay on one filesystem.
+stage=$(mktemp -d /Applications/.Pult-update.XXXXXXXX)
+cleanup() {
+  local result=$?
+  trap - EXIT INT TERM HUP
+  if [[ -d "$stage/previous.app" && $result != 0 ]]; then
+    if [[ -e "$app" || -L "$app" ]] || ! mv "$stage/previous.app" "$app"; then
+      printf 'Предыдущая версия сохранена в %s/previous.app\n' "$stage" >&2
+      exit 1
+    fi
+  fi
+  rm -rf "$stage"
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+zip="$stage/Pult-macOS.zip"
+if [[ $# == 3 ]]; then
+  cat < "$3" > "$zip"
+else
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 \
+    "https://github.com/mote4ka/Pult/releases/download/$tag/Pult-macOS.zip" -o "$zip"
+fi
+actual=$(shasum -a 256 "$zip")
+[[ ${actual%% *} == "$expected" ]] || die 'Контрольная сумма ZIP не совпала. Приложение не изменено.'
+ditto -x -k "$zip" "$stage/new"
+new="$stage/new/Pult.app"
+[[ -d "$new" && ! -L "$new" ]] || die 'В ZIP отсутствует Pult.app.'
+codesign --verify --deep --strict "$new"
+check_id "$new"
+[[ $(plist "$new" CFBundleShortVersionString) == "$version" ]] || die 'Версия в ZIP отличается от ожидаемой.'
+exe=$(plist "$new" CFBundleExecutable)
+[[ $exe == pult-desktop && -x "$new/Contents/MacOS/$exe" ]] || die 'Не найден исполняемый файл Пульта.'
+lipo "$new/Contents/MacOS/$exe" -verify_arch arm64
+
+# Keep backups private. Do not copy login directories or change the live DB.
+check_closed
+if [[ -e "$app" || -e "$data/desktop.sqlite" ]]; then
+  mkdir -p "$data/backups"
+  backup=$(mktemp -d "$data/backups/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
+  for suffix in '' -wal -shm -journal; do
+    file="$data/desktop.sqlite$suffix"
+    if [[ -e "$file" ]]; then cp "$file" "$backup/"; fi
+  done
+  if [[ -e "$app" ]]; then
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$backup/Pult.app.zip"
+  fi
+  printf 'Резервная копия: %s\n' "$backup"
+fi
+check_closed
+if [[ -e "$app" ]]; then mv "$app" "$stage/previous.app"; fi
+mv "$new" "$app"
+printf 'Установлен Пульт %s.\n' "$version"
+open "$app" || printf 'Откройте Пульт в «Программах» и проверьте сообщение macOS.\n' >&2

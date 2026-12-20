@@ -28,6 +28,9 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub note: String,
+    pub folder: Option<String>,
+    pub blocked: Vec<String>,
+    pub policy: i64,
     pub restricted: bool,
     pub pinned: Option<String>,
     pub allowed: Vec<String>,
@@ -41,11 +44,34 @@ pub struct Snapshot {
     pub imported: bool,
     pub source_available: bool,
     pub projects: Vec<Project>,
+    pub chats: Vec<Conversation>,
     pub profiles: Vec<Profile>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Conversation {
+    pub task: Task,
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    pub turns: i64,
+    pub pinned: bool,
+    pub archived: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    pub goal: String,
+    pub decisions: String,
+    pub next: String,
 }
 
 #[derive(Serialize)]
 pub struct Turn {
+    pub cursor: Option<String>,
     pub id: i64,
     pub profile: String,
     pub text: String,
@@ -54,17 +80,56 @@ pub struct Turn {
     pub state: String,
     pub error: String,
     pub created: i64,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
+    CreateChat {
+        project: String,
+    },
+    ReuseChat {
+        id: String,
+        project: String,
+    },
+    RenameChat {
+        id: String,
+        name: String,
+    },
+    PinChat {
+        id: String,
+        pinned: bool,
+    },
+    ArchiveChat {
+        id: String,
+        archived: bool,
+    },
+    SetModel {
+        id: String,
+        model: String,
+        effort: Option<String>,
+    },
     CreateProject {
         name: String,
     },
     RenameProject {
         id: String,
         name: String,
+    },
+    TaskCard {
+        id: String,
+        task: Task,
+    },
+    #[serde(skip)]
+    LinkRepository {
+        project: String,
+        folder: String,
+        folder_id: String,
+    },
+    UnlinkRepository {
+        project: String,
     },
     Note {
         project: String,
@@ -86,6 +151,7 @@ pub enum Change {
         project: String,
         restricted: bool,
         allowed: Vec<String>,
+        blocked: Vec<String>,
     },
     Pin {
         project: String,

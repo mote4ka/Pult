@@ -60,11 +60,15 @@ pub fn copy_records(db: &Connection) -> Result<()> {
             SELECT 'legacy:'||id,name,provider,enabled FROM legacy.profiles ORDER BY rowid;
         INSERT INTO main.projects(id,name,note,restricted)
             SELECT 'legacy:'||id,name,note,1 FROM legacy.projects ORDER BY rowid;
+        INSERT INTO main.chats(id,project,title,updated)
+            SELECT 'legacy:'||p.id,'legacy:'||p.id,
+                coalesce((SELECT substr(trim(text),1,60) FROM legacy.turns WHERE project=p.id ORDER BY id LIMIT 1),''),
+                coalesce((SELECT max(created) FROM legacy.turns WHERE project=p.id),0) FROM legacy.projects p;
         CREATE TEMP TABLE id_offset AS SELECT coalesce(max(id),0) AS n FROM main.turns;
-        INSERT INTO main.turns(id,project,profile,identity,text,context,answer,state,error,created)
+        INSERT INTO main.turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
             SELECT id+(SELECT n FROM id_offset),'legacy:'||project,'legacy:'||profile,identity,text,context,answer,
                 CASE state WHEN 'pending' THEN 'stopped' ELSE state END,
-                CASE state WHEN 'pending' THEN 'Запрос прерван до переноса.' ELSE error END,created
+                CASE state WHEN 'pending' THEN 'Запрос прерван до переноса.' ELSE error END,created,'legacy:'||project
             FROM legacy.turns;
         INSERT INTO main.archived_sessions(project,profile,identity,session,seen)
             SELECT 'legacy:'||project,'legacy:'||profile,identity,session,seen+(SELECT n FROM id_offset) FROM legacy.sessions;

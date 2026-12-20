@@ -11,13 +11,17 @@ on:
         description: Build only the Apple Silicon demo
         type: boolean
         default: false
+      publish_mac_beta:
+        description: Publish the verified Apple Silicon demo as a pre-release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -62,6 +66,9 @@ jobs:
           name: Pult-Windows-x86_64
           path: desktop/Pult.exe
           if-no-files-found: error
+      - name: Test update safeguards and rollback
+        if: runner.os == 'macOS'
+        run: /bin/bash scripts/test-update-macos.sh
       - name: Build macOS application
         if: runner.os == 'macOS'
         run: npm run tauri -- build --bundles app
@@ -76,12 +83,30 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" Pult-macOS.zip
-          shasum -a 256 Pult-macOS.zip > SHA256SUMS
+          shasum -a 256 Pult-macOS.zip | tee SHA256SUMS
           shasum -a 256 -c SHA256SUMS
           ditto -x -k Pult-macOS.zip "$RUNNER_TEMP/verify-pult"
           cd "$RUNNER_TEMP/verify-pult"
           codesign --verify --deep --strict "$app"
           file "$app/Contents/MacOS/$exe"
+      - name: Install Mac demo twice in an isolated folder and verify backup
+        if: runner.os == 'macOS' && inputs.mac_demo
+        run: |
+          set -euo pipefail
+          export PULT_DESKTOP_DATA_DIR="$RUNNER_TEMP/pult-smoke-data"
+          export apps="$RUNNER_TEMP/Apps"
+          mkdir -p "$apps" "$PULT_DESKTOP_DATA_DIR"
+          sed -e 's|/Applications|"$apps"|g' -e '/^open /d' scripts/update-macos.sh > "$RUNNER_TEMP/updater-test.sh"
+          ! grep -qE '/Applications|^open ' "$RUNNER_TEMP/updater-test.sh" || exit 1
+          zip="$PWD/src-tauri/target/release/bundle/macos/Pult-macOS.zip"
+          digest=$(shasum -a 256 "$zip" | cut -d' ' -f1)
+          version=$(node -p "require('./package.json').version")
+          for attempt in 1 2; do
+            /bin/bash "$RUNNER_TEMP/updater-test.sh" "mac-$version-beta.$GITHUB_RUN_NUMBER" "$digest" "$zip"
+            codesign --verify --deep --strict "$apps/Pult.app"
+          done
+          ditto -x -k "$PULT_DESKTOP_DATA_DIR"/backups/*/Pult.app.zip "$RUNNER_TEMP/restore-test"
+          codesign --verify --deep --strict "$RUNNER_TEMP/restore-test/Pult.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
@@ -89,8 +114,49 @@ jobs:
           path: desktop/src-tauri/target/release/bundle/macos/Pult-macOS.zip
           if-no-files-found: error
 
+  mac_beta:
+    name: Publish Apple Silicon beta
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.mac_demo && inputs.publish_mac_beta && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Pult-macOS
+          path: packages
+      - name: Publish verified ZIP and updater
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s Pult-macOS.zip
+          cp ../desktop/scripts/update-macos.sh .
+          sha256sum Pult-macOS.zip update-macos.sh | tee SHA256SUMS
+          version=$(jq -er .version ../desktop/package.json)
+          tag="mac-$version-beta.$GITHUB_RUN_NUMBER"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариального заверения Apple.
+          Полностью закройте Пульт (⌘Q). Откройте Терминал в папке с тремя скачанными файлами и выполните
+          \`\`\`sh
+          shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh $tag $(cut -d' ' -f1 SHA256SUMS | head -1) ./Pult-macOS.zip
+          \`\`\`
+          Установщик сохраняет копию прежнего приложения из /Applications и локальной базы, если они есть.
+          В разделе «Аккаунты» выберите «Как подключить». Требуется Codex CLI. Вход проходит на сайте сервиса.
+          EOF
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Пульт $version · macOS Apple Silicon · Beta $GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md" Pult-macOS.zip update-macos.sh SHA256SUMS
+
   fedora:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !inputs.mac_demo || startsWith(github.ref, 'refs/tags/v') }}
     name: Pult / Fedora 44 x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -113,11 +179,21 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - run: npm ci
-      - run: npm run build:rpm
+      - name: Build Fedora RPM
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            config=$(printf '{"bundle":{"linux":{"rpm":{"release":"0.beta.%s"}}}}' "$GITHUB_RUN_NUMBER")
+            npm run build:rpm -- --config "$config"
+          else
+            npm run build:rpm
+          fi
       - name: Inspect RPM and checksum
         run: |
           cd src-tauri/target/release/bundle/rpm
           rpm -qip ./*.rpm
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$(rpm -qp --qf '%{RELEASE}' ./*.rpm)" = "0.beta.$GITHUB_RUN_NUMBER"
+          fi
           rpm -qpR ./*.rpm
           sha256sum *.rpm | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -133,25 +209,24 @@ jobs:
             registry.fedoraproject.org/fedora:44 bash -seu < scripts/test-fedora.sh
 
   release:
-    name: Prepare desktop release
+    name: Publish beta or prepare tagged release
     needs: [verify, fedora]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: Pult-*
           merge-multiple: true
           path: packages
-      - name: Create draft with all three builds
-        working-directory: packages
+      - name: Verify packages and create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          sha256sum -c SHA256SUMS
-          sha256sum Pult.exe Pult-macOS.zip ./*.rpm > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Pult $GITHUB_REF_NAME" --generate-notes Pult.exe Pult-macOS.zip ./*.rpm SHA256SUMS
+        run: bash desktop/scripts/release.sh
