@@ -2563,6 +2563,7 @@ version = "0.7.10"
 dependencies = [
  "chrono",
  "git2",
+ "reqwest",
  "rfd",
  "rusqlite",
  "serde",

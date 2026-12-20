@@ -35,6 +35,7 @@ pub struct Runtime {
 // One browser login at a time. Chats in other profiles remain independent.
 #[derive(Clone, Eq, Hash, PartialEq)]
 enum Slot {
+    Local,
     Login,
     Chat(String),
 }
@@ -45,7 +46,7 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
 }
 
-struct Registration<'a> {
+pub(crate) struct Registration<'a> {
     runtime: &'a Runtime,
     slot: Slot,
 }
@@ -104,6 +105,13 @@ impl Runtime {
             },
             receiver,
         ))
+    }
+
+    pub(crate) fn register_local(
+        &self,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Local, "ollama", operation)
     }
 
     fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {

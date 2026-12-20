@@ -40,6 +40,31 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('runs a local chat without a Codex login and saves it only for this project', async () => {
+    const user = userEvent.setup()
+    const model = { name: 'qwen2.5:1.5b', digest: 'abc' }
+    vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'ollama_models') return [model]
+      if (cmd === 'local_document') return { version: 1, body: args.change?.[1] ?? '{}' }
+      if (cmd === 'ollama_chat') {
+        args.stream.onmessage('Ответ')
+        return 'Ответ'
+      }
+    }) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByText('Ollama и агенты'))
+    await user.type(await screen.findByLabelText('Сообщение для Ollama'), 'Привет')
+    await user.click(screen.getByText('Отправить локально'))
+    await screen.findByText('История проекта')
+    expect(invoke).toHaveBeenCalledWith('ollama_chat', expect.objectContaining({
+      model, messages: [{ role: 'user', content: 'Привет' }],
+    }))
+    expect(invoke).toHaveBeenCalledWith('local_document', {
+      project: 'atlas', section: 'chat', change: [1, JSON.stringify({ rows: [{ model, text: 'Привет', answer: 'Ответ' }] })],
+    })
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
   it('restores the selected theme independently of the current chat', async () => {
     const user = userEvent.setup()
     const first = render(<App />)

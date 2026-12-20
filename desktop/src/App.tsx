@@ -1,3 +1,4 @@
+import { Local } from './local/Local'
 import { useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
@@ -76,16 +77,19 @@ export default function App() {
   const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
+  const [local, showLocal] = useState(false)
   const [pool, showPool] = useState(false)
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
   const [setupMode, setSetupMode] = useState<SetupMode>('cli')
   function setPool(value: boolean) {
+    showLocal(false)
     setSetupMode('cli')
     setSetupId(null)
     showPool(value)
   }
   function guide(id: string, mode: SetupMode = 'cli') {
+    showLocal(false)
     setSetupMode(mode)
     clearError()
     showSearch(false)
@@ -187,7 +191,7 @@ export default function App() {
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -208,7 +212,7 @@ export default function App() {
       </header>
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
+      {local ? <Local key={project.id} project={project.id} /> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
         select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}>
         {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
           allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}

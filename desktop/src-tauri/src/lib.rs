@@ -2,6 +2,8 @@ mod chat;
 pub mod codex_web;
 mod context;
 mod domain;
+mod local_data;
+mod ollama;
 mod providers;
 mod repository;
 mod storage;
@@ -68,6 +70,9 @@ pub fn run() {
     let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
         workspace,
         codex_web::open_codex_web,
+        local_data::local_document,
+        ollama::ollama_models,
+        ollama::ollama_chat,
         tray::connect_tray,
         link_repository,
         repository_status,
