@@ -80,7 +80,9 @@ In the project note, connect a local Git repository root to check the working tr
 
 ## Appearance
 
-Open **Settings → Customization**. Pult includes nine themes. Choose **Omarchy** for pixel art and monospace type, **Lucid** for Liquid Glass and a focus effect on incoming text, or **Text** for a minimal terminal. **Graphite**, **Sand** and **Harbor** use separate panels.
+Open **Settings → Customization**. Select **Omarchy**, **Lucid** or **Text** to see four variants. You’ll find **Graphite**, **Sand** and **Harbor** under **Omarchy**. Each variant remembers its colors. Turn off **Match accent** to pick a separate background color.
+
+Turn on **Winter mode** for falling snow. Move the pointer through the flakes to scatter them. Power saver and your device’s reduced motion setting both pause the snow.
 
 Select **Create theme** to change colors, fonts, chat width, corner radii, opacity, backgrounds and reply animations. Use an image, GIF or video and [transfer settings as JSON](desktop/README.md#свои-темы). Your media stays on this device. **Power saver** pauses background motion and disables the shader and letter effects.
 
@@ -90,7 +92,7 @@ Select **Create theme** to change colors, fonts, chat width, corner radii, opaci
 
 Drag the sidebar's right edge to resize it. Double-click to reset. Pult remembers the width after restart.
 
-[Browse all themes](test/previews/pult-themes.png). The selection applies to every project on this device. The default is dark graphite with a green accent. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
+[Preview the theme picker](test/previews/pult-themes.png). The selection applies to every project on this device. The default is dark graphite with a green accent. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
 
 | Standard | Codex | Claude Code |
 | :---: | :---: | :---: |
