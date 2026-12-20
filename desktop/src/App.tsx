@@ -5,7 +5,8 @@ import { useWorkspaceMenus } from './features/WorkspaceMenus'
 import { Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
-import { useThemes } from './state/themes'
+import { Snowfall } from './features/Snowfall'
+import { foreground, useThemes } from './state/themes'
 import { Sidebar, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
@@ -229,6 +230,7 @@ function Workspace() {
     ])
   }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
+    {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
     {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}

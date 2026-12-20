@@ -198,8 +198,9 @@ dialog.preferences { height: calc(100dvh - 24px); }
   .theme-editor .color-control label { font-size: 12px; }
 }
 .theme-bar, .tone-row, .tone-row label, .media-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.theme-bar h4 { font-size: 15px; font-weight: 600; }
-.theme-bar { margin-bottom: 12px; }
+.theme-bar h4 { font-size: 15px; font-weight: 600; margin-right: auto; }
+.theme-bar { margin-bottom: 12px; gap: 8px 18px; flex-wrap: wrap; }
+.theme-bar .check + .check { border: 0; }
 .theme-bar label.check { font-size: 13px; padding: 0; }
 .theme-bar + p { margin: 0 0 12px; }
 .theme-presets button > span:last-child { margin: 7px 2px 0; }

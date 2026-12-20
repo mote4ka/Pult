@@ -267,13 +267,22 @@ export function variables(t: Theme): Record<string, string> {
   }
 }
 
+function useLocalFlag(key: string) {
+  const [enabled, setEnabled] = useState(() => {
+    try { return localStorage.getItem(key) === 'true' } catch { return false }
+  })
+  return [enabled, (value: boolean) => {
+    setEnabled(value)
+    try { localStorage.setItem(key, String(value)) } catch { /* Keep it for this session. */ }
+  }] as const
+}
+
 export function useThemes() {
   const [library, setLibrary] = useState(loadThemes)
   const [preview, setPreview] = useState<SavedTheme | null>(null)
   const active = useMemo(() => resolveTheme(library), [library, locale])
-  const [eco, setEco] = useState(() => {
-    try { return localStorage.getItem('pult-eco') === 'true' } catch { return false }
-  })
+  const [eco, economy] = useLocalFlag('pult-eco')
+  const [winter, setWinter] = useLocalFlag('pult-winter')
   const [reduced, setReduced] = useState(() => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   useEffect(() => {
     const query = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -318,11 +327,7 @@ export function useThemes() {
     setLibrary(next)
     setPreview(null)
   }
-  function economy(enabled: boolean) {
-    setEco(enabled)
-    try { localStorage.setItem('pult-eco', String(enabled)) } catch { /* Keep it for this session. */ }
-  }
-  return { library, active, theme, commit, setPreview, eco, economy, motion, effect, glass }
+  return { library, active, theme, commit, setPreview, eco, economy, winter, setWinter, motion, effect, glass }
 }
 
 export type Themes = ReturnType<typeof useThemes>

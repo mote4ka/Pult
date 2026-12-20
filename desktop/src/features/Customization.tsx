@@ -199,11 +199,15 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
 
   return <>
     <div className="theme-bar"><h4>{tr("Appearance")}</h4>
+      <label className="check" title={tr("Move the pointer to scatter the snow.")}>
+        <input type="checkbox" checked={themes.winter} onChange={e => themes.setWinter(e.target.checked)} />{tr("Winter mode")}
+      </label>
       <label className="check" title={tr("Pause animated backgrounds and turn off shaders and text effects")}>
         <input type="checkbox" checked={themes.eco} onChange={e => themes.economy(e.target.checked)} />{tr("Power saver")}
       </label>
     </div>
-    {themes.eco && <p>{tr("Background paused. Glass and text effects are off.")}</p>}
+    {themes.eco ? <p>{tr("Power saver pauses the background and snow, and turns off glass and text effects.")}</p> :
+      themes.winter && !themes.motion && <p>{tr("Snow is paused because your device limits motion.")}</p>}
     <div className="theme-presets" role="group" aria-label={tr("Built-in themes")}>
       {mainPresets.map(t => {
         const group = familyOf(t.id)
