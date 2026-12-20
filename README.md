@@ -133,7 +133,7 @@ npm run build
 
 Each push to `main` runs [GitHub Actions](.github/workflows/desktop.yml) to build, verify and publish the Windows x64 installer and portable EXE to [Latest](https://github.com/mote4ka/Pult/releases/latest). For Fedora 44 and Apple Silicon, follow the link to the latest cross-platform release in the beta notes.
 
-To build a three-platform **Beta Release**, select **Desktop → Run workflow → Beta Release** on [main](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) or push a `vX.Y.Z-beta.N` tag. A stable `vX.Y.Z` tag prepares a draft **Release** for all platforms. [Versions, update channels and RPM installation](desktop/README.md#сборки).
+For a three-platform **Beta Release**, put `Pult-Release: all` on its own line at the end of the last commit message before pushing to `main`. You can also select **Desktop → Run workflow → Beta Release** on [main](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) or push a `vX.Y.Z-beta.N` tag. A stable `vX.Y.Z` tag prepares a draft **Release** for all platforms. [Versions, update channels and RPM installation](desktop/README.md#сборки).
 
 ## Documentation
 

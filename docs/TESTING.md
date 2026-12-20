@@ -4,8 +4,8 @@
 
 ## Бета-версии в Releases
 
-- Пуш в `main` запускает сборку только Windows. Проверить, что macOS отсутствует в матрице, Fedora пропущена и задание публикации проходит после Windows. В [Latest](https://github.com/mote4ka/Pult/releases/latest) должны быть оба EXE, `SHA256SUMS`, новый `latest-windows.json` и неизменный общий `latest.json`. Ссылка для Mac и Fedora должна вести на общий выпуск.
-- Проверьте два пути Beta Release — Run workflow с вариантом Beta Release на `main` и пуш тега `vX.Y.Z-beta.N`. Оба собирают все три платформы и публикуют Latest. Для тега `vX.Y.Z` ожидается черновик Release. В полном выпуске проверьте оба EXE, ZIP и архив обновления macOS, RPM и совпадение обоих манифестов.
+- Обычный пуш в `main` запускает сборку только Windows. Проверьте, что macOS отсутствует в матрице, Fedora пропущена и задание публикации проходит после Windows. В [Latest](https://github.com/mote4ka/Pult/releases/latest) должны быть оба EXE, `SHA256SUMS`, новый `latest-windows.json` и неизменный общий `latest.json`. Ссылка для Mac и Fedora должна вести на общий выпуск.
+- Проверьте запуск Beta Release при пуше в `main` с отдельной строкой `Pult-Release: all` в конце сообщения последнего коммита. Windows, macOS и Fedora должны собираться параллельно в одном запуске. Ручной выбор Beta Release на `main` и пуш тега `vX.Y.Z-beta.N` дают тот же результат. Для тега `vX.Y.Z` ожидается черновик Release. В полном выпуске проверьте оба EXE, ZIP и архив обновления macOS, RPM и совпадение обоих манифестов.
 - Сверьте тег с коммитом, ссылки и `sha256sum -c SHA256SUMS`. Pull request и ручные проверки одной платформы ничего не публикуют. Проверки матрицы — `node --test test/build-plan.test.mjs`.
 
 ## Desktop 0.14.0

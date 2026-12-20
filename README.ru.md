@@ -135,7 +135,7 @@ npm run build
 
 При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает для **Windows x64** установщик и переносной EXE, проверяет их и публикует в [Latest](https://github.com/mote4ka/Pult/releases/latest). Для Fedora 44 и Mac на Apple Silicon открывайте последний общий выпуск по ссылке в описании беты.
 
-**Beta Release** для трёх платформ запускается вручную через [Desktop → Run workflow](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) на `main` с вариантом **Beta Release** или при пуше тега `vX.Y.Z-beta.N`. Стабильный тег `vX.Y.Z` готовит черновик **Release** для всех платформ. [Версии, каналы обновлений и установка RPM](desktop/README.md#сборки).
+Чтобы собрать **Beta Release** для трёх платформ при пуше в `main`, добавьте `Pult-Release: all` отдельной строкой в конец сообщения последнего коммита. Также можно выбрать **Beta Release** в [Desktop → Run workflow](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) на `main` или отправить тег `vX.Y.Z-beta.N`. Стабильный тег `vX.Y.Z` готовит черновик **Release** для всех платформ. [Версии, каналы обновлений и установка RPM](desktop/README.md#сборки).
 
 ## Документация
 

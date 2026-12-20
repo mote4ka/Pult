@@ -1,12 +1,13 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-export function buildPlan({ event, ref, mode, run, version, previous = '' }) {
+export function buildPlan({ event, ref, mode, run, version, previous = '', message = '' }) {
   const main = ref === 'refs/heads/main'
   const manual = event === 'workflow_dispatch'
-  const both = manual && mode === 'Beta Release'
+  const manualRelease = manual && mode === 'Beta Release'
+  const fullPush = event === 'push' && main && message.trimEnd().split('\n').at(-1) === 'Pult-Release: all'
   const tag = event === 'push' && ref.startsWith('refs/tags/') ? ref.slice(10) : ''
-  if (both && !main) throw new Error('Run Beta Release from main')
+  if (manualRelease && !main) throw new Error('Run Beta Release from main')
   let kind = 'check'
   let beta = ''
   if (tag) {
@@ -16,8 +17,8 @@ export function buildPlan({ event, ref, mode, run, version, previous = '' }) {
     }
     beta = suffix.slice(6)
     kind = beta ? 'beta-release' : 'release'
-  } else if (main && (event === 'push' || both)) {
-    kind = both ? 'beta-release' : 'beta'
+  } else if (main && (event === 'push' || manualRelease)) {
+    kind = manualRelease || fullPush ? 'beta-release' : 'beta'
     beta = String(run)
   }
   // Manual tag numbers share the same sequence as main builds.
@@ -36,8 +37,11 @@ export function buildPlan({ event, ref, mode, run, version, previous = '' }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
   const env = process.env
+  const message = env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).head_commit?.message ?? ''
+    : ''
   const plan = buildPlan({ event: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, mode: env.PULT_MODE,
-    run: env.GITHUB_RUN_NUMBER, previous: env.PULT_PREVIOUS, version })
+    run: env.GITHUB_RUN_NUMBER, previous: env.PULT_PREVIOUS, version, message })
   console.log(plan)
   for (const [key, value] of Object.entries(plan)) {
     appendFileSync(env.GITHUB_OUTPUT, key + '=' + (Array.isArray(value) ? JSON.stringify(value) : value) + '\n')

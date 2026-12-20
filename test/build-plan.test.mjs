@@ -6,12 +6,24 @@ const plan = args => buildPlan({ version: '0.11.0', event: 'push', ref: 'refs/he
 const manual = { event: 'workflow_dispatch', mode: 'Beta Release' }
 const all = ['windows-latest', 'macos-latest']
 
-test('main and PR checks only build Windows, PRs cannot publish', () => {
+test('ordinary main pushes and PR checks only build Windows, PRs cannot publish', () => {
   assert.deepEqual(plan(), { kind: 'beta', beta: '46', full: false, os: ['windows-latest'] })
   for (const event of ['pull_request', 'workflow_dispatch']) {
     assert.deepEqual(plan({ event }), { kind: 'check', beta: '', full: false, os: ['windows-latest'] })
   }
   assert.deepEqual(plan({ ...manual, mode: 'Apple Silicon' }).os, ['macos-latest'])
+})
+
+test('a final release line opts only a main push into one parallel beta release', () => {
+  const message = 'Update the app\r\n\r\nPult-Release: all\r\n'
+  assert.deepEqual(plan({ message }), plan(manual))
+  assert.equal(plan({ message, previous: 'v0.11.0-beta.50' }).beta, '51')
+  assert.equal(plan({ message: 'Mention Pult-Release: all' }).kind, 'beta')
+  assert.equal(plan({ message: message + 'More text' }).kind, 'beta')
+  assert.equal(plan({ message, ref: 'refs/heads/feature' }).kind, 'check')
+  assert.equal(plan({ message, event: 'pull_request' }).kind, 'check')
+  assert.equal(plan({ message, event: 'workflow_dispatch' }).kind, 'check')
+  assert.equal(plan({ message, ref: 'refs/tags/v0.11.0' }).kind, 'release')
 })
 
 test('manual Beta Release, explicit beta tags and stable tags build all platforms', () => {

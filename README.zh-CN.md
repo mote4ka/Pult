@@ -133,7 +133,7 @@ npm run build
 
 每次推送到 `main`，[GitHub Actions](.github/workflows/desktop.yml) 都会构建并验证 Windows x64 安装程序和免安装版 EXE，随后发布到 [Latest](https://github.com/mote4ka/Pult/releases/latest)。Fedora 44 和 Apple Silicon 用户请使用测试版说明中的跨平台版本链接。
 
-要构建三个平台的 **Beta Release**，可在 [Desktop 工作流](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) 中选择 `main` 分支，点击 **Run workflow** 并选择 **Beta Release**，也可以推送 `vX.Y.Z-beta.N` 标签。稳定版标签 `vX.Y.Z` 将为所有平台生成 **Release** 草稿。参阅[版本、更新渠道和 RPM 安装说明](desktop/README.md#сборки)。
+要并行构建三个平台的 **Beta Release**，请在推送到 `main` 前，将 `Pult-Release: all` 单独写在最后一次提交说明的末行。也可以在 [Desktop 工作流](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) 中选择 `main` 分支，点击 **Run workflow** 并选择 **Beta Release**，或推送 `vX.Y.Z-beta.N` 标签。稳定版标签 `vX.Y.Z` 将为所有平台生成 **Release** 草稿。参阅[版本、更新渠道和 RPM 安装说明](desktop/README.md#сборки)。
 
 ## 文档
 
