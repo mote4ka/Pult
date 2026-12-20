@@ -82,9 +82,21 @@ async fn temporary_login_link() {
         sent.notify_one();
         Ok(())
     });
+    let attempt = sign_in(&config, &[], true, channel);
+    tokio::pin!(attempt);
     tokio::select! {
         _=signal.notified()=>{},
-        result=sign_in(&config,&[],true,channel)=>panic!("No validated authorization URL: {result:?}"),
+        result=&mut attempt=>panic!("No validated authorization URL: {result:?}"),
         _=tokio::time::sleep(std::time::Duration::from_secs(25))=>panic!("No login link"),
+    }
+    if std::env::var_os("PULT_TEST_LOGIN_WAIT").is_some() {
+        let start = std::time::Instant::now();
+        let pending = tokio::time::timeout(crate::chat::LOGIN_TIMEOUT, attempt).await;
+        println!(
+            "Login pending after {}s: {}",
+            start.elapsed().as_secs(),
+            pending.is_err()
+        );
+        assert!(pending.is_err());
     }
 }

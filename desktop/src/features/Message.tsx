@@ -6,6 +6,7 @@ import gfm from 'remark-gfm'
 import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
 
+import { copyItem, useMenu } from './ContextMenu'
 import { duration, Steps, tokenCount } from './Activity'
 
 const MathMarkdown = lazy(() => import('./MathMarkdown'))
@@ -44,7 +45,11 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
 }
 
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
-  return <article>
+  const menu = useMenu()
+  return <article onContextMenu={e => menu(e, 'Действия с сообщением', [
+    copyItem('Копировать вопрос', t.text),
+    ...(t.answer ? [copyItem('Копировать ответ', t.answer)] : []),
+  ])}>
     <div className="question" title={new Date(t.created).toLocaleString('ru')}>{t.text}</div>
     {t.context && <details><summary>Переданный контекст</summary><p>{t.context}</p></details>}
     <div className="answer">

@@ -52,7 +52,13 @@ async fn restore_workspace(state: State<'_, Store>, id: String, revision: i64) -
 }
 
 #[tauri::command]
-async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) -> Result<Snapshot> {
+async fn apply_change(
+    state: State<'_, Store>,
+    revision: i64,
+    change: Change,
+    folder: Option<String>,
+    pending: State<'_, std::sync::Arc<files::PendingFolder>>,
+) -> Result<Snapshot> {
     if matches!(
         change,
         Change::Pin {
@@ -62,8 +68,18 @@ async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) ->
     ) {
         return Err(Failure("Сначала подтвердите вход в профиль."));
     }
+    let selected = pending.inner().clone();
     worker(state, move |db| {
-        let _idle = if matches!(change, Change::UnlinkFiles { .. }) {
+        if let Some(token) = folder {
+            let Change::CreateProject { name } = change else {
+                return Err(Failure("Папку можно выбрать только для нового проекта."));
+            };
+            return selected.create(&db, revision, name, token);
+        }
+        let _idle = if matches!(
+            change,
+            Change::UnlinkFiles { .. } | Change::DeleteChat { .. } | Change::DeleteProject { .. }
+        ) {
             Some(db.activity(true)?)
         } else {
             None
@@ -101,6 +117,7 @@ pub fn run() {
                 }
             }
         })
+        .manage(std::sync::Arc::new(files::PendingFolder::default()))
         .manage(Runtime::default())
         .manage(Approvals::default())
         .setup(|app| {
@@ -129,6 +146,7 @@ pub fn run() {
             tray::connect_tray,
             link_repository,
             files::link_files,
+            files::pick_project_folder,
             repository_status,
             approve_context,
             apply_change,

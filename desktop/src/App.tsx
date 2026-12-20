@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { ContextMenus, useMenu } from './features/ContextMenu'
+import { useWorkspaceMenus } from './features/WorkspaceMenus'
+import { Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { useThemes } from './state/themes'
@@ -31,10 +33,18 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   p: Profile, project: Project, open: (model: Dialog) => void, now: Date, status: Status | undefined, remember: () => void,
 }) {
   const { save, busy } = useWorkspace()
+  const menu = useMenu()
   const pin = project.pinned === p.id
   const allowed = canUse(project, p.id)
   const pinLabel = pin ? 'Открепить' : 'Закрепить'
-  return <div className="account grid-row">
+  return <div className="account grid-row" onContextMenu={e => menu(e, 'Действия с аккаунтом', [
+    { text: 'Переименовать', icon: Pencil, run: () => open({ kind: 'renameProfile', profile: p }) },
+    { text: 'Срок подписки', icon: CalendarDays, run: () => open({ kind: 'subscription', profile: p }) },
+    { text: pinLabel, icon: pin ? PinOff : Pin, disabled: busy || !allowed || (!pin && (!p.enabled || !status?.ready)),
+      run: () => pin ? save({ type: 'pin', project: project.id, profile: null }) : remember() },
+    { text: p.enabled ? 'Выключить в пуле' : 'Включить в пуле', icon: Power, separate: true, disabled: busy || signingIn,
+      run: () => p.enabled ? open({ kind: 'pool', profile: p }) : save({ type: 'pool', profile: p.id, enabled: true }) },
+  ])}>
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
       <div className="min-w-0"><strong title={p.name} className="block truncate">{p.name}</strong>
@@ -69,6 +79,11 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 }
 
 export default function App() {
+  return <ContextMenus><Workspace /></ContextMenus>
+}
+
+function Workspace() {
+  const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
@@ -79,6 +94,13 @@ export default function App() {
   const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const installer = useCliInstall(refreshUsage)
   const routing = useRouting(accounts, update)
+  useEffect(() => {
+    if (!source) return
+    const chats = new Set(source.chats.map(c => c.id))
+    for (const key of routing.drafts.keys()) {
+      if (!chats.has(JSON.parse(key)[0])) routing.drafts.delete(key)
+    }
+  }, [source, routing.drafts])
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, showPool] = useState(false)
   const [setupId, setSetupId] = useState<string | null>()
@@ -126,6 +148,7 @@ export default function App() {
       setPool(false)
     }
   }
+  const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
   function find() {
     collapse(false)
     showSearch(true)
@@ -179,6 +202,8 @@ export default function App() {
     {error && <button onClick={() => void load()}>Повторить</button>}
   </div>
 
+  const dialogProject = dialog && 'project' in dialog && dialog.project
+    ? data.projects.find(p => p.id === dialog.project) : project
   const profiles = data.profiles
   const setup = profiles.find(p => p.id === setupId)
   function quickStart() {
@@ -191,7 +216,16 @@ export default function App() {
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
-  return <div data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
+  return <div onContextMenu={e => {
+    if (busy || (e.target as Element).closest('dialog, .popup')) return
+    menu(e, 'Действия Pult', [
+      { text: 'Новый чат', icon: SquarePen, run: () => create(project.id) },
+      { text: 'Новый проект', icon: Plus, run: () => open({ kind: 'newProject' }) },
+      { text: 'Поиск чатов', icon: Search, run: find },
+      { text: 'Аккаунты', icon: Users, separate: true, run: () => setPool(true) },
+      { text: 'Настройки', icon: Settings2, run: () => showPreferences(true) },
+    ])
+  }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
@@ -199,10 +233,10 @@ export default function App() {
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title="Открыть панель" aria-label="Открыть панель" onClick={() => collapse(false)}><PanelLeftOpen /></button>}
-        <button className="plain location" title="Переименовать проект" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}>
+        <button onContextMenu={e => projectMenu(e, project)} className="plain location" title="Переименовать проект" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}>
           <span className="truncate">{project.name}</span><Pencil />
         </button>
-        {!pool && chat && <><ChevronRight /><span className="truncate chat-title">{titleOf(chat)}</span></>}
+        {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
         <div className="ml-auto flex items-center gap-1">
           <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || 'Папка проекта на компьютере'} aria-label="Рабочая папка" onClick={() => open({ kind: 'files' })}>
             <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : 'Папка'}</span>
@@ -260,6 +294,6 @@ export default function App() {
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
-    {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
+    {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
   </div>
 }

@@ -79,7 +79,8 @@ export type Change =
   | { type: 'pinChat', id: string, pinned: boolean }
   | { type: 'archiveChat', id: string, archived: boolean }
   | { type: 'setModel', id: string, model: string, effort: string | null }
-  | { type: 'createProject', name: string }
+  | { type: 'createProject', name: string, folder?: string }
+  | { type: 'deleteChat' | 'deleteProject', id: string }
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
   | { type: 'createProfile', name: string, provider: Provider }
   | { type: 'pool', profile: string, enabled: boolean }
@@ -93,7 +94,9 @@ export type Change =
 
 export const workspace = () => invoke<Snapshot>('workspace')
 export const update = (revision: number, change: Change) =>
-  invoke<Snapshot>('apply_change', { revision, change })
+  change.type === 'createProject' && change.folder
+    ? invoke<Snapshot>('apply_change', { revision, change: { type: change.type, name: change.name }, folder: change.folder })
+    : invoke<Snapshot>('apply_change', { revision, change })
 export const history = (chat: string) => invoke<Turn[]>('history', { chat })
 
 export const describe = (e: unknown) =>

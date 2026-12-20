@@ -936,3 +936,65 @@ it('invalidates cached quotas on a short resume and coalesces pageshow and focus
   await screen.findByText('50%')
   expect(probes).toBe(2)
 })
+
+describe('Context menus and project creation', () => {
+  it('uses the right-clicked project even if another chat is active and requires confirmation', async () => {
+    const user = userEvent.setup()
+    const result = seed()
+    result.revision++
+    result.projects.pop()
+    result.chats.pop()
+    vi.mocked(invoke).mockResolvedValue(result)
+    render(<App />)
+    const target = await screen.findByTitle('Forma')
+    const open = async () => {
+      await user.pointer({ target, keys: '[MouseRight]' })
+      await user.click(screen.getByRole('menuitem', { name: 'Удалить проект' }))
+    }
+    await open()
+    expect(screen.getByText(/Проект «Forma»/)).toBeDefined()
+    await user.click(screen.getByText('Отмена'))
+    expect(invoke).not.toHaveBeenCalledWith('apply_change', expect.anything())
+    await open()
+    await user.click(screen.getByRole('button', { name: 'Удалить проект' }))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, change: { type: 'deleteProject', id: 'forma' } })
+    await waitFor(() => expect(screen.queryByTitle('Forma')).toBeNull())
+    expect(screen.getByTitle('Atlas')).toBeDefined()
+  })
+
+  it('cancels the native menu, supports keyboard dismissal and confirms chat removal', async () => {
+    const user = userEvent.setup()
+    const result = seed()
+    result.chats.shift()
+    result.revision++
+    vi.mocked(invoke).mockResolvedValue(result)
+    render(<App />)
+    const row = await screen.findByTitle('Atlas / Новый чат')
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    await act(async () => { row.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByRole('menu', { name: 'Действия с чатом' })).toBeDefined()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    await user.click(screen.getByLabelText('Действия с чатом Новый чат'))
+    await user.click(screen.getByRole('menuitem', { name: 'Удалить чат' }))
+    expect(invoke).not.toHaveBeenCalledWith('apply_change', expect.anything())
+    await user.click(screen.getByRole('button', { name: 'Удалить чат' }))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, change: { type: 'deleteChat', id: 'atlas' } })
+    expect(await screen.findByText('Начать чат')).toBeDefined()
+  })
+
+  it('autofills the folder name and submits only the selection token with the chosen project name', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => cmd === 'pick_project_folder'
+      ? { token: 'chosen', path: 'C:\\work\\Example' } : seed()) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByLabelText('Новый проект'))
+    await user.click(screen.getByText('Выбрать папку'))
+    const name = await screen.findByDisplayValue('Example')
+    await user.clear(name)
+    await user.type(name, 'Demo')
+    await user.click(screen.getByText('Создать'))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, folder: 'chosen', change: { type: 'createProject', name: 'Demo' } })
+  })
+})

@@ -133,6 +133,18 @@ pub enum Change {
         id: String,
         project: String,
     },
+    DeleteChat {
+        id: String,
+    },
+    DeleteProject {
+        id: String,
+    },
+    #[serde(skip)]
+    CreateLinkedProject {
+        name: String,
+        root: String,
+        fingerprint: String,
+    },
     RenameChat {
         id: String,
         name: String,

@@ -54,6 +54,16 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     try {
       const next = await update(data.revision, change)
       publish(next)
+      if (change.type === 'deleteChat' || change.type === 'deleteProject') {
+        const { projectId, chatId } = get()
+        for (const p of data.projects) {
+          const key = 'chat:' + p.id
+          const saved = localStorage.getItem(key)
+          if (saved && !next.chats.some(c => c.id === saved)) localStorage.removeItem(key)
+        }
+        if (!next.projects.some(p => p.id === projectId)) select(next.projects[0]!.id)
+        else if (!next.chats.some(c => c.id === chatId)) select(projectId, '')
+      }
       if (change.type === 'reuseChat') select(change.project, change.id)
       if (change.type === 'createChat') {
         const created = next.chats.find(c => !data.chats.some(before => before.id === c.id))

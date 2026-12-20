@@ -1,6 +1,8 @@
+import { invoke } from '@tauri-apps/api/core'
+import { describe } from '../ipc/workspace'
 import { currentBuild } from './Updates'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Check, SquareTerminal, X } from 'lucide-react'
+import { ArrowDownToLine, Check, FolderOpen, SquareTerminal, Trash2, X } from 'lucide-react'
 import type { Change, ChatFolder, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
 import { Repository, WorkFolder } from './Repository'
 import { canUse, useWorkspace } from '../state/workspace'
@@ -11,13 +13,14 @@ export function Avatar() {
 
 export type Dialog =
   | { kind: 'newGroup', project: string }
-  | { kind: 'renameGroup', group: ChatFolder }
-  | { kind: 'files' }
-  | { kind: 'task' | 'renameChat' | 'moveChat', chat: Conversation }
-  | { kind: 'newProject' | 'renameProject' | 'newProfile' | 'access' | 'note' | 'import' | 'about' }
+  | { kind: 'renameGroup', group: ChatFolder, remove?: boolean }
+  | { kind: 'files' | 'deleteProject' | 'renameProject' | 'note' | 'access', project?: string }
+  | { kind: 'task' | 'renameChat' | 'moveChat' | 'deleteChat', chat: Conversation }
+  | { kind: 'newProject' | 'newProfile' | 'import' | 'about' }
   | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
 
 const titles = {
+  deleteChat: 'Удалить чат?', deleteProject: 'Удалить проект?',
   files: 'Рабочая папка', newGroup: 'Новая папка чатов', renameGroup: 'Изменить папку', moveChat: 'Переместить чат',
   task: 'Карточка задачи',
   renameChat: 'Название чата',
@@ -32,11 +35,28 @@ interface Props { model: Dialog, data: Snapshot, project: Project, close: () => 
 
 export function Dialogs({ model, data, project, close, created }: Props) {
   const box = useRef<HTMLDialogElement>(null)
-  const { busy, error, save } = useWorkspace()
+  const { busy: saving, error, save } = useWorkspace()
+  const [picked, setPicked] = useState<{ token: string, path: string }>()
+  const [choosing, choose] = useState(false)
+  const busy = saving || choosing
+  const deleting = model.kind === 'deleteChat' || model.kind === 'deleteProject'
+  async function pickFolder() {
+    choose(true)
+    useWorkspace.getState().clearError()
+    try {
+      const next = await invoke<{ token: string, path: string } | null>('pick_project_folder')
+      if (next) {
+        const previous = picked?.path.split(/[\\/]/).at(-1)?.slice(0, 60)
+        if (!name.trim() || name === previous) setName(next.path.split(/[\\/]/).at(-1)?.slice(0, 60) ?? '')
+        setPicked(next)
+      }
+    } catch (e) { useWorkspace.setState({ error: describe(e) }) }
+    finally { choose(false) }
+  }
   const profile = 'profile' in model ? model.profile : undefined
   const hiddenName = model.kind === 'renameProfile' && useWorkspace.getState().data?.profiles.find(p => p.id === profile?.id)?.name !== profile?.name
   const [destination, move] = useState(model.kind === 'moveChat' ? model.chat.group ?? '' : '')
-  const [remove, setRemove] = useState(false)
+  const [remove, setRemove] = useState(model.kind === 'renameGroup' && !!model.remove)
   const [name, setName] = useState(hiddenName ? '' : profile?.name ?? (model.kind === 'renameGroup' ? model.group.name : model.kind === 'renameChat' ? model.chat.title : model.kind === 'renameProject' ? project.name : ''))
   const [restricted, restrict] = useState(project.restricted)
   const [task, setTask] = useState(model.kind === 'task' ? model.chat.task : { goal: '', decisions: '', next: '' })
@@ -48,7 +68,8 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   useEffect(() => {
     const node = box.current!
     node.showModal()
-    node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[type=text],textarea')?.focus()
+    if (deleting || remove) node.querySelector<HTMLButtonElement>('.cancel')?.focus()
+    else node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[type=text],textarea')?.focus()
     return () => node.close()
   }, [])
 
@@ -69,7 +90,9 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         : { type: 'moveChat', id: model.chat.id, group: destination || null }
       case 'files': return null
       case 'renameChat': return { type: 'renameChat', id: model.chat.id, name }
-      case 'newProject': return { type: 'createProject', name }
+      case 'deleteProject': return { type: 'deleteProject', id: project.id }
+      case 'deleteChat': return { type: 'deleteChat', id: model.chat.id }
+      case 'newProject': return { type: 'createProject', name, ...(picked ? { folder: picked.token } : {}) }
       case 'renameProject': return { type: 'renameProject', id: project.id, name }
       case 'newProfile': return { type: 'createProfile', provider: 'codex', name }
       case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
@@ -86,7 +109,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   const affected = profile ? data.projects.filter(p => canUse(p, profile.id)) : []
   const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
   const kind = model.kind
-  const confirm = remove ? 'Удалить папку' : kind === 'moveChat' ? 'Переместить' : kind === 'files' ? 'Готово' : kind === 'pool' ? 'Выключить' : kind === 'import' ? 'Импортировать'
+  const confirm = deleting ? (kind === 'deleteChat' ? 'Удалить чат' : 'Удалить проект') : remove ? 'Удалить папку' : kind === 'moveChat' ? 'Переместить' : kind === 'files' ? 'Готово' : kind === 'pool' ? 'Выключить' : kind === 'import' ? 'Импортировать'
     : kind === 'newProfile' ? 'Продолжить' : kind === 'about' ? 'Понятно' : kind.startsWith('new') ? 'Создать' : 'Сохранить'
 
   return <dialog ref={box} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); if (!busy) close() }}>
@@ -97,7 +120,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       else close()
     }}>
       <div className="flex items-center justify-between gap-3">
-        <h2 id="modal-title">{titles[kind]}</h2>
+        <h2 id="modal-title">{remove ? 'Удалить папку?' : titles[kind]}</h2>
         <button type="button" className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
       </div>
       {kind === 'newProfile' && <>
@@ -112,11 +135,27 @@ export function Dialogs({ model, data, project, close, created }: Props) {
           <option value="new">Новая папка…</option>
         </select>
       </label>}
-      {kind === 'renameGroup' && remove && <p>Папка исчезнет из проекта. Все чаты останутся в проекте без папки.</p>}
+      {kind === 'renameGroup' && remove && <p>Папка «{model.kind === 'renameGroup' && model.group.name}» исчезнет из проекта. Все чаты останутся в проекте без папки.</p>}
       {!remove && (destination === 'new' || kind === 'newGroup' || kind === 'renameGroup' || kind === 'renameChat' || kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
         <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
           placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
-      {kind === 'newProject' && <p>По умолчанию доступны все включённые профили. Изменить это можно в разделе «Доступ».</p>}
+      {kind === 'newProject' && <div className="folder-picker">
+        <label>Рабочая папка <small>необязательно</small></label>
+        <div className="flex items-center gap-2">
+          <button type="button" className="folder-choice" disabled={busy} onClick={() => void pickFolder()}>
+            <FolderOpen />{choosing ? 'Выбор папки…' : picked ? 'Сменить папку' : 'Выбрать папку'}
+          </button>
+          {picked && <button type="button" className="plain" disabled={busy} onClick={() => setPicked(undefined)}>Убрать</button>}
+        </div>
+        {picked && <p className="file-path">{picked.path}</p>}
+        <p>После создания проекта все разрешённые профили смогут читать и изменять файлы выбранной папки. По умолчанию доступны все включённые профили.</p>
+      </div>}
+      {model.kind === 'deleteChat' && <p>Чат «{model.chat.title || 'Новый чат'}» и его история будут удалены из Pult. Отменить удаление нельзя.</p>}
+      {kind === 'deleteProject' && <>
+        <p>Проект «{project.name}» и все его чаты, включая архивные, будут удалены из Pult. Отменить удаление нельзя.</p>
+        <p>Папка на компьютере, её файлы и аккаунты останутся на месте.</p>
+        {data.projects.length === 1 && <small>Взамен откроется пустой проект «Мой проект».</small>}
+      </>}
       {kind === 'access' && <>
         <p>Выберите, какие профили могут вести чаты в проекте «{project.name}».</p>
         <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />Все профили, включая новые</label>
@@ -180,9 +219,9 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         {model.kind === 'subscription' && model.profile.eventDate && <button className="plain mr-auto" type="button"
           disabled={busy} onClick={() => void submit({ type: 'subscription', profile: model.profile.id, event: null })}>Убрать дату</button>}
         {kind === 'renameGroup' && !remove && <button type="button" className="plain mr-auto" disabled={busy} onClick={() => setRemove(true)}>Удалить папку…</button>}
-        {kind !== 'files' && kind !== 'about' && <button type="button" className="plain" onClick={close} disabled={busy}>Отмена</button>}
-        <button type="submit" className="primary" disabled={busy || (model.kind === 'moveChat' && destination === (model.chat.group ?? '')) || (kind === 'import' && !data.sourceAvailable)}>
-          {kind === 'import' ? <ArrowDownToLine /> : kind !== 'pool' && <Check />}{confirm}
+        {kind !== 'files' && kind !== 'about' && <button type="button" className="plain cancel" onClick={close} disabled={busy}>Отмена</button>}
+        <button type="submit" className={deleting || remove ? 'confirm-delete' : 'primary'} disabled={busy || (model.kind === 'moveChat' && destination === (model.chat.group ?? '')) || (kind === 'import' && !data.sourceAvailable)}>
+          {deleting || remove ? <Trash2 /> : kind === 'import' ? <ArrowDownToLine /> : kind !== 'pool' && <Check />}{confirm}
         </button>
       </div>
     </form>

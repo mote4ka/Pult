@@ -15,6 +15,7 @@ use tauri::{ipc::Channel, State};
 use tokio::{sync::oneshot, time::timeout};
 
 const BUSY: Failure = Failure("В этом чате уже готовится ответ.");
+pub(crate) const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LOGIN_BUSY: Failure = Failure("Дождитесь завершения входа или отправки в этом профиле.");
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
@@ -528,11 +529,11 @@ pub async fn login_profile(
             return Err(STALE);
         }
         timeout(
-            Duration::from_secs(180),
+            LOGIN_TIMEOUT,
             crate::providers::sign_in(&cfg, &current.servers, copy_only, link),
         )
         .await
-        .map_err(|_| Failure("Срок действия ссылки истёк. Начните вход заново."))?
+        .map_err(|_| Failure("За 10 минут подтверждение не пришло. Начните вход заново."))?
     };
     let result = tokio::select! {
         biased;
@@ -1185,3 +1186,6 @@ mod tests {
         assert!(r.prompt().is_err());
     }
 }
+
+#[cfg(test)]
+mod live_handoff;

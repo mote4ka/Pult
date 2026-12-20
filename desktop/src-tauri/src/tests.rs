@@ -596,3 +596,61 @@ fn folders_belong_to_one_project_and_deleting_them_keeps_chats() {
         .iter()
         .any(|c| c.id == chat && c.group.as_ref() == Some(&group)));
 }
+
+#[test]
+fn deletion_removes_owned_rows_and_preserves_other_chats_and_profiles() {
+    let (_dir, store) = fixture();
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "INSERT INTO profile_logins VALUES('codex','test');
+        INSERT INTO access VALUES('first','codex');
+        INSERT INTO context_blocks VALUES('first','codex');
+        INSERT INTO chat_folders VALUES('group','first','named');
+        INSERT INTO chats(id,project,title,archived) VALUES('keep','first','archived',1);
+        INSERT INTO chat_locations VALUES('first','group');
+        INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+          VALUES(1,'first','codex','test','hello','','saved','done','',1,'first'),
+                (2,'first','codex','test','other','','survives','done','',2,'keep');
+        INSERT INTO turn_details VALUES(1,2,3,'[]');
+        INSERT INTO archived_sessions VALUES('first','codex','test','old',1);
+        INSERT INTO chat_sessions VALUES('first','codex','test','mutable',1);
+        INSERT INTO operations VALUES('op',1);",
+    )
+    .unwrap();
+    assert!(store.apply(10, DeleteChat { id: "first".into() }).is_err());
+    let saved = store.apply(0, DeleteChat { id: "first".into() }).unwrap();
+    assert_eq!(saved.chats.len(), 1);
+    assert!(saved.chats[0].archived);
+    assert_eq!(store.history("keep").unwrap()[0].answer, "survives");
+    for table in [
+        "operations",
+        "turn_details",
+        "chat_sessions",
+        "archived_sessions",
+        "chat_locations",
+    ] {
+        assert!(!db
+            .prepare(&format!("SELECT 1 FROM {table}"))
+            .unwrap()
+            .exists([])
+            .unwrap());
+    }
+    let fresh = store
+        .apply(1, DeleteProject { id: "first".into() })
+        .unwrap();
+    assert_eq!(fresh.projects.len(), 1);
+    assert_ne!(fresh.projects[0].id, "first");
+    assert_eq!(fresh.chats.len(), 1);
+    assert_eq!(fresh.chats[0].turns, 0);
+    assert_eq!(fresh.profiles.len(), 1);
+    assert!(db
+        .prepare("SELECT 1 FROM profile_logins")
+        .unwrap()
+        .exists([])
+        .unwrap());
+    assert!(!db
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .exists([])
+        .unwrap());
+}

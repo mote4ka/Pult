@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
-  Folder, FolderOpen, FolderPlus, FolderInput, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
-import { Popup } from './Popup'
+  Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+import { useMenu } from './ContextMenu'
+import { useWorkspaceMenus } from './WorkspaceMenus'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { emptyChat } from '../state/routing'
@@ -21,12 +22,12 @@ export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
 export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
-  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useMenu()
+  const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
   const results = useRef<HTMLElement>(null)
   const mod = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'
   const [query, search] = useState('')
   const [archive, showArchive] = useState(false)
-  const [menu, setMenu] = useState<{ chat: Conversation, top: number, left: number }>()
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const [folded, fold] = useState<Record<string, boolean>>({})
   useEffect(() => {
@@ -63,11 +64,8 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     }
   }
   useEffect(() => { if (!searching) search('') }, [searching])
-  function reset() { search(''); showSearch(false); showArchive(false); setMenu(undefined) }
+  function reset() { search(''); showSearch(false); showArchive(false) }
   useEffect(() => {
-    const close = (e: PointerEvent) => {
-      if (!(e.target as Element).closest('.popup, [data-menu]')) { setMenu(undefined) }
-    }
     const keys = (e: KeyboardEvent) => {
       if (locked || busy || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
@@ -75,9 +73,8 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         if (searching) document.querySelector<HTMLTextAreaElement>('.compose textarea[aria-label="Сообщение"]')?.focus()
       }
     }
-    document.addEventListener('pointerdown', close)
     document.addEventListener('keydown', keys)
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', keys) }
+    return () => { document.removeEventListener('keydown', keys) }
   }, [locked, busy, searching])
 
   function go(c: Conversation) {
@@ -94,25 +91,21 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     const hint = state === 'running' ? 'Готовится ответ' : state === 'failed' ? 'Ответ прерван' : 'Новый ответ'
     const name = titleOf(c)
     const group = data.projects.find(p => p.id === c.project)?.name ?? ''
-    return <div key={c.id} className={`nav-row thread${isCurrent ? ' current' : ''}`}>
+    return <div key={c.id} onContextMenu={e => chatMenu(e, c)} className={`nav-row thread${isCurrent ? ' current' : ''}`}>
       <button className="plain entry" aria-current={isCurrent ? 'page' : undefined}
         onClick={() => go(c)} title={group + ' / ' + name}>
         {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
         {state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>
       <button className="icon reveal" data-menu aria-label={'Действия с чатом ' + name}
-        onClick={e => {
-          trigger.current = e.currentTarget
-          const bounds = e.currentTarget.getBoundingClientRect()
-          setMenu({ chat: c, top: Math.min(bounds.bottom, window.innerHeight - 198), left: bounds.right - 194 })
-        }}><Ellipsis /></button>
+        onClick={e => chatMenu(e, c)}><Ellipsis /></button>
     </div>
   }
   function folder(p: Project) {
     const items = active.filter(c => c.project === p.id)
     const expandedNow = expanded[p.id] ?? p.id === project.id
     return <div key={p.id} className="folder-group">
-      <div className={`nav-row folder${pool && p.id === project.id ? ' current' : ''}`}>
+      <div onContextMenu={e => projectMenu(e, p, () => expand(prev => ({ ...prev, [p.id]: true })))} className={`nav-row folder${pool && p.id === project.id ? ' current' : ''}`}>
         <button className="plain entry" title={p.name} aria-expanded={expandedNow} onClick={() => {
           const same = p.id === project.id
           select(p.id)
@@ -130,7 +123,11 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         {p.groups?.map(group => {
           const children = items.filter(c => c.group === group.id)
           return <div key={group.id} className="chat-folder">
-            <div className="nav-row">
+            <div className="nav-row" onContextMenu={e => menu(e, 'Действия с папкой', [
+              { text: 'Новый чат', icon: SquarePen, run: () => { fold(prev => ({ ...prev, [group.id]: false })); create(p.id, group.id) } },
+              { text: 'Переименовать', icon: Pencil, run: () => open({ kind: 'renameGroup', group }) },
+              { text: 'Удалить папку', icon: Trash2, danger: true, separate: true, run: () => open({ kind: 'renameGroup', group, remove: true }) },
+            ])}>
               <button className="plain entry" aria-expanded={!folded[group.id]} title={group.name}
                 onClick={() => fold(prev => ({ ...prev, [group.id]: !prev[group.id] }))}>
                 {folded[group.id] ? <Folder /> : <FolderOpen />}<span className="truncate">{group.name}</span><small>{children.length}</small>
@@ -165,7 +162,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         value={query} onChange={e => search(e.target.value)} />
       <button className="icon" aria-label="Закрыть поиск" onClick={reset}><X /></button>
     </div>}
-    <nav ref={results} onKeyDown={navigate} className="tree" aria-label="Чаты и проекты" onScroll={() => setMenu(undefined)}>
+    <nav ref={results} onKeyDown={navigate} className="tree" aria-label="Чаты и проекты">
       {searching ? <>
         {candidates.length > 0 && <>
           <h3>Профили · {project.name}</h3>
@@ -180,10 +177,12 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         {!matching.length && !candidates.length && <small className="empty-search">Ничего не найдено</small>}
       </> : archive ? <>
         <div className="side-heading"><h3>Архив</h3><button className="icon ml-auto" aria-label="Закрыть архив" onClick={reset}><X /></button></div>
-        {archived.map(c => <div key={c.id} className="nav-row">
+        {archived.map(c => <div key={c.id} className="nav-row" onContextMenu={e => chatMenu(e, c, () => go(c))}>
           <span className="truncate">{titleOf(c)}</span>
           <button className="icon ml-auto" aria-label={'Восстановить ' + titleOf(c)} title="Восстановить"
             onClick={async () => { if (await save({ type: 'archiveChat', id: c.id, archived: false })) go(c) }}><ArchiveRestore /></button>
+          <button className="icon" aria-label={'Удалить чат ' + titleOf(c)} title="Удалить чат"
+            onClick={() => open({ kind: 'deleteChat', chat: c })}><Trash2 /></button>
         </div>)}
         {!archived.length && <small className="empty-search">Архив пуст</small>}
       </> : <>
@@ -209,13 +208,5 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         <Settings2 />Настройки<kbd className="ml-auto">{mod} ,</kbd>
       </button>
     </div>
-    {menu && <Popup trigger={trigger} close={() => setMenu(undefined)} label="Действия с чатом" className="chat-options" style={{ top: menu.top, left: menu.left }}>
-      <button className="plain" onClick={() => { trigger.current?.focus(); open({ kind: 'renameChat', chat: menu.chat }); setMenu(undefined) }}><Pencil />Переименовать</button>
-      <button className="plain" onClick={() => { trigger.current?.focus(); void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>
-        {menu.chat.pinned ? <PinOff /> : <Pin />}{menu.chat.pinned ? 'Открепить' : 'Закрепить'}
-      </button>
-      <button className="plain" onClick={() => { trigger.current?.focus(); open({ kind: 'moveChat', chat: menu.chat }); setMenu(undefined) }}><FolderInput />Переместить</button>
-      <button className="plain" disabled={status[menu.chat.id] === 'running'} onClick={() => { void save({ type: 'archiveChat', id: menu.chat.id, archived: true }); setMenu(undefined) }}><Archive />В архив</button>
-    </Popup>}
   </aside>
 }

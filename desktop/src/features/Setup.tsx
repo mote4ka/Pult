@@ -189,7 +189,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
         <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
         {waiting ? <>
           <h2>Завершите вход в браузере</h2>
-          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Откройте ссылку в браузере на этом компьютере. Не передавайте её другим людям.</p>
+          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Pult ждёт подтверждения до 10 минут. Если ссылка истекла раньше, начните вход заново. Откройте ссылку в браузере на этом компьютере. Не передавайте её другим людям.</p>
           {problem && <p className="warning" role="alert">{problem}</p>}
           <div className="setup-actions">
             <button disabled={!login.canCopy} onClick={() => void login.copy()}>{login.copied ? <Check /> : <Copy />}Скопировать ссылку</button>

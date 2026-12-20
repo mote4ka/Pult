@@ -26,6 +26,70 @@ const CHANGED: Failure =
     Failure("Файл изменился или ещё не прочитан. Прочитайте его перед заменой.");
 const LIMIT: u64 = 512 * 1024;
 
+#[derive(Default)]
+pub(crate) struct PendingFolder(std::sync::Mutex<Option<PickedFolder>>);
+
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct PickedFolder {
+    token: String,
+    path: String,
+    #[serde(skip)]
+    fingerprint: String,
+}
+
+impl PendingFolder {
+    fn stage(&self, db: &Store, path: &Path) -> Result<PickedFolder> {
+        let picked = PickedFolder {
+            token: uuid::Uuid::new_v4().to_string(),
+            path: path.to_str().ok_or(ACCESS)?.to_owned(),
+            fingerprint: db.validate_root(path)?,
+        };
+        *self.0.lock().map_err(|_| ACCESS)? = Some(picked.clone());
+        Ok(picked)
+    }
+
+    pub(crate) fn create(
+        &self,
+        db: &Store,
+        revision: i64,
+        name: String,
+        token: String,
+    ) -> Result<Snapshot> {
+        let mut pending = self.0.lock().map_err(|_| ACCESS)?;
+        let picked = pending.as_ref().filter(|p| p.token == token).ok_or(MOVED)?;
+        let fingerprint = db.validate_root(Path::new(&picked.path))?;
+        if fingerprint != picked.fingerprint {
+            return Err(MOVED);
+        }
+        let next = db.apply(
+            revision,
+            Change::CreateLinkedProject {
+                name,
+                root: picked.path.clone(),
+                fingerprint,
+            },
+        )?;
+        *pending = None;
+        Ok(next)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn pick_project_folder(
+    state: State<'_, Store>,
+    pending: State<'_, std::sync::Arc<PendingFolder>>,
+) -> Result<Option<PickedFolder>> {
+    let Some(choice) = rfd::AsyncFileDialog::new()
+        .set_title("Выберите рабочую папку нового проекта")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let picked = pending.inner().clone();
+    crate::worker(state, move |db| picked.stage(&db, choice.path()).map(Some)).await
+}
+
 #[tauri::command]
 pub async fn link_files(
     state: State<'_, Store>,
@@ -47,7 +111,7 @@ pub async fn link_files(
 }
 
 impl Store {
-    fn link_files(&self, project: String, revision: i64, root: &Path) -> Result<Snapshot> {
+    fn validate_root(&self, root: &Path) -> Result<String> {
         let path = root.canonicalize().map_err(|_| ACCESS)?;
         let home = std::env::home_dir()
             .ok_or(ACCESS)?
@@ -68,13 +132,18 @@ impl Store {
         {
             return Err(ACCESS);
         }
+        identity(root)
+    }
+
+    fn link_files(&self, project: String, revision: i64, root: &Path) -> Result<Snapshot> {
+        let fingerprint = self.validate_root(root)?;
         let _idle = self.activity(true)?;
         self.apply(
             revision,
             Change::LinkFiles {
                 project,
                 root: root.to_str().ok_or(ACCESS)?.to_owned(),
-                fingerprint: identity(root)?,
+                fingerprint,
             },
         )
     }
@@ -313,6 +382,43 @@ mod tests {
         let id = db.workspace().unwrap().projects[0].id.clone();
         db.link_files(id.clone(), 0, &project).unwrap();
         (dir, db, project, id)
+    }
+
+    #[test]
+    fn new_project_requires_a_fresh_folder_selection_and_deletion_keeps_files() {
+        let (_dir, db, root, existing) = fixture();
+        let pending = PendingFolder::default();
+        let folder = root.join("new");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("keep.txt"), "original").unwrap();
+        let picked = pending.stage(&db, &folder).unwrap();
+        assert!(pending
+            .create(&db, 1, "New".into(), "not-selected".into())
+            .is_err());
+        assert!(pending
+            .create(&db, 1, " ".into(), picked.token.clone())
+            .is_err());
+        assert_eq!(db.workspace().unwrap().projects.len(), 1);
+        let created = pending
+            .create(&db, 1, "New".into(), picked.token.clone())
+            .unwrap();
+        assert!(pending
+            .create(&db, 2, "Another".into(), picked.token)
+            .is_err());
+        let p = created.projects.iter().find(|p| p.id != existing).unwrap();
+        assert_eq!(p.files.as_deref(), folder.to_str());
+        assert!(created.chats.iter().any(|c| c.project == p.id));
+        assert!(db.file_area(&p.id).unwrap().is_some());
+        let deleted = db
+            .apply(2, Change::DeleteProject { id: p.id.clone() })
+            .unwrap();
+        assert_eq!(deleted.projects[0].id, existing);
+        assert!(db.file_area(&p.id).unwrap().is_none());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("keep.txt")).unwrap(),
+            "original"
+        );
+        assert!(serde_json::from_value::<Change>(json!({"type":"createLinkedProject","name":"Unauthorised","root":"arbitrary","fingerprint":"x"})).is_err());
     }
 
     #[test]

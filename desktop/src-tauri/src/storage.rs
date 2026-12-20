@@ -43,7 +43,7 @@ fn unique_name(db: &Connection, change: &Change) -> Result<()> {
         Change::RenameGroup { id, name } => (
             "SELECT name FROM chat_folders WHERE id<>?1 AND project=(SELECT project FROM chat_folders WHERE id=?1)", name, id.as_str()
         ),
-        Change::CreateProject { name } | Change::RenameProject { name, .. } => (
+        Change::CreateProject { name } | Change::CreateLinkedProject { name, .. } | Change::RenameProject { name, .. } => (
             "SELECT name FROM projects WHERE id<>?1",
             name,
             if let Change::RenameProject { id, .. } = change {
@@ -125,17 +125,57 @@ fn move_chat(db: &Connection, id: &str, group: Option<String>) -> Result<()> {
     Ok(())
 }
 
+fn create_project(db: &Connection, name: &str) -> Result<String> {
+    let id = Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO projects(id,name) VALUES (?1,?2)",
+        params![id, label(name)?],
+    )?;
+    create_chat(db, &id, &id)?;
+    Ok(id)
+}
+
+// Existing schemas include non-cascading turn references from earlier imports.
+fn delete_chat(db: &Connection, id: &str) -> Result<()> {
+    db.execute("DELETE FROM chat_sessions WHERE chat=?1", [id])?;
+    db.execute(
+        "DELETE FROM archived_sessions WHERE seen IN (SELECT id FROM turns WHERE chat=?1)",
+        [id],
+    )?;
+    db.execute(
+        "DELETE FROM operations WHERE turn_id IN (SELECT id FROM turns WHERE chat=?1)",
+        [id],
+    )?;
+    db.execute("DELETE FROM turns WHERE chat=?1", [id])?;
+    require(db.execute("DELETE FROM chats WHERE id=?1", [id])?)
+}
+
+fn delete_project(db: &Connection, id: &str) -> Result<()> {
+    let chats = db
+        .prepare("SELECT id FROM chats WHERE project=?1")?
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for chat in chats {
+        delete_chat(db, &chat)?;
+    }
+    db.execute("DELETE FROM access WHERE project=?1", [id])?;
+    require(db.execute("DELETE FROM projects WHERE id=?1", [id])?)?;
+    if !db.prepare("SELECT 1 FROM projects")?.exists([])? {
+        create_project(db, "Мой проект")?;
+    }
+    Ok(())
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
-        Change::CreateProject { name } => {
-            let id = Uuid::new_v4().to_string();
-            db.execute(
-                "INSERT INTO projects(id,name) VALUES (?1,?2)",
-                params![id, label(&name)?],
-            )?;
-            create_chat(db, &id, &id)?;
+        Change::CreateProject { name } => { create_project(db, &name)?; }
+        Change::CreateLinkedProject { name, root, fingerprint } => {
+            let id = create_project(db, &name)?;
+            db.execute("INSERT INTO project_files VALUES(?1,?2,?3)", params![id,root,fingerprint])?;
         }
+        Change::DeleteChat { id } => delete_chat(db,&id)?,
+        Change::DeleteProject { id } => delete_project(db,&id)?,
         Change::NewGroup { project, name, chat } => {
             let folder = Uuid::new_v4().to_string();
             db.execute("INSERT INTO chat_folders VALUES(?1,?2,?3)",params![folder,project,label(&name)?])?;

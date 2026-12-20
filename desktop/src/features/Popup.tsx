@@ -3,16 +3,21 @@ import type { CSSProperties, KeyboardEvent, ReactNode, RefObject } from 'react'
 
 type Props = {
   className: string, label: string, children: ReactNode, style?: CSSProperties,
-  trigger: RefObject<HTMLButtonElement | null>, close: () => void,
+  menu?: boolean, trigger: RefObject<HTMLElement | null>, close: () => void,
 }
 
-export function Popup({ className, children, trigger, close, label, style }: Props) {
+export function Popup({ className, children, trigger, close, label, style, menu }: Props) {
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const node = panel.current!
+    if (menu) {
+      const { width, height } = node.getBoundingClientRect()
+      node.style.left = Math.max(6, Math.min(Number(style?.left), window.innerWidth - width - 6)) + 'px'
+      node.style.top = Math.max(6, Math.min(Number(style?.top), window.innerHeight - height - 6)) + 'px'
+    }
     const selected = node.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled')
     ;(selected ?? node.querySelector<HTMLButtonElement>('button:enabled'))?.focus()
-  }, [label])
+  }, [label, menu, style?.left, style?.top])
 
   function navigate(e: KeyboardEvent<HTMLDivElement>) {
     if (e.nativeEvent.isComposing) return
@@ -34,6 +39,6 @@ export function Popup({ className, children, trigger, close, label, style }: Pro
     }
   }
 
-  return <div ref={panel} role="group" aria-label={label} className={'popup ' + className}
+  return <div ref={panel} role={menu ? 'menu' : 'group'} aria-label={label} className={'popup ' + className}
     style={style} onKeyDown={navigate}>{children}</div>
 }
