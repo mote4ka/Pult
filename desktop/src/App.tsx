@@ -6,7 +6,7 @@ import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
-import { preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
+import { AccountWeb, preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
 import { Setup, useLogin } from './features/Setup'
 import { QuotaHistory, Usage } from './features/Usage'
 import type { Status } from './features/Usage'
@@ -244,6 +244,7 @@ export default function App() {
             <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
           </div>
         </div>
+        <AccountWeb locked={busy} />
         {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
         <section aria-label="Профили">
           <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>

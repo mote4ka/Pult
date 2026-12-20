@@ -626,6 +626,26 @@ describe('Account setup', () => {
     }) }))
   })
 
+  it('opens Web from Accounts with two missing CLI installations and no profile changes', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    mock(state, cmd => cmd === 'inspect_profile' ? missing : undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await screen.findByRole('region', { name: 'Codex Web' })
+    expect(screen.getAllByText('Как установить Codex')).toHaveLength(2)
+    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
+    await user.click(screen.getByRole('button', { name: 'Открыть в браузере' }))
+    await screen.findByText('Ссылка передана браузеру.')
+    await user.click(screen.getByRole('button', { name: 'Открыть в Пульте' }))
+    await screen.findByText('Окно Codex Web открыто.')
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toEqual([
+      ['open_codex_web', { target: 'browser' }], ['open_codex_web', { target: 'app' }],
+    ])
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) =>
+      ['login_profile', 'choose_profile', 'send_message', 'apply_change'].includes(cmd))).toBe(false)
+  })
+
   it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)

@@ -8,7 +8,7 @@ export const preferredMode = (): SetupMode => localStorage.getItem('setup-mode')
 
 type Target = 'app' | 'browser'
 
-function CodexWeb() {
+function WebActions({ compact = false, locked = false }: { compact?: boolean, locked?: boolean }) {
   const [opening, setOpening] = useState<Target>()
   const [opened, setOpened] = useState<Target>()
   const [problem, setProblem] = useState('')
@@ -28,21 +28,37 @@ function CodexWeb() {
     }
   }
 
+  return <>
+    <div className="setup-actions">
+      <button className={compact ? undefined : "primary"} disabled={locked || !!opening} onClick={() => void launch('browser')}>
+        <ExternalLink />{opening === 'browser' ? 'Открываем сайт…' : 'Открыть в браузере'}
+      </button>
+      <button disabled={locked || !!opening} onClick={() => void launch('app')}>
+        <AppWindow />{opening === 'app' ? 'Открываем окно…' : 'Открыть в Пульте'}
+      </button>
+    </div>
+    {problem && <p className="warning" role="alert">{problem}</p>}
+    {opened && <p role="status">{opened === 'app' ? 'Окно Codex Web открыто.' : 'Ссылка передана браузеру.'}</p>}
+  </>
+}
+
+export function AccountWeb({ locked }: { locked: boolean }) {
+  return <section className="account-web" aria-label="Codex Web">
+    <div>
+      <h2><Globe />Codex Web</h2>
+      <small>Вход на сайте OpenAI без установки CLI. Профили ниже подключаются отдельно.</small>
+    </div>
+    <WebActions compact locked={locked} />
+  </section>
+}
+
+function CodexWeb() {
   return <div className="setup-card web-mode">
     <div className="web-address"><LockKeyhole />chatgpt.com/codex/cloud</div>
     <div className="setup-body">
       <h2>Codex в облаке</h2>
       <p>Войдите на сайте OpenAI в системном браузере или в отдельном окне Пульта. Устанавливать Codex CLI не нужно.</p>
-      <div className="setup-actions">
-        <button className="primary" disabled={!!opening} onClick={() => void launch('browser')}>
-          <ExternalLink />{opening === 'browser' ? 'Открываем сайт…' : 'Открыть в браузере'}
-        </button>
-        <button disabled={!!opening} onClick={() => void launch('app')}>
-          <AppWindow />{opening === 'app' ? 'Открываем окно…' : 'Открыть в Пульте'}
-        </button>
-      </div>
-      {problem && <p className="warning" role="alert">{problem}</p>}
-      {opened && <p role="status">{opened === 'app' ? 'Окно Codex Web открыто.' : 'Ссылка передана браузеру.'}</p>}
+      <WebActions />
       <div className="web-note">
         <strong>Проверьте аккаунт на сайте</strong>
         <p>Окно общее для всех проектов. Смена профиля CLI не меняет веб-аккаунт. Пульт не переносит сюда чаты, файлы и лимиты.</p>

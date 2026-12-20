@@ -14,7 +14,7 @@
 | Fedora 44 x86_64 | [Пакет RPM](https://github.com/mote4ka/Pult/releases/download/v0.7.9-beta.24/Pult-0.7.9-0.beta.24.x86_64.rpm) · 0.7.9 | [Установите пакет через терминал](#fedora). |
 | macOS 12+ · Apple Silicon | [Три файла для Mac](https://github.com/mote4ka/Pult/releases/tag/mac-0.7.10-beta.23) · 0.7.10 | [Проверьте файлы и запустите установщик](#mac-с-apple-silicon). |
 
-**Нужны Ollama, автоматический выбор модели и очередь агентов?** В перечисленных сборках этих функций ещё нет. [Запустите ветку с агентами из исходников](#запуск-из-исходников).
+**Нужен Codex Web в Fedora?** В RPM 0.7.9 из таблицы этой функции нет. [Установите тестовую сборку 0.7.10 из GitHub Actions](#fedora-с-codex-web). В ней также есть Ollama, автоматический выбор модели и очередь агентов. Можно [запустить ветку из исходников](#запуск-из-исходников).
 
 ### Fedora
 
@@ -25,6 +25,26 @@ sudo dnf install ./Pult-0.7.9-0.beta.24.x86_64.rpm
 ```
 
 Запустите **Pult** из меню приложений. [Контрольные суммы SHA-256 для Windows и Fedora](https://github.com/mote4ka/Pult/releases/download/v0.7.9-beta.24/SHA256SUMS).
+
+### Fedora с Codex Web
+
+1. Войдите в GitHub и откройте [тестовые сборки ветки feature/desktop-agents](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Afeature%2Fdesktop-agents). Выберите успешный запуск **Desktop**. В разделе **Artifacts** нажмите **Pult-Fedora-x86_64**.
+2. Распакуйте скачанный ZIP в пустую папку. В ней должны быть один RPM и `SHA256SUMS`. Закройте Пульт. Если обновляетесь с 0.7.9, удалять старую версию и профили не нужно.
+3. Откройте терминал в этой папке и выполните
+
+```sh
+sha256sum -c SHA256SUMS && sudo dnf install ./*.rpm
+```
+
+4. Запустите **Pult → Аккаунты**. В блоке **Codex Web** над профилями нажмите **Открыть в браузере** или **Открыть в Пульте**. Войдите на сайте OpenAI. При проблемах со входом во встроенном окне используйте системный браузер.
+5. Если блока нет, проверьте версию командой `rpm -q pult` и убедитесь, что запускаете установленный Пульт из меню приложений. Кнопка **Как установить Codex** в строке профиля относится к CLI. Веб-вход не меняет счётчик готовых профилей.
+
+<details>
+<summary>Где найти Codex Web в тестовой сборке</summary>
+
+![Две кнопки Codex Web над профилями CLI в разделе «Аккаунты»](test/previews/codex-web-accounts.png)
+
+</details>
 
 ### Mac с Apple Silicon
 

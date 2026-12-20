@@ -459,7 +459,20 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .setup-modes button { flex: 1; background: transparent; border-color: transparent; color: var(--dim); padding: 7px 13px; }
 .setup-modes button[aria-pressed=true] { color: var(--mint); background: var(--chosen); border-color: var(--edge); }
 .web-address { display: flex; align-items: center; gap: 9px; padding: 15px 26px; background: var(--panel); border-bottom: 1px solid var(--edge); font-size: 13px; color: var(--dim); }
-.web-address svg { color: var(--mint); }
+.web-address svg, .account-web svg { color: var(--mint); }
+.account-web {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px;
+  padding: 16px 18px; margin-bottom: 20px; border-radius: 12px;
+  border: 1px solid var(--edge); background: var(--panel);
+}
+.account-web > div:first-child { flex: 1 1 290px; }
+.account-web h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 16px; }
+.account-web .setup-actions { margin-top: 0; }
+.account-web p { flex-basis: 100%; font-size: 13px; overflow-wrap: anywhere; }
+.account-web [role=status] { color: var(--dim); }
+@container (max-width: 450px) {
+  .account-web .setup-actions { width: 100%; }
+}
 .web-note { border-top: 1px solid var(--edge); margin-top: 26px; padding-top: 20px; font-size: 13px; }
 .web-note p { margin: 6px 0 0; }
 @container (max-width: 450px) {
