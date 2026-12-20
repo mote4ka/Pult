@@ -109,6 +109,7 @@ npm run build
 - [Сценарии использования](docs/PRODUCT.md) и [дорожная карта](docs/ROADMAP.md)
 - [Архитектура](docs/ARCHITECTURE.md) и [стек](docs/STACK.md)
 - [Интеграции, подписки и конфиденциальность](docs/PROVIDERS.md)
+- [Аудит моделей и инструментов для программирования, работы и учёбы](docs/PROVIDER-AUDIT.md)
 - [Проверки и выпуск](docs/TESTING.md)
 
 ### Браузерный прототип 0.1.0
