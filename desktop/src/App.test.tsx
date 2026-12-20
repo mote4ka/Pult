@@ -636,7 +636,7 @@ describe('Account setup', () => {
     expect(screen.queryByText('Пул аккаунтов')).toBeNull()
     await user.click(screen.getByText('Проверить установку'))
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    expect(invoke).toHaveBeenCalledWith('login_profile', { profile: 'one' })
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one' })
     expect(await screen.findByText(/one@example.org/)).toBeDefined()
     await user.click(screen.getByText('Открыть чат'))
     expect(invoke).toHaveBeenCalledWith('choose_profile', {
@@ -645,6 +645,30 @@ describe('Account setup', () => {
     expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
     expect(screen.getByText('Test Model')).toBeDefined()
     expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
+  it('requires a fresh read before retrying login and leaves unrelated profiles alone', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    const calls: string[] = []
+    let finish!: () => void
+    const next = new Promise(resolve => { finish = () => resolve(loggedOut) })
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        calls.push(args.profile)
+        if (args.profile === 'b') return signedIn
+        return calls.filter(id => id === 'a').length === 1 ? loggedOut : next
+      }
+      if (cmd === 'login_profile') throw 'Вход остановлен'
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Подключить профиль'))
+    await user.click(screen.getByText('Войти через ChatGPT'))
+    await screen.findByText('Проверяем профиль…')
+    expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
+    await act(async () => finish())
+    await screen.findByText('Вход остановлен')
+    expect(calls).toEqual(['a', 'b', 'a'])
   })
 
   it('keeps the existing chat and opens the new profile with the correct terminal command', async () => {
@@ -690,12 +714,19 @@ describe('Account setup', () => {
     })
     render(<App />)
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    expect((screen.getByRole('button', { name: 'Codex Web' }) as HTMLButtonElement).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Codex Web' }))
+    await screen.findByText('Codex в облаке')
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
+    expect(screen.getByText('Остановить вход')).toBeDefined()
     await user.click(screen.getByText('OpenAI просит номер телефона'))
     expect(screen.getByText(/Это отдельная проверка/)).toBeDefined()
     expect(document.querySelector('input[type=password],input[type=tel]')).toBeNull()
-    await user.keyboard('{Control>}n{/Control}')
-    expect(invoke).not.toHaveBeenCalledWith('apply_change', expect.anything())
+    await user.click(screen.getByText('Все профили'))
+    await user.click(screen.getByText('Чат'))
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.click(screen.getByText('Готово'))
+    await user.click(screen.getByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Продолжить вход'))
     await user.click(screen.getByText('Остановить вход'))
     expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation: 'login:one' })
     await screen.findByText('Вход остановлен')
@@ -751,13 +782,18 @@ describe('Account setup', () => {
     const first = render(<App />)
     await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
     await user.click(screen.getByText('Журнал лимитов'))
-    await screen.findByText(/5 ч · осталось 12%/)
+    await screen.findByText(/5 ч · осталось 12%/, { selector: 'li' })
+    expect(screen.getByLabelText('Скрыть уведомление')).toBeDefined()
+    await user.click(screen.getByText('Как подключить'))
+    expect(screen.queryByLabelText('Скрыть уведомление')).toBeNull()
+    await user.click(screen.getByText('Все профили'))
+    expect(screen.getByLabelText('Скрыть уведомление')).toBeDefined()
     first.unmount()
     status = { ...status, checkedAt: 2, windows: [{ label: '5 ч', left: 80, reset: null }] }
     render(<App />)
     await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
     await user.click(screen.getByText('Журнал лимитов'))
-    await screen.findByText(/5 ч · осталось 12%/)
+    await screen.findByText(/5 ч · осталось 12%/, { selector: 'li' })
     status = { ...status, identity: 'different', checkedAt: 3, user: 'two@example.org' }
     await user.click(screen.getByLabelText('Обновить список'))
     await screen.findByText(/two@example.org/)

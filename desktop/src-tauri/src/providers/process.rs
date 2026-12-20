@@ -136,8 +136,14 @@ impl Config {
         const LOGIN_FAILED: Failure =
             Failure("Вход не завершён. Проверьте статус или используйте команду в терминале.");
         // The CLI owns the browser flow. Its output can contain private login URLs.
-        let mut child = self
-            .program()?
+        let mut program = self.program()?;
+        #[cfg(target_os = "linux")]
+        for key in ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"] {
+            if let Some(value) = env::var_os(key) {
+                program.env(key, value);
+            }
+        }
+        let mut child = program
             .arg("login")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

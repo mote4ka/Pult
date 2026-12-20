@@ -76,23 +76,29 @@ jobs:
       - name: Build macOS application
         if: runner.os == 'macOS'
         run: npm run tauri -- build --bundles app
-      - name: Package Apple Silicon demo
+      - name: Verify Apple Silicon application and packaged ZIP
         if: runner.os == 'macOS'
         run: |
-          cd src-tauri/target/release/bundle/macos
-          app=Pult.app
-          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          test -x "$app/Contents/MacOS/$exe"
-          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
-          codesign --force --sign - "$app"
-          codesign --verify --deep --strict "$app"
+          set -euo pipefail
+          app=src-tauri/target/release/bundle/macos/Pult.app
+          verify_app() {
+            local exe
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")
+            test -x "$1/Contents/MacOS/$exe"
+            lipo "$1/Contents/MacOS/$exe" -verify_arch arm64
+            codesign --verify --deep --strict "$1"
+          }
+          # Seal an unsigned bundle or a linker-only ad hoc signature. Keep Developer ID intact.
+          signature=$(codesign -dv "$app" 2>&1 || true)
+          if [[ "$signature" == *"not signed at all"* || "$signature" == *"Signature=adhoc"* ]]; then
+            codesign --force --sign - "$app"
+          fi
+          verify_app "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" Pult-macOS.zip
-          shasum -a 256 Pult-macOS.zip | tee SHA256SUMS
-          shasum -a 256 -c SHA256SUMS
+          shasum -a 256 Pult-macOS.zip | tee Pult-macOS.zip.sha256
+          shasum -a 256 -c Pult-macOS.zip.sha256
           ditto -x -k Pult-macOS.zip "$RUNNER_TEMP/verify-pult"
-          cd "$RUNNER_TEMP/verify-pult"
-          codesign --verify --deep --strict "$app"
-          file "$app/Contents/MacOS/$exe"
+          verify_app "$RUNNER_TEMP/verify-pult/Pult.app"
       - name: Install Mac demo twice in an isolated folder and verify backup
         if: runner.os == 'macOS' && inputs.mac_demo
         run: |
@@ -102,7 +108,7 @@ jobs:
           mkdir -p "$apps" "$PULT_DESKTOP_DATA_DIR"
           sed -e 's|/Applications|"$apps"|g' -e '/^open /d' scripts/update-macos.sh > "$RUNNER_TEMP/updater-test.sh"
           ! grep -qE '/Applications|^open ' "$RUNNER_TEMP/updater-test.sh" || exit 1
-          zip="$PWD/src-tauri/target/release/bundle/macos/Pult-macOS.zip"
+          zip="$PWD/Pult-macOS.zip"
           digest=$(shasum -a 256 "$zip" | cut -d' ' -f1)
           version=$(node -p "require('./package.json').version")
           for attempt in 1 2; do
@@ -115,7 +121,9 @@ jobs:
         if: runner.os == 'macOS'
         with:
           name: Pult-macOS
-          path: desktop/src-tauri/target/release/bundle/macos/Pult-macOS.zip
+          path: |
+            desktop/Pult-macOS.zip
+            desktop/Pult-macOS.zip.sha256
           if-no-files-found: error
 
   mac_beta:
@@ -142,6 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s Pult-macOS.zip
+          sha256sum -c Pult-macOS.zip.sha256
           cp ../desktop/scripts/update-macos.sh .
           sha256sum Pult-macOS.zip update-macos.sh | tee SHA256SUMS
           version=$(jq -er .version ../desktop/package.json)

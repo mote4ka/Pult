@@ -1,26 +1,24 @@
 import type { Status } from './Usage'
+import { expired } from '../state/daily'
 
-export function ageLabel(checked: number, now: number) {
-  const minutes = Math.floor((now - checked) / 60)
-  if (minutes < 0) return 'проверьте часы'
-  if (minutes === 0) return 'только что'
-  if (minutes < 60) return minutes + ' мин назад'
-  if (minutes < 1440) return Math.floor(minutes / 60) + ' ч назад'
-  return Math.floor(minutes / 1440) + ' дн назад'
-}
-
-// A deadline alone never proves that the provider has granted more quota.
+// A deadline is a reason to poll, never evidence of renewed quota.
 export function currentStatus(status: Status, now: number): Status {
-  if (!status.windows.some(w => w.reset !== null && w.reset <= now)) return status
-  return { ...status, ready: false, recovered: undefined, warnings: undefined,
-    reason: [status.reason, 'Время сброса прошло. Обновите список для проверки.'].filter(Boolean).join(' ') }
+  if (status.stale) {
+    return { ...status, ready: false, windows: [], reason: 'Лимиты устарели. Нужна проверка CLI.' }
+  }
+  const time = Math.max(now, status.checkedAt || 0)
+  if (!expired(status, time)) return status
+  const windows = status.windows.filter(w => w.reset === null || w.reset > time)
+  return { ...status, ready: false, windows, stale: !windows.length, reason: 'Лимиты устарели. Нужна проверка CLI.' }
 }
+
+export const known = (label: string) => /^(?:Неделя|Основной|Второй|[1-9]\d{0,8} (?:ч|мин))$/.test(label)
 
 export function recovery(previous: Pick<Status, 'identity' | 'checkedAt' | 'windows'> | undefined, next: Status) {
   if (!previous || !next.identity || previous.identity !== next.identity ||
-      !previous.checkedAt || !(next.checkedAt > previous.checkedAt)) return []
+      !previous.checkedAt || next.stale || next.checkedAt < previous.checkedAt) return []
   return next.windows.flatMap(w => {
-    if (!['5 ч', 'Неделя'].includes(w.label) || !(w.left > 0 && w.left <= 100) ||
+    if (!known(w.label) || !(w.left > 0 && w.left <= 100) ||
         (w.reset !== null && w.reset <= next.checkedAt)) return []
     const before = previous.windows.filter(old => old.label === w.label)
     if (before.length !== 1 || before[0]?.left !== 0 ||

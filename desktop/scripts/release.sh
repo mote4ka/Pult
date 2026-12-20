@@ -24,6 +24,7 @@ case "$GITHUB_REF" in
     tag="$GITHUB_REF_NAME"
     title="Пульт $tag"
     test -s Pult-macOS.zip
+    sha256sum -c Pult-macOS.zip.sha256
     assets+=(Pult-macOS.zip)
     options=(--verify-tag --draft --generate-notes)
     ;;
@@ -34,7 +35,7 @@ sha256sum "${assets[@]}" > SHA256SUMS
 assets+=(SHA256SUMS)
 if [[ "$GITHUB_REF" == refs/heads/main ]]; then
   cat > beta.md <<EOF
-Бета-версия для Windows и Fedora Linux. Для чата установите Codex CLI и войдите через ChatGPT.
+Бета-версия для Windows и Fedora Linux. Для настройки чата откройте «Аккаунты» → «Как подключить». Мастер поможет установить Codex CLI и войти через ChatGPT.
 
 | Система | Файл |
 | --- | --- |

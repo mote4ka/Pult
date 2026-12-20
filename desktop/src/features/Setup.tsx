@@ -27,20 +27,18 @@ function Command({ text }: { text: string }) {
 function Installation({ profile }: { profile: Profile }) {
   const mac = /Mac/i.test(navigator.platform)
   const windows = /Win/i.test(navigator.platform)
-  const standalone = !windows
   const npm = 'npm install -g @openai/codex'
   const brew = 'brew install --cask codex'
   return <>
     <h2>Установите Codex CLI</h2>
-    <p>Пульт использует командную строку для связи с ChatGPT. Установку нужно выполнить один раз для всех профилей этого сервиса.</p>
+    <p>Пульт подключается к ChatGPT через Codex CLI. Установите его один раз для всех профилей.</p>
     <p>{mac ? 'Нажмите ⌘ + Пробел и откройте «Терминал».' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'}{' '}
-      {standalone ? 'Вставьте команду и нажмите Enter. Она скачает и запустит официальный установщик OpenAI.' :
-        'При установленном Node.js выполните команду npm.'}</p>
-    <Command text={standalone ? 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' : npm} />
-    {standalone && <details>
-      <summary>Другой способ установки</summary>
-      <p>Достаточно одного способа. Если у вас уже есть {mac ? 'Homebrew' : 'Node.js с npm'}, можно использовать эту команду.</p>
-      <Command text={mac ? brew : npm} />
+      {mac ? 'При установленном Homebrew выполните команду ниже.' : 'При установленном Node.js выполните команду npm.'}</p>
+    <Command text={mac ? brew : npm} />
+    {mac && <details>
+      <summary>Установить через npm</summary>
+      <p>Если у вас есть Node.js, можно использовать npm вместо Homebrew.</p>
+      <Command text={npm} />
     </details>}
     <details>
       <summary>Как проверить установку?</summary>
@@ -59,14 +57,41 @@ function VerificationHelp() {
   </details>
 }
 
+// The browser flow outlives the guide. Navigating away must keep cancellation available.
+export function useLogin() {
+  const [pending, setPending] = useState<string>()
+  const [error, setError] = useState<{ id: string, text: string }>()
+  async function signIn(project: string, profile: string) {
+    if (pending) return
+    setPending(profile)
+    setError(undefined)
+    try {
+      await invoke('login_profile', { project, profile })
+    } catch (e) {
+      setError({ id: profile, text: typeof e === 'string' ? e : 'Вход не завершён. Используйте команду для терминала.' })
+    } finally {
+      setPending(undefined)
+    }
+  }
+  async function stop() {
+    if (!pending) return
+    try {
+      await invoke('cancel_turn', { operation: 'login:' + pending })
+    } catch {
+      setError({ id: pending, text: 'Не удалось остановить вход. Дождитесь окончания попытки.' })
+    }
+  }
+  return { pending, error, signIn, stop, clear: () => setError(undefined) }
+}
+
 interface Props {
   profiles: Profile[]
   profile: Profile
-  status?: Status
+  status: Status | undefined
   allowed: boolean
   busy: boolean
-  waiting: boolean
-  setWaiting: (waiting: boolean) => void
+  project: string
+  login: ReturnType<typeof useLogin>
   choose: (profile: string) => void
   refresh: () => void
   enable: () => void
@@ -74,36 +99,15 @@ interface Props {
   chat: () => void
 }
 
-export function Setup({ profiles, profile, status, allowed, busy, waiting, setWaiting,
+export function Setup({ profiles, profile, status, allowed, busy, project, login,
   choose, refresh, enable, access, chat }: Props) {
-  const [problem, setProblem] = useState('')
+  const waiting = login.pending === profile.id
+  const problem = login.error?.id === profile.id && login.error.text
   const [checked, setChecked] = useState(false)
-  const step = status?.ready ? 3 : status?.login || status?.version ? 2 : 1
+  const step = status?.ready ? 3 : waiting || status?.login || status?.version ? 2 : 1
   const locked = busy || waiting
   const retry = (title: string) => <button className="primary" disabled={locked}
-    onClick={() => { setProblem(''); setChecked(true); refresh() }}><RefreshCw />{title}</button>
-
-  async function stopLogin() {
-    try {
-      await invoke('cancel_turn', { operation: 'login:' + profile.id })
-    } catch {
-      setProblem('Не удалось остановить вход. Дождитесь окончания попытки.')
-    }
-  }
-
-  async function signIn() {
-    if (!status?.login || locked) return
-    setWaiting(true)
-    setProblem('')
-    try {
-      await invoke('login_profile', { profile: profile.id })
-    } catch (e) {
-      setProblem(typeof e === 'string' ? e : 'Вход не завершён. Попробуйте команду из раздела ниже.')
-    } finally {
-      setWaiting(false)
-      refresh()
-    }
-  }
+    onClick={() => { login.clear(); setChecked(true); refresh() }}><RefreshCw />{title}</button>
 
   return <>
     <div className="setup-card">
@@ -117,25 +121,25 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
         <div className="setup-service">
           <Avatar />
           <label>Профиль
-            <select value={profile.id} disabled={locked} onChange={e => choose(e.target.value)}>
+            <select value={profile.id} disabled={busy} onChange={e => choose(e.target.value)}>
               {profiles.map(p => <option value={p.id} key={p.id}>ChatGPT · {p.name}{p.enabled ? '' : ' · выключен'}</option>)}
             </select>
           </label>
         </div>
-        {!profile.enabled ? <>
+        {waiting ? <>
+          <h2>Завершите вход в браузере</h2>
+          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
+          {problem && <p className="warning" role="alert">{problem}</p>}
+          <button onClick={login.stop}>Остановить вход</button>
+          <VerificationHelp />
+        </> : !profile.enabled ? <>
           <h2>Профиль выключен</h2>
-          <p>Включите «{profile.name}», чтобы Пульт проверил вход. Это сделает профиль доступным во всех разрешённых проектах.</p>
+          <p>Включите «{profile.name}», чтобы Пульт проверил вход. Профиль станет доступен во всех разрешённых проектах.</p>
           <button className="primary" disabled={locked} onClick={enable}>Включить профиль</button>
         </> : !allowed ? <>
           <h2>Профиль недоступен в этом проекте</h2>
           <p>Разрешите «{profile.name}» в настройках доступа или выберите другой профиль.</p>
           <button className="primary" disabled={locked} onClick={access}>Настроить доступ</button>
-        </> : waiting ? <>
-          <h2>Завершите вход в браузере</h2>
-          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
-          {problem && <p className="warning" role="alert">{problem}</p>}
-          <button onClick={stopLogin}>Остановить вход</button>
-          <VerificationHelp />
         </> : !status ? <h2 role="status">Проверяем профиль…</h2>
           : status.missingCli ? <>
             <Installation profile={profile} />
@@ -143,12 +147,13 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
             {retry('Проверить установку')}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>
-            <p>В браузере выберите нужный аккаунт ChatGPT. Если потребуется вход, используйте Google, Apple или почту и пароль от ChatGPT. Вводите пароль и код подтверждения только на сайте сервиса.</p>
+            <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>
             {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
             {problem && <p className="warning" role="alert">{problem}</p>}
+            {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>Вернуться к текущему входу</button>}
             <div className="setup-actions">
-              <button className="primary" disabled={locked} onClick={signIn}><ExternalLink />Войти через ChatGPT</button>
-              <button disabled={locked} onClick={refresh}>Проверить вход</button>
+              <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />Войти через ChatGPT</button>
+              <button disabled={locked} onClick={() => { login.clear(); refresh() }}>Проверить вход</button>
             </div>
             <VerificationHelp />
             <details>
@@ -169,6 +174,6 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
           </>}
       </div>
     </div>
-    <p className="setup-foot"><SquareTerminal />Для другого аккаунта нажмите «Добавить профиль». У каждого профиля свой вход и лимиты.</p>
+    <p className="setup-foot"><SquareTerminal />Для другого аккаунта выберите «Все профили» → «Добавить профиль».</p>
   </>
 }

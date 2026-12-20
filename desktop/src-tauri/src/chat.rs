@@ -6,7 +6,11 @@ use crate::{
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tauri::{ipc::Channel, State};
 use tokio::{sync::oneshot, time::timeout};
 
@@ -25,6 +29,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 pub struct Runtime {
     active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
+    inspections: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 // One browser login at a time. Chats in other profiles remain independent.
@@ -53,6 +58,17 @@ impl Drop for Registration<'_> {
 }
 
 impl Runtime {
+    // Serialize CLI reads for one CODEX_HOME, including the final check before login.
+    fn inspection(&self, profile: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        Ok(self
+            .inspections
+            .lock()
+            .map_err(|_| STALE)?
+            .entry(profile.into())
+            .or_default()
+            .clone())
+    }
+
     fn register(
         &self,
         slot: Slot,
@@ -186,6 +202,13 @@ impl Store {
             .find(|p| p.id == id && p.enabled)
             .ok_or(UNAVAILABLE)?;
         Config::new(&p, self.file.parent().ok_or(STALE)?)
+    }
+
+    fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
+        if !permitted(&self.open()?, project, profile, true)? {
+            return Err(UNAVAILABLE);
+        }
+        self.config(profile)
     }
 
     fn bind_status(&self, id: &str, status: &mut Account) -> Result<()> {
@@ -426,6 +449,7 @@ pub async fn inspect_profile(
     profile: String,
 ) -> Result<Account> {
     let cfg = state.config(&profile)?;
+    let _guard = runtime.inspection(&profile)?.lock_owned().await;
     let mut status = inspect(&cfg).await?;
     state.bind_status(&profile, &mut status)?;
     runtime
@@ -451,8 +475,9 @@ pub async fn login_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     profile: String,
+    project: String,
 ) -> Result<()> {
-    let cfg = state.config(&profile)?;
+    let cfg = state.login_config(&project, &profile)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
     let cached = runtime
         .cache
@@ -464,9 +489,10 @@ pub async fn login_profile(
         .ok_or(STALE)?;
     let attempt = async {
         // The user may have signed in externally or disabled this profile since inspection.
+        let _guard = runtime.inspection(&profile)?.lock_owned().await;
         let current = inspect(&cfg).await?;
         validate_login(&cached, &current)?;
-        if state.config(&profile)?.dir != cfg.dir {
+        if state.login_config(&project, &profile)?.dir != cfg.dir {
             return Err(STALE);
         }
         cfg.sign_in().await
@@ -965,6 +991,24 @@ mod tests {
     }
 
     #[test]
+    fn login_respects_project_permissions_before_launching_the_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let initial = db.workspace().unwrap();
+        let project = &initial.projects[0].id;
+        let profile = &initial.profiles[0].id;
+        assert!(db.login_config("missing", profile).is_err());
+        db.open()
+            .unwrap()
+            .execute("UPDATE projects SET restricted=1", [])
+            .unwrap();
+        assert!(db.login_config(project, profile).is_err());
+    }
+
+    #[test]
     fn disabled_profile_cannot_start_login() {
         let dir = tempfile::tempdir().unwrap();
         let db = Store {
@@ -987,6 +1031,7 @@ mod tests {
             },
         )
         .unwrap();
+        assert!(db.login_config("first", &profile).is_err());
         assert!(db.config(&profile).is_err());
         assert!(db.config("absent").is_err());
     }

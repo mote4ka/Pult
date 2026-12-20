@@ -13,7 +13,7 @@ printf '0.4.1\n' > "$app/version"
 printf 'database' > "$data/desktop.sqlite"
 printf 'pending' > "$data/desktop.sqlite-wal"
 printf 'local package' > 'fixture file.zip'
-tag=mac-0.7.2-beta.34
+tag=mac-0.7.10-beta.34
 hash=$(shasum -a 256 'fixture file.zip')
 hash=${hash%% *}
 sed -e 's|^export PATH=.*|export PATH="$MOCK_DIR/bin:/usr/bin:/bin:/usr/sbin:/sbin"|' \
@@ -28,13 +28,13 @@ case "${0##*/}" in
   sysctl) echo 1 ;;
   pgrep) [[ ${FAIL:-} == running ]] ;;
   curl)
-    [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.7.2-beta.34/Pult-macOS.zip '* ]]
+    [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.7.10-beta.34/Pult-macOS.zip '* ]]
     cp 'fixture file.zip' "${!#}" ;;
   ditto)
     dest=${!#}
     if [[ $1 == -x ]]; then
       mkdir -p "$dest/Pult.app/Contents/MacOS"
-      echo 0.7.2 > "$dest/Pult.app/version"
+      echo 0.7.10 > "$dest/Pult.app/version"
       touch "$dest/Pult.app/Contents/MacOS/pult-desktop"
       chmod +x "$dest/Pult.app/Contents/MacOS/pult-desktop"
     else
@@ -71,7 +71,7 @@ reject '../bad-tag' "$hash"
 IDENTIFIER=other.app reject "$tag" "$hash"
 echo 0.10.0 > "$app/version"
 reject "$tag" "$hash"
-echo 0.7.3 > "$app/version"
+echo 0.7.11 > "$app/version"
 reject "$tag" "$hash"
 echo 0.7.1 > "$app/version"
 reject mac-0.7.1-beta.18 "$hash"
@@ -81,16 +81,16 @@ for cause in running signature arch backup rename; do
 done
 [[ -n $(find "$data/backups" -name Pult.app.zip -print) ]]
 /bin/bash fixture.sh "$tag" "$hash" 'fixture file.zip'
-[[ -f opened && $(cat "$app/version") == 0.7.2 ]]
+[[ -f opened && $(cat "$app/version") == 0.7.10 ]]
 for backup in "$data"/backups/*; do
   cmp "$data/desktop.sqlite" "$backup/desktop.sqlite"
   cmp "$data/desktop.sqlite-wal" "$backup/desktop.sqlite-wal"
   if [[ -f "$backup/Pult.app.zip" ]]; then [[ $(cat "$backup/Pult.app.zip") == 0.4.1 ]]; fi
 done
-echo 0.7.1 > "$app/version"
+echo 0.7.9 > "$app/version"
 /bin/bash fixture.sh "$tag" "$hash" 'fixture file.zip'
-[[ $(cat "$app/version") == 0.7.2 ]]
+[[ $(cat "$app/version") == 0.7.10 ]]
 /bin/mv "$app" "$sandbox/retired.app"
 /bin/bash fixture.sh "$tag" "$hash"
-[[ $(cat "$app/version") == 0.7.2 ]]
+[[ $(cat "$app/version") == 0.7.10 ]]
 echo 'macOS updater mock checks passed'
