@@ -260,3 +260,70 @@ fn newer_schema_is_never_downgraded() {
         .unwrap();
     assert!(s.workspace().is_err());
 }
+
+#[test]
+fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
+    let (_dir, store) = fixture();
+    let reuse = || ReuseChat {
+        project: "first".into(),
+        id: "first".into(),
+    };
+    let snap = store
+        .apply(
+            0,
+            CreateChat {
+                project: "first".into(),
+            },
+        )
+        .unwrap();
+    let second = snap.chats[0].id.clone();
+    store
+        .apply(
+            1,
+            SetModel {
+                id: second,
+                model: "test".into(),
+                effort: Some("high".into()),
+            },
+        )
+        .unwrap();
+    let snap = store.apply(2, reuse()).unwrap();
+    assert_eq!(snap.chats.len(), 2);
+    let chat = snap.chats.iter().find(|c| c.id == "first").unwrap();
+    assert_eq!(chat.model.as_deref(), Some("test"));
+    assert_eq!(chat.effort.as_deref(), Some("high"));
+    store
+        .apply(
+            3,
+            PinChat {
+                id: "first".into(),
+                pinned: true,
+            },
+        )
+        .unwrap();
+    assert!(store.apply(4, reuse()).is_err());
+    store
+        .apply(
+            4,
+            PinChat {
+                id: "first".into(),
+                pinned: false,
+            },
+        )
+        .unwrap();
+    store
+        .apply(
+            5,
+            TaskCard {
+                id: "first".into(),
+                task: crate::domain::Task {
+                    goal: "Keep me".into(),
+                    decisions: String::new(),
+                    next: String::new(),
+                },
+            },
+        )
+        .unwrap();
+    assert!(store.apply(6, reuse()).is_err());
+    assert_eq!(store.workspace().unwrap().revision, 6);
+}

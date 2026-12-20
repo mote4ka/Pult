@@ -93,6 +93,25 @@ fn inspect(root: &Path, expected: &str) -> Result<Revision> {
 }
 
 impl Store {
+    fn link_selected_folder(
+        &self,
+        project: String,
+        revision: i64,
+        root: &Path,
+    ) -> Result<Snapshot> {
+        let folder_id = identity(root)?;
+        inspect(root, &folder_id)?;
+        let folder = root.to_str().ok_or(INVALID)?.to_owned();
+        self.apply(
+            revision,
+            Change::LinkRepository {
+                project,
+                folder,
+                folder_id,
+            },
+        )
+    }
+
     fn repository(&self, project: &str) -> Result<Revision> {
         let (folder, id): (String, String) = self
             .open()?
@@ -128,18 +147,7 @@ pub async fn link_repository(
     };
     let root = choice.path().to_path_buf();
     super::worker(state, move |db| {
-        let folder_id = identity(&root)?;
-        inspect(&root, &folder_id)?;
-        let folder = root.to_str().ok_or(INVALID)?.to_owned();
-        db.apply(
-            revision,
-            Change::LinkRepository {
-                project,
-                folder,
-                folder_id,
-            },
-        )
-        .map(Some)
+        db.link_selected_folder(project, revision, &root).map(Some)
     })
     .await
 }
@@ -153,6 +161,58 @@ pub async fn repository_status(state: State<'_, Store>, project: String) -> Resu
 mod tests {
     use super::*;
     use std::fs;
+    #[test]
+    fn selected_folder_change_requires_review_even_for_an_identical_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("pult.db"),
+            source: dir.path().join("unused"),
+        };
+        let root = dir.path().join("Папка с пробелами");
+        let copy = dir.path().join("other");
+        let repo = Repository::init(&root).unwrap();
+        let select =
+            |revision, path: &Path| db.link_selected_folder("first".into(), revision, path);
+        assert!(select(0, &root).is_err());
+        let sig = git2::Signature::now("test", "test@example.org").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        assert!(select(0, &nested).is_err());
+        select(0, &root).unwrap();
+        let original = db.repository("first").unwrap();
+        let review = crate::context::Review {
+            project: "first".into(),
+            chat: "first".into(),
+            profile: "codex".into(),
+            identity: "A".into(),
+            version: "1".into(),
+            fresh: false,
+            context: "approved".into(),
+            revision: 1,
+            stamp: Some(original.stamp.clone()),
+        };
+        let grants = crate::context::Approvals::default();
+        let token = grants.issue(&db, review).unwrap();
+        Repository::clone(root.to_str().unwrap(), &copy).unwrap();
+        select(1, &copy).unwrap();
+        let next = db.repository("first").unwrap();
+        assert_eq!(original.head, next.head);
+        assert_ne!(original.stamp, next.stamp);
+        assert!(db.verify_repository("first", &original.stamp).is_err());
+        assert!(grants
+            .take("first", &token)
+            .unwrap()
+            .check(&db.open().unwrap())
+            .is_err());
+        assert!(select(2, &nested).is_err());
+        assert_eq!(db.repository("first").unwrap().stamp, next.stamp);
+    }
+
     #[test]
     fn dirty_edits_branch_changes_and_folder_replacement_expire_the_stamp() {
         let dir = tempfile::tempdir().unwrap();

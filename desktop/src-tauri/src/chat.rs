@@ -563,6 +563,15 @@ mod tests {
         b.operation = uuid::Uuid::new_v4().to_string();
         let first = db.begin(&a).unwrap();
         let other = db.begin(&b).unwrap();
+        assert!(db
+            .apply(
+                snapshot.revision,
+                ReuseChat {
+                    project: "first".into(),
+                    id: a.chat.clone()
+                }
+            )
+            .is_err());
         let changed = db
             .apply(
                 snapshot.revision,

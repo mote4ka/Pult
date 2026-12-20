@@ -102,6 +102,17 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
             create_chat(db, &id, &id)?;
         }
         Change::CreateChat { project } => create_chat(db, &project, &Uuid::new_v4().to_string())?,
+        // Reopening an unused composer inherits the latest model, just like a new chat.
+        // Recheck emptiness in the same transaction in case a turn has started elsewhere.
+        Change::ReuseChat {id, project} => require(db.execute(
+            "UPDATE chats SET updated=?3, (model,effort)=(SELECT last_model,last_effort FROM workspace WHERE id=1),
+                modified=(SELECT revision+1 FROM workspace)
+             WHERE id=?1 AND project=?2 AND title='' AND pinned=0 AND archived=0
+               AND goal='' AND decisions='' AND next_step=''
+               AND NOT EXISTS (SELECT 1 FROM turns WHERE chat=?1)
+               AND NOT EXISTS (SELECT 1 FROM chat_sessions WHERE chat=?1)",
+            params![id, project, now_millis()],
+        )?)?,
         Change::RenameChat { id, name } => require(db.execute(
             "UPDATE chats SET title=?2 WHERE id=?1",
             params![id, label(&name)?],

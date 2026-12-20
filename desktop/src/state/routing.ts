@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { Profile, Project, Snapshot } from '../ipc/workspace'
+import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
 import type { Accounts, Status } from '../features/Usage'
 import { available, publish, useWorkspace } from './workspace'
@@ -10,6 +10,15 @@ type Route = { current: Target, previous?: Target | undefined }
 
 export const draftKey = (chat: string, profile: string, identity: string) =>
   JSON.stringify([chat, profile, identity])
+
+export function emptyChat(c: Conversation, drafts: Map<string, string>) {
+  if (c.title || c.turns || c.archived || c.pinned || c.task.goal || c.task.decisions || c.task.next) return false
+  // Drafts from any login keep the conversation reachable without showing their text.
+  for (const [key, text] of drafts) {
+    if (text.trim() && JSON.parse(key)[0] === c.id) return false
+  }
+  return true
+}
 
 export function useRouting(accounts: Accounts, update: (id: string, status: Status) => void) {
   const [routes, setRoutes] = useState<Record<string, Route>>({})

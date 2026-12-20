@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Check, ChevronD
   Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Users, X } from 'lucide-react'
 import mark from '../../mark.svg'
 import type { Conversation, Project, Snapshot } from '../ipc/workspace'
+import { emptyChat } from '../state/routing'
 import { useStreams } from '../state/streams'
 import { until, useWorkspace } from '../state/workspace'
 import type { Dialog } from './Dialogs'
@@ -18,7 +19,7 @@ export function savedTheme(): Theme {
 }
 
 type Props = {
-  data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean, theme: Theme,
+  drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean, theme: Theme,
   searching: boolean, showSearch: (value: boolean) => void,
   setTheme: (theme: Theme) => void, collapse: () => void, open: (dialog: Dialog) => void,
   showPool: () => void, showChat: () => void, create: (id: string) => void, locked: boolean,
@@ -26,7 +27,7 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
-export function Sidebar({ data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ drafts, data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const [query, search] = useState('')
   const [archive, showArchive] = useState(false)
@@ -34,7 +35,9 @@ export function Sidebar({ data, now, project, chat, pool, open, create, collapse
   const [palette, showPalette] = useState(false)
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const status = useStreams(s => s.status)
-  const active = data.chats.filter(c => !c.archived)
+  const active = data.chats.filter(c => !c.archived && (
+    (!pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
+  ))
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
   const archived = data.chats.filter(c => c.archived)

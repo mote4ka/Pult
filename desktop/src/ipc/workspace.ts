@@ -62,6 +62,7 @@ export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
 
 export type Change =
   | { type: 'createChat', project: string }
+  | { type: 'reuseChat', id: string, project: string }
   | { type: 'renameChat', id: string, name: string }
   | { type: 'pinChat', id: string, pinned: boolean }
   | { type: 'archiveChat', id: string, archived: boolean }

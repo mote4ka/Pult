@@ -90,6 +90,10 @@ pub enum Change {
     CreateChat {
         project: String,
     },
+    ReuseChat {
+        id: String,
+        project: String,
+    },
     RenameChat {
         id: String,
         name: String,

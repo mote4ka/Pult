@@ -50,6 +50,7 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     try {
       const next = await update(data.revision, change)
       publish(next)
+      if (change.type === 'reuseChat') select(change.project, change.id)
       if (change.type === 'createChat') {
         const created = next.chats.find(c => !data.chats.some(before => before.id === c.id))
         if (created) select(created.project, created.id)

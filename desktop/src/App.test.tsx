@@ -60,6 +60,7 @@ describe('Workspace', () => {
   it('opens a recent chat from another project and searches with a collapsed sidebar', async () => {
     const user = userEvent.setup()
     const state = seed()
+    state.chats[0]!.title = 'План'
     state.chats[1]!.title = 'Проработка идеи'
     vi.mocked(invoke).mockReset().mockResolvedValueOnce(state)
     render(<App />)
@@ -72,13 +73,14 @@ describe('Workspace', () => {
     expect(document.activeElement).toBe(search)
     await user.type(search, 'atlas')
     expect(screen.queryByRole('button', { name: 'Проработка идеи' })).toBeNull()
-    await user.click(screen.getByTitle('Atlas / Новый чат'))
+    await user.click(screen.getByTitle('Atlas / План'))
     expect(useWorkspace.getState().chatId).toBe('atlas')
   })
 
   it('keeps the active model, reasoning level and draft scoped to their chat', async () => {
     const user = userEvent.setup()
     const state = seed()
+    useWorkspace.setState({ projectId: 'atlas', chatId: 'atlas' })
     state.chats.push({ ...state.chats[0]!, id: 'sibling', title: 'Второй чат' })
     const models = [
       { id: 'one', label: 'One', default: true, efforts: ['low'], preferred: 'low' },
@@ -409,4 +411,48 @@ it('adds only selected context, binds it to the local Git state and excludes the
   await waitFor(() => expect(requests.length).toBe(2))
   expect(requests[0]).toMatchObject({ context: selected, approval: 'one-time' })
   expect(requests[1]).toMatchObject({ context: '', approval: null })
+})
+
+it('reuses blank composers without cluttering search, keeping named chats, tasks and drafts', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  const blank = state.chats[0]!
+  state.chats.unshift({ ...blank, id: 'existing', title: 'История проекта' })
+  state.chats.push({ ...blank, id: 'old-empty' }, { ...blank, id: 'task', task: { ...blank.task, goal: 'Important' } })
+  const changes: string[] = []
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return { models: [], identity: args.profile, plan: 'Pro', windows: [], ready: true }
+    if (cmd === 'apply_change') {
+      expect(args.change.type).toBe('reuseChat')
+      changes.push(args.change.id)
+      return { ...state, revision: ++state.revision }
+    }
+    throw Error(cmd)
+  }) as typeof invoke)
+  render(<App />)
+  const rows = () => screen.queryAllByTitle('Atlas / Новый чат')
+  const goBack = () => user.click(screen.getAllByTitle('Atlas / История проекта')[0]!)
+  await screen.findByText('Чем могу помочь?')
+  expect(rows()).toHaveLength(1) // task only
+  await user.keyboard('{Control>}n{/Control}')
+  expect(rows()).toHaveLength(2)
+  await user.type(screen.getByLabelText('Сообщение'), '   ')
+  await goBack()
+  expect(rows()).toHaveLength(1)
+  await user.keyboard('{Control>}k{/Control}')
+  expect(rows()).toHaveLength(1)
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByLabelText('Создать чат'))
+  expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('')
+  await user.type(screen.getByLabelText('Сообщение'), 'оставь меня')
+  await goBack()
+  expect(rows()).toHaveLength(2)
+  await user.click(screen.getByLabelText('Новый чат в проекте Atlas'))
+  expect(changes).toEqual(['atlas','atlas','old-empty'])
+  expect(rows()).toHaveLength(3)
+  await user.click(rows()[0]!)
+  expect(screen.getByDisplayValue('оставь меня')).toBeDefined()
+  expect(rows()).toHaveLength(2)
 })

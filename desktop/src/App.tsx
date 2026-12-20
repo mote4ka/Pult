@@ -9,7 +9,8 @@ import { Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
-import { useRouting } from './state/routing'
+import { useStreams } from './state/streams'
+import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
 
@@ -79,8 +80,17 @@ export default function App() {
   }, [load])
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
+  const [composer, resetComposer] = useState(0)
   async function create(id: string) {
-    if (await save({ type: 'createChat', project: id })) {
+    const { jobs, status } = useStreams.getState()
+    const blank = data?.chats.find(c => c.project === id && !jobs[c.id] && !status[c.id] && emptyChat(c, routing.drafts))
+    if (blank) {
+      for (const [key, text] of routing.drafts) {
+        if (!text.trim() && JSON.parse(key)[0] === blank.id) routing.drafts.delete(key)
+      }
+    }
+    if (await save(blank ? { type: 'reuseChat', id: blank.id, project: id } : { type: 'createChat', project: id })) {
+      if (blank?.id === chatId) resetComposer(n => n + 1)
       showSearch(false)
       setPool(false)
     }
@@ -100,7 +110,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', keys)
   })
   const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
-  const chat = list.find(c => c.id === chatId) ?? list[0]
+  const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, routing.drafts)) ?? list[0]
   useEffect(() => {
     if (project && chat && (chatId !== chat.id || project.id !== projectId)) {
       useWorkspace.getState().select(project.id, chat.id)
@@ -117,7 +127,7 @@ export default function App() {
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+    {!collapsed && <Sidebar drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -156,7 +166,7 @@ export default function App() {
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {dialog && <Dialogs model={dialog} data={data} project={project} close={() => open(null)} />}
