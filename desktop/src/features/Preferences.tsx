@@ -87,7 +87,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
         <h2 id="prefs-title">Настройки</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}{title === 'Обновления' && updates.available && <span className="update-dot" title="Доступно обновление" />}</button>)}
+            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}{title === 'Обновления' && updates.available && <span className="update-dot" aria-hidden="true" title="Доступно обновление" />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">

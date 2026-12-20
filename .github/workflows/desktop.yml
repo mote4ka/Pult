@@ -7,30 +7,57 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      mac_demo:
-        description: Build only the Apple Silicon demo
-        type: boolean
-        default: false
+      build:
+        description: Build configuration
+        type: choice
+        options:
+          - Windows
+          - Beta Release
+          - Apple Silicon
+        default: Windows
 
 permissions:
   contents: read
 
-env:
-  PULT_BETA_BUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_number || '' }}
-
 concurrency:
-  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  group: desktop-${{ github.event_name == 'pull_request' && github.ref || 'releases' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Select release platforms
+    runs-on: ubuntu-24.04
+    outputs:
+      kind: ${{ steps.select.outputs.kind }}
+      beta: ${{ steps.select.outputs.beta }}
+      full: ${{ steps.select.outputs.full }}
+      os: ${{ steps.select.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULT_MODE: ${{ inputs.build }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push || "$PULT_MODE" == 'Beta Release' ]]; then
+            PULT_PREVIOUS=$(gh release view --json tagName --jq .tagName)
+            export PULT_PREVIOUS
+          fi
+          node desktop/scripts/build-plan.mjs
+
   verify:
+    needs: plan
+    env:
+      PULT_BETA_BUILD: ${{ needs.plan.outputs.beta }}
     name: Pult / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     defaults:
       run:
         working-directory: desktop
@@ -119,7 +146,10 @@ jobs:
           if-no-files-found: error
 
   fedora:
-    if: ${{ !inputs.mac_demo || startsWith(github.ref, 'refs/tags/v') }}
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    env:
+      PULT_BETA_BUILD: ${{ needs.plan.outputs.beta }}
     name: Pult / Fedora 44 x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -145,7 +175,7 @@ jobs:
       - name: Build Fedora RPM
         run: |
           if [[ -n "$PULT_BETA_BUILD" ]]; then
-            config=$(printf '{"bundle":{"linux":{"rpm":{"release":"0.beta.%s"}}}}' "$GITHUB_RUN_NUMBER")
+            config=$(printf '{"bundle":{"linux":{"rpm":{"release":"0.beta.%s"}}}}' "$PULT_BETA_BUILD")
             npm run build:rpm -- --config "$config"
           else
             npm run build:rpm
@@ -155,7 +185,7 @@ jobs:
           cd src-tauri/target/release/bundle/rpm
           rpm -qip ./*.rpm
           if [[ -n "$PULT_BETA_BUILD" ]]; then
-            test "$(rpm -qp --qf '%{RELEASE}' ./*.rpm)" = "0.beta.$GITHUB_RUN_NUMBER"
+            test "$(rpm -qp --qf '%{RELEASE}' ./*.rpm)" = "0.beta.$PULT_BETA_BUILD"
           fi
           rpm -qpR ./*.rpm
           sha256sum *.rpm | tee SHA256SUMS
@@ -174,9 +204,16 @@ jobs:
 
   release:
     name: Publish beta or prepare tagged release
-    needs: [verify, fedora]
+    needs: [plan, verify, fedora]
     environment: pult-updater
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build == 'Beta Release')) &&
+          ((needs.plan.outputs.kind == 'beta' && needs.fedora.result == 'skipped') ||
+           (needs.plan.outputs.full == 'true' && needs.fedora.result == 'success')) }}
+    env:
+      PULT_BETA_BUILD: ${{ needs.plan.outputs.beta }}
+      PULT_KIND: ${{ needs.plan.outputs.kind }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

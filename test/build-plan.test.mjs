@@ -1,0 +1,31 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildPlan } from '../desktop/scripts/build-plan.mjs'
+
+const plan = args => buildPlan({ version: '0.11.0', event: 'push', ref: 'refs/heads/main', run: '46', ...args })
+const manual = { event: 'workflow_dispatch', mode: 'Beta Release' }
+const all = ['windows-latest', 'macos-latest']
+
+test('main and PR checks only build Windows, PRs cannot publish', () => {
+  assert.deepEqual(plan(), { kind: 'beta', beta: '46', full: false, os: ['windows-latest'] })
+  for (const event of ['pull_request', 'workflow_dispatch']) {
+    assert.deepEqual(plan({ event }), { kind: 'check', beta: '', full: false, os: ['windows-latest'] })
+  }
+  assert.deepEqual(plan({ ...manual, mode: 'Apple Silicon' }).os, ['macos-latest'])
+})
+
+test('manual Beta Release, explicit beta tags and stable tags build all platforms', () => {
+  assert.deepEqual(plan(manual), { kind: 'beta-release', beta: '46', full: true, os: all })
+  assert.deepEqual(plan({ ref: 'refs/tags/v0.11.0-beta.53' }), { kind: 'beta-release', beta: '53', full: true, os: all })
+  assert.deepEqual(plan({ ref: 'refs/tags/v0.11.0' }), { kind: 'release', beta: '', full: true, os: all })
+})
+
+test('checks release refs and keeps automatic numbers ahead of manual tags', () => {
+  assert.throws(() => plan({ ...manual, ref: 'refs/heads/feature' }))
+  for (const ref of ['v0.11.0-beta.0', 'v0.11.0-beta.03', 'v0.11.1', 'v0.11.0-rc.3']) {
+    assert.throws(() => plan({ ref: 'refs/tags/' + ref }))
+  }
+  const previous = 'v0.11.0-beta.55'
+  assert.equal(plan({ previous }).beta, '56')
+  assert.throws(() => plan({ ref: 'refs/tags/v0.11.0-beta.52', previous }))
+})

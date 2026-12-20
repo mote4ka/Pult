@@ -8,7 +8,7 @@
 
 ## Установка на Windows, macOS и Fedora
 
-1. Откройте [последнюю сборку](https://github.com/mote4ka/Pult/releases/latest). Для Windows x64 выберите **Установщик** (`Pult-Setup.exe`) или **EXE без установки** (`Pult.exe`). На Mac с Apple Silicon распакуйте `Pult-macOS.zip` и перенесите `Pult.app` в «Программы». Бета не прошла нотарификацию Apple. Для Fedora 44 x86_64 нажмите **Скачать RPM** и разверните «Установка на Fedora». В описании выпуска также есть ссылка на контрольные суммы.
+1. Откройте [последнюю сборку](https://github.com/mote4ka/Pult/releases/latest). Для macOS и Fedora в обычной бете перейдите по ссылке на последний общий выпуск. Для Windows x64 выберите **Установщик** (`Pult-Setup.exe`) или **EXE без установки** (`Pult.exe`). На Mac с Apple Silicon распакуйте `Pult-macOS.zip` и перенесите `Pult.app` в «Программы». Бета не прошла нотарификацию Apple. Для Fedora 44 x86_64 нажмите **Скачать RPM** и разверните «Установка на Fedora». В описании выпуска также есть ссылка на контрольные суммы.
 2. В Pult откройте **Аккаунты → Как подключить**. Если [Codex CLI](https://github.com/openai/codex#installation) ещё не установлен, скопируйте команду для вашей системы в терминал. Нажмите **Проверить установку**, затем **Войти через ChatGPT** и завершите вход в браузере.
 3. Откройте **Аккаунты** и проверьте адрес, рабочее пространство и остаток лимита. Первый профиль использует текущий вход Codex CLI.
 4. Нажмите **Новый чат**. Чтобы выбрать модель и уровень рассуждения, нажмите название модели рядом со стрелкой отправки.
@@ -120,7 +120,9 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает два EXE для Windows, приложение для macOS на Apple Silicon и RPM для Fedora 44, проверяет установку и публикует файлы в [Releases](https://github.com/mote4ka/Pult/releases). Метка **Latest** ведёт на последнюю успешную сборку. Слово **Beta** в названии указывает, что версия тестовая. Чтобы проверить только сборку для Apple Silicon, запустите Desktop вручную с `mac_demo`. Пуш отдельного тега `v*` готовит черновик полного релиза. [Локальная сборка и установка RPM](desktop/README.md).
+При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает для **Windows x64** установщик и переносной EXE, проверяет их и публикует в [Latest](https://github.com/mote4ka/Pult/releases/latest). Для Fedora 44 и Mac на Apple Silicon открывайте последний общий выпуск по ссылке в описании беты.
+
+**Beta Release** для трёх платформ запускается вручную через [Desktop → Run workflow](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) на `main` с вариантом **Beta Release** или при пуше тега `vX.Y.Z-beta.N`. Стабильный тег `vX.Y.Z` готовит черновик **Release** для всех платформ. [Версии, каналы обновлений и установка RPM](desktop/README.md#сборки).
 
 ## Документация
 
