@@ -44,6 +44,13 @@ fn allowed(url: &Url) -> bool {
         )
 }
 
+fn blocked(app: &AppHandle) {
+    // No URL or OAuth parameters leave the webview.
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.set_title("Переход заблокирован · Откройте Codex Web в браузере");
+    }
+}
+
 fn show_web(app: &AppHandle) -> Result<()> {
     if let Some(window) = app.get_webview_window(LABEL) {
         return window
@@ -53,14 +60,25 @@ fn show_web(app: &AppHandle) -> Result<()> {
             .map_err(|_| WINDOW_FAILED);
     }
     let url = Url::parse(CLOUD).map_err(|_| WINDOW_FAILED)?;
+    let navigation = app.clone();
+    let popup = app.clone();
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Codex Web · chatgpt.com · Пульт")
         .inner_size(1140.0, 780.0)
         .min_inner_size(640.0, 480.0)
         .resizable(true)
         .devtools(false)
-        .on_navigation(allowed)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_navigation(move |url| {
+            let permit = allowed(url);
+            if !permit {
+                blocked(&navigation);
+            }
+            permit
+        })
+        .on_new_window(move |_, _| {
+            blocked(&popup);
+            NewWindowResponse::Deny
+        })
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
         .on_page_load(|window, page| {

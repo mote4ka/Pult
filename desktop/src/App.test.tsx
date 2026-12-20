@@ -647,6 +647,18 @@ describe('Account setup', () => {
     expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
   })
 
+  it('separates CLI completion from account confirmation and keeps the password outside Pult', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
+    render(<App />)
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    await screen.findByText(/профиль не подтвердил вход/)
+    expect(screen.getByText(/Попытка входа CLI/)).toBeDefined()
+    await user.click(screen.getByText(/Не подходит пароль/))
+    expect(screen.getByText(/Google, Apple или Microsoft/)).toBeDefined()
+    expect(document.querySelector('input[type=password]')).toBeNull()
+  })
+
   it('requires a fresh read before retrying login and leaves unrelated profiles alone', async () => {
     const user = userEvent.setup()
     const state = seed()
@@ -665,6 +677,7 @@ describe('Account setup', () => {
     await user.click(await screen.findByText('Подключить профиль'))
     await user.click(screen.getByText('Войти через ChatGPT'))
     await screen.findByText('Проверяем профиль…')
+    expect(screen.getByText('Вход остановлен')).toBeDefined()
     expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
     await act(async () => finish())
     await screen.findByText('Вход остановлен')

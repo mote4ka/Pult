@@ -1,3 +1,4 @@
+import { PasswordHelp } from './Setup'
 import { useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { AppWindow, ArrowLeft, ExternalLink, Globe, LockKeyhole, SquareTerminal } from 'lucide-react'
@@ -31,13 +32,13 @@ function CodexWeb() {
     <div className="web-address"><LockKeyhole />chatgpt.com/codex/cloud</div>
     <div className="setup-body">
       <h2>Codex в облаке</h2>
-      <p>Откройте сайт OpenAI в отдельном окне Пульта и войдите в ChatGPT. Устанавливать Codex CLI не нужно.</p>
+      <p>Войдите на сайте OpenAI в системном браузере или в отдельном окне Пульта. Устанавливать Codex CLI не нужно.</p>
       <div className="setup-actions">
-        <button className="primary" disabled={!!opening} onClick={() => void launch('app')}>
-          <AppWindow />{opening === 'app' ? 'Открываем окно…' : 'Открыть в Пульте'}
-        </button>
-        <button disabled={!!opening} onClick={() => void launch('browser')}>
+        <button className="primary" disabled={!!opening} onClick={() => void launch('browser')}>
           <ExternalLink />{opening === 'browser' ? 'Открываем сайт…' : 'Открыть в браузере'}
+        </button>
+        <button disabled={!!opening} onClick={() => void launch('app')}>
+          <AppWindow />{opening === 'app' ? 'Открываем окно…' : 'Открыть в Пульте'}
         </button>
       </div>
       {problem && <p className="warning" role="alert">{problem}</p>}
@@ -45,7 +46,8 @@ function CodexWeb() {
       <div className="web-note">
         <strong>Проверьте аккаунт на сайте</strong>
         <p>Окно общее для всех проектов. Смена профиля CLI не меняет веб-аккаунт. Пульт не переносит сюда чаты, файлы и лимиты.</p>
-        <p>Если вход не работает в окне, откройте сайт в браузере. Проверки доступа определяет OpenAI.</p>
+        <p>Встроенное окно блокирует всплывающие окна и некоторые переходы. Если вход остановился, откройте сайт в браузере и продолжайте там. Входы в браузере, окне Пульта и CLI независимы.</p>
+        <PasswordHelp />
       </div>
     </div>
   </div>
