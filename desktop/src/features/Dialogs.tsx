@@ -29,7 +29,8 @@ export function Dialogs({ model, data, project, close }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy, error, save } = useWorkspace()
   const profile = 'profile' in model ? model.profile : undefined
-  const [name, setName] = useState(profile?.name ?? (model.kind === 'renameChat' ? model.chat.title : model.kind === 'renameProject' ? project.name : ''))
+  const hiddenName = model.kind === 'renameProfile' && useWorkspace.getState().data?.profiles.find(p => p.id === profile?.id)?.name !== profile?.name
+  const [name, setName] = useState(hiddenName ? '' : profile?.name ?? (model.kind === 'renameChat' ? model.chat.title : model.kind === 'renameProject' ? project.name : ''))
   const [restricted, restrict] = useState(project.restricted)
   const [task, setTask] = useState(model.kind === 'task' ? model.chat.task : { goal: '', decisions: '', next: '' })
   const [blocked, block] = useState(project.blocked)
@@ -143,7 +144,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.6.0</p>
+        <p>Пульт · 0.7.0</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { age, clockChanged, expired, localTime, maskAddress } from '../state/daily'
+import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
@@ -21,14 +22,45 @@ export interface Status {
   login: string | null
   ready: boolean
   windows: { label: string, left: number, reset: number | null }[]
+  stale?: boolean
   checkedAt: number
 }
 export type Accounts = Record<string, Status | undefined>
 
-export function useAccounts(profiles: Profile[] | undefined) {
-  const [accounts, setAccounts] = useState<Accounts>({})
+export function useAccounts(profiles: Profile[] | undefined, masked: boolean) {
+  const [raw, setAccounts] = useState<Accounts>({})
   const [counter, update] = useState(0)
+  const [now, setNow] = useState(() => new Date())
+  const latest = useRef(raw)
+  useEffect(() => { latest.current = raw }, [raw])
   const ids = JSON.stringify(profiles?.filter(p => p.enabled).map(p => p.id) ?? [])
+  useEffect(() => {
+    let previous = localTime()
+    let lastPoll = +previous.date
+    function tick() {
+      const current = localTime()
+      const seconds = Math.floor(+current.date / 1000)
+      const resume = clockChanged(previous, current)
+      const boundary = Object.values(latest.current).some(a => a && a.windows.some(w =>
+        w.reset !== null && w.reset > +previous.date / 1000 && w.reset <= seconds))
+      previous = current
+      setNow(current.date)
+      if (resume || boundary || +current.date - lastPoll >= 15 * 60_000) {
+        lastPoll = +current.date
+        if (resume) setAccounts(prev => Object.fromEntries(Object.entries(prev).map(([id, a]) =>
+          [id, a && { ...a, stale: true }])))
+        update(n => n + 1)
+      }
+    }
+    const timer = setInterval(tick, 30_000)
+    window.addEventListener('focus', tick)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', tick)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
   useEffect(() => {
     if (!isTauri()) return
     let current = true
@@ -55,7 +87,15 @@ export function useAccounts(profiles: Profile[] | undefined) {
     void probe()
     return () => { current = false }
   }, [ids, counter])
-  return { accounts, update: (id: string, value: Status) => setAccounts(prev => ({ ...prev, [id]: value })), refresh: () => update(n => n + 1) }
+  const accounts: Accounts = {}
+  for (const [id, a] of Object.entries(raw)) {
+    if (!a) continue
+    const projected = masked ? { ...a, user: maskAddress(a.user), space: maskAddress(a.space ?? '') } : a
+    accounts[id] = a.stale || expired(a, Math.floor(+now / 1000))
+      ? { ...projected, ready: false, windows: [], stale: true, reason: 'Лимиты устарели. Нужна проверка CLI.' }
+      : projected
+  }
+  return { now, accounts, update: (id: string, value: Status) => setAccounts(prev => ({ ...prev, [id]: value })), refresh: () => update(n => n + 1) }
 }
 
 export function recipient(a: Status) {
@@ -85,6 +125,6 @@ export function Usage({ status: a, compact = false }: { status?: Status | undefi
       <p>Выполните команду в терминале, завершите вход в браузере и обновите список.</p>
       <code>{a.login}</code>
     </details>}
-    {!compact && a.checkedAt > 0 && <small className="timestamp">CLI {a.version} · Проверено {clock(a.checkedAt)}</small>}
+    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} · Проверено {age(a.checkedAt, Date.now() / 1000)}</small>}
   </div>
 }

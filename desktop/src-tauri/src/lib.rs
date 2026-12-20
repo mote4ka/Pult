@@ -7,6 +7,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod transfer;
+mod tray;
 
 use chat::{cancel_turn, choose_profile, inspect_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
@@ -74,10 +75,16 @@ pub fn run() {
                 file: dir.join("desktop.sqlite"),
                 source: legacy.join("chat.sqlite"),
             });
+            #[cfg(any(windows, target_os = "macos"))]
+            let available = tray::install(app).is_ok();
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let available = false;
+            app.manage(tray::Tray::new(available));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            tray::connect_tray,
             link_repository,
             repository_status,
             approve_context,

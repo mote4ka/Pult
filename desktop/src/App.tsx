@@ -9,6 +9,8 @@ import { Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
+import { maskProfile, useTray } from './state/daily'
+import { Preferences, readSettings, Reminders } from './features/Preferences'
 import { useStreams } from './state/streams'
 import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
@@ -58,26 +60,23 @@ function Account({ p, project, open, now, status, remember }: {
 }
 
 export default function App() {
-  const { data, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
-  const { accounts, update, refresh: refreshUsage } = useAccounts(data?.profiles)
+  const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
+  const [settings, configure] = useState(readSettings)
+  const [preferences, showPreferences] = useState(false)
+  const [review, setReview] = useState<{ chat: string, id: string }>()
+  const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
+  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked)
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, setPool] = useState(false)
   const [collapsed, collapse] = useState(false)
   const [searching, showSearch] = useState(false)
   const [theme, setTheme] = useState(savedTheme)
-  const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('theme', theme)
   }, [theme])
-  useEffect(() => {
-    void load()
-    const refresh = () => setNow(new Date())
-    const timer = setInterval(refresh, 60_000)
-    window.addEventListener('focus', refresh)
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh) }
-  }, [load])
+  useEffect(() => { void load() }, [load])
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   const [composer, resetComposer] = useState(0)
@@ -95,15 +94,26 @@ export default function App() {
       setPool(false)
     }
   }
+  function find() {
+    collapse(false)
+    showSearch(true)
+    document.getElementById('chat-search')?.focus()
+  }
+  const tray = useTray(action => {
+    if (action === 'refresh') { refreshUsage(); return }
+    if (busy || !project || document.querySelector('dialog[open]')) return
+    if (action === 'new') void create(project.id)
+    if (action === 'search') find()
+    if (action === 'accounts') { showSearch(false); setPool(true) }
+  })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.code === 'Comma') { e.preventDefault(); showPreferences(true) }
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
       if (e.code === 'KeyK') {
         e.preventDefault()
-        collapse(false)
-        showSearch(true)
-        document.getElementById('chat-search')?.focus()
+        find()
       }
     }
     window.addEventListener('keydown', keys)
@@ -116,6 +126,13 @@ export default function App() {
       useWorkspace.getState().select(project.id, chat.id)
     }
   }, [chatId, chat?.id, projectId, project?.id])
+  useEffect(() => {
+    if (review && (review.chat !== chat?.id || pool || !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
+  }, [review, chat?.id, pool, data, project])
+  function chooseRecipient(p?: Profile) {
+    clearError()
+    setReview(p && chat ? { chat: chat.id, id: p.id } : undefined)
+  }
   if (!data || !project) return <div className="empty h-screen">
     <img src={mark} width={44} alt="" /><h2>Пульт</h2>
     <p>{error || 'Открываю проекты…'}</p>
@@ -127,7 +144,7 @@ export default function App() {
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -166,9 +183,11 @@ export default function App() {
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
+    {preferences && <Preferences settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    <Reminders {...{ settings, profiles, accounts, now }} />
     {dialog && <Dialogs model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

@@ -5,9 +5,13 @@ import type { Change, Profile, Project, Snapshot } from '../ipc/workspace'
 export const canUse = (p: Project, id: string) => !p.restricted || p.allowed.includes(id)
 export const available = (p: Project, profile: Profile) => profile.enabled && canUse(p, profile.id)
 
-export function until(date: string, now = new Date()): string {
+export function daysLeft(date: string, now: Date) {
   const localDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const days = Math.round((Date.parse(date) - localDay) / 86_400_000)
+  return Math.round((Date.parse(date) - localDay) / 86_400_000)
+}
+
+export function until(date: string, now = new Date()): string {
+  const days = daysLeft(date, now)
   if (!Number.isFinite(days) || days < 0) return 'Уточнить дату'
   if (days === 0) return 'Сегодня'
   if (days === 1) return 'Завтра'

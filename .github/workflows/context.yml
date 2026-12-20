@@ -8,6 +8,7 @@ on:
     paths:
       - 'desktop/src-tauri/src/repository.rs'
       - 'desktop/src-tauri/src/context.rs'
+      - 'desktop/src-tauri/src/tray.rs'
       - '.github/workflows/context.yml'
 
 permissions:

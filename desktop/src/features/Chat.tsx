@@ -15,6 +15,7 @@ import type { Accounts } from './Usage'
 
 type Props = {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: () => void, routing: Routing,
+  target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,
 }
 
@@ -26,8 +27,8 @@ function Waiting() {
   </div>
 }
 
-export function Chat({ chat, project, profiles, accounts, routing, refresh, openImport }: Props) {
-  const { data, busy, clearError } = useWorkspace()
+export function Chat({ target, review, chat, project, profiles, accounts, routing, refresh, openImport }: Props) {
+  const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
   const account = profile && accounts[profile.id]
@@ -36,7 +37,6 @@ export function Chat({ chat, project, profiles, accounts, routing, refresh, open
   const pending = job?.text
   const answer = job?.answer
   const [error, setError] = useState('')
-  const [target, setTarget] = useState<Profile>()
   const [bundle, setBundle] = useState(noBundle)
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -88,11 +88,6 @@ export function Chat({ chat, project, profiles, accounts, routing, refresh, open
     if (value) routing.drafts.set(key, value)
     else routing.drafts.delete(key)
     redraw(n => n + 1)
-  }
-
-  function review(next?: Profile) {
-    clearError()
-    setTarget(next)
   }
 
   async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number) {
@@ -200,7 +195,7 @@ export function Chat({ chat, project, profiles, accounts, routing, refresh, open
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />Импортировать историю</button>}
     </div>
-    {target && targetStatus && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}
   </div>

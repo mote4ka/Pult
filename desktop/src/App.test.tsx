@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
@@ -455,4 +455,83 @@ it('reuses blank composers without cluttering search, keeping named chats, tasks
   await user.click(rows()[0]!)
   expect(screen.getByDisplayValue('оставь меня')).toBeDefined()
   expect(rows()).toHaveLength(2)
+})
+
+it('routes tray and keyboard choices through project access and reviewed context', async () => {
+  const state = seed()
+  const user = userEvent.setup()
+  state.profiles.push({...state.profiles[0]!, id:'paused', name:'Отключённый', enabled:false})
+  state.projects[0]!.blocked = ['b']
+  const profile = (id: string) => ({
+    identity: id, ready: true, version:'1', user: id + '@example.org', plan:'Pro', space:'studio@example.org', models:[], windows:[],
+  })
+  let tray!: { onmessage: (value: string) => void }
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'connect_tray') { tray = args.channel; return true }
+    if (cmd === 'inspect_profile') return profile(args.profile)
+    if (cmd === 'choose_profile') return [state, profile(args.choice.profile)]
+    throw Error('Unexpected request')
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText(/a@example.org/)
+  await user.click(screen.getByLabelText('Настройки'))
+  await user.click(screen.getByLabelText('Скрывать адреса аккаунтов'))
+  await user.click(screen.getByText('Готово'))
+  expect(document.body.textContent).not.toContain('example.org')
+  expect(localStorage.getItem('daily-settings')).toContain('"masked":true')
+  await act(async () => tray.onmessage('search'))
+  expect(screen.queryByLabelText('Выбрать профиль Отключённый')).toBeNull()
+  await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+  await screen.findByText('Перейти в Личный')
+  expect(screen.queryByLabelText('Предпросмотр контекста')).toBeNull()
+  expect(document.body.textContent).not.toContain('example.org')
+  await act(async () => tray.onmessage('accounts'))
+  expect(screen.queryByText('Пул аккаунтов')).toBeNull()
+  await user.click(screen.getByText('Перейти'))
+  await waitFor(() => expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b'))
+  await user.click(screen.getByText('Forma'))
+  await user.keyboard('{Control>}k{/Control}')
+  expect(screen.getByLabelText('Выбрать профиль Студия')).toBeDefined()
+  expect(screen.queryByLabelText('Выбрать профиль Личный')).toBeNull()
+  await user.keyboard('{Escape}')
+  await act(async () => tray.onmessage('accounts'))
+  await screen.findByText('Пул аккаунтов')
+  expect(document.body.textContent).not.toContain('example.org')
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'approve_context')).toBe(false)
+})
+
+it('expires known limits on wake until a fresh CLI response, skipping paused profiles', async () => {
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  let probes = 0
+  let resume!: () => void
+  const next = new Promise<void>(ok => {resume = ok})
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') {
+      expect(args.profile).toBe('a')
+      probes++
+      if (probes > 1) await next
+      return { user:'A', identity:'A', plan:'Pro', ready:true, models:[], checkedAt:Date.now()/1000,
+        windows:[{ label:'Неделя', reset:Date.now()/1000 + 60, left:probes === 1 ? 35 : 80 }] }
+    }
+    return false
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('35%')
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(Date.now()+120_000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText(/Лимиты устарели/)).toBeDefined()
+    expect(screen.queryByText('35%')).toBeNull()
+    expect((screen.getByLabelText('Контекст') as HTMLButtonElement).disabled).toBe(true)
+    expect(probes).toBe(2)
+    await act(async () => { resume() })
+    expect(screen.getByText('80%')).toBeDefined()
+    expect(screen.queryByText(/Лимиты устарели/)).toBeNull()
+  } finally { vi.useRealTimers() }
 })

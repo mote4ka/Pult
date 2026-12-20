@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Check, ChevronDown, CircleHelp, Ellipsis,
-  Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Users, X } from 'lucide-react'
+  Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import mark from '../../mark.svg'
-import type { Conversation, Project, Snapshot } from '../ipc/workspace'
+import type { Accounts } from './Usage'
+import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { emptyChat } from '../state/routing'
 import { useStreams } from '../state/streams'
-import { until, useWorkspace } from '../state/workspace'
+import { available, daysLeft, until, useWorkspace } from '../state/workspace'
 import type { Dialog } from './Dialogs'
 
 const themes = [
@@ -19,6 +20,7 @@ export function savedTheme(): Theme {
 }
 
 type Props = {
+  accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
   drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean, theme: Theme,
   searching: boolean, showSearch: (value: boolean) => void,
   setTheme: (theme: Theme) => void, collapse: () => void, open: (dialog: Dialog) => void,
@@ -27,8 +29,10 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
-export function Sidebar({ drafts, data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
+  const results = useRef<HTMLElement>(null)
+  const mod = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'
   const [query, search] = useState('')
   const [archive, showArchive] = useState(false)
   const [menu, setMenu] = useState<{ chat: Conversation, top: number, left: number }>()
@@ -41,9 +45,29 @@ export function Sidebar({ drafts, data, now, project, chat, pool, open, create, 
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
   const archived = data.chats.filter(c => c.archived)
-  const dates = data.profiles.filter(p => p.enabled && p.eventDate)
+  const dates = data.profiles.filter(p => p.enabled && p.eventDate && daysLeft(p.eventDate, now) >= 0)
     .sort((a, b) => a.eventDate!.localeCompare(b.eventDate!)).slice(0, 2)
   const term = query.trim().toLocaleLowerCase()
+  const matching = !searching ? [] : active.filter(c => [titleOf(c), data.projects.find(p => p.id === c.project)?.name].join(' ').toLocaleLowerCase().includes(term))
+  const candidates = searching && chat && status[chat.id] !== 'running' ? data.profiles.filter(p =>
+    available(project,p) && accounts[p.id]?.ready && p.name.toLocaleLowerCase().includes(term)) : []
+  function navigate(e: React.KeyboardEvent) {
+    if (!searching || e.nativeEvent.isComposing || !results.current) return
+    const buttons = Array.from(results.current.querySelectorAll<HTMLButtonElement>('.entry'))
+    if (!buttons.length) return
+    const current = buttons.findIndex(b => b === document.activeElement)
+    if (e.key === 'Enter' && e.target === document.getElementById('chat-search')) {
+      e.preventDefault()
+      buttons[0]?.click()
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const next = e.key === 'ArrowDown' ? current + 1 : (current < 0 ? buttons.length : current) - 1
+      if (next < 0 || next === buttons.length) document.getElementById('chat-search')?.focus()
+      else buttons[next]?.focus()
+    }
+  }
+  useEffect(() => { if (!searching) search('') }, [searching])
   function reset() { search(''); showSearch(false); showArchive(false); setMenu(undefined); showPalette(false) }
   useEffect(() => {
     const close = (e: PointerEvent) => {
@@ -51,12 +75,15 @@ export function Sidebar({ drafts, data, now, project, chat, pool, open, create, 
     }
     const keys = (e: KeyboardEvent) => {
       if (locked || busy || document.querySelector('dialog[open]')) return
-      if (e.key === 'Escape') reset()
+      if (e.key === 'Escape') {
+        reset()
+        if (searching) document.querySelector<HTMLTextAreaElement>('.compose textarea[aria-label="Сообщение"]')?.focus()
+      }
     }
     document.addEventListener('pointerdown', close)
     document.addEventListener('keydown', keys)
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', keys) }
-  }, [locked, busy])
+  }, [locked, busy, searching])
 
   function go(c: Conversation) {
     reset()
@@ -108,20 +135,28 @@ export function Sidebar({ drafts, data, now, project, chat, pool, open, create, 
     </div>
     <div className="quick">
       <button className="plain" onClick={() => { reset(); expand(prev => ({ ...prev, [project.id]: true })); create(project.id) }}>
-        <SquarePen />Новый чат<kbd>Ctrl N</kbd></button>
-      <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />Поиск чатов<kbd>Ctrl K</kbd></button>
+        <SquarePen />Новый чат<kbd>{mod} N</kbd></button>
+      <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />Поиск чатов<kbd>{mod} K</kbd></button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />Аккаунты<span className="ml-auto">{data.profiles.length}</span></button>
     </div>
     {searching && <div className="side-search">
-      <input autoFocus id="chat-search" placeholder="Название чата или проекта" aria-label="Поиск чатов"
+      <input autoFocus id="chat-search" placeholder="Чат, проект или профиль" onKeyDown={navigate} aria-label="Поиск чатов"
         value={query} onChange={e => search(e.target.value)} />
       <button className="icon" aria-label="Закрыть поиск" onClick={reset}><X /></button>
     </div>}
-    <nav className="tree" aria-label="Чаты и проекты" onScroll={() => setMenu(undefined)}>
+    <nav ref={results} onKeyDown={navigate} className="tree" aria-label="Чаты и проекты" onScroll={() => setMenu(undefined)}>
       {searching ? <>
-        <h3>Результаты</h3>
-        {active.filter(c => [titleOf(c), data.projects.find(p => p.id === c.project)?.name].join(' ').toLocaleLowerCase().includes(term)).map(c => row(c))}
-        <small className="empty-search">Ничего не найдено</small>
+        {candidates.length > 0 && <>
+          <h3>Профили · {project.name}</h3>
+          {candidates.map(p => <div key={p.id} className="nav-row">
+            <button type="button" className="plain entry" aria-label={'Выбрать профиль ' + p.name}
+              onClick={() => { reset(); showChat(); pick(p) }}>
+              <Users /><span className="truncate">{p.name}</span>
+            </button>
+          </div>)}
+        </>}
+        {matching.length > 0 && <><h3>Чаты</h3>{matching.map(c => row(c))}</>}
+        {!matching.length && !candidates.length && <small className="empty-search">Ничего не найдено</small>}
       </> : archive ? <>
         <div className="side-heading"><h3>Архив</h3><button className="icon ml-auto" aria-label="Закрыть архив" onClick={reset}><X /></button></div>
         {archived.map(c => <div key={c.id} className="nav-row">
@@ -149,6 +184,7 @@ export function Sidebar({ drafts, data, now, project, chat, pool, open, create, 
       <button className="plain" onClick={() => {reset(); showArchive(true)}}><Archive />Архив</button>
       <button className="icon" title="Импорт истории" aria-label="Импорт истории" disabled={data.imported} onClick={() => open({ kind: 'import' })}><ArrowDownToLine /></button>
       <button className="icon" title="О приложении" aria-label="О приложении" onClick={() => open({ kind: 'about' })}><CircleHelp /></button>
+      <button className="icon" title="Настройки" aria-label="Настройки" onClick={() => {reset(); preferences()}}><Settings2 /></button>
       <button className="plain theme-toggle" data-menu aria-expanded={palette} onClick={() => {setMenu(undefined); showPalette(!palette)}}>
         <Palette />Оформление<ChevronDown className="ml-auto" /></button>
     </div>
