@@ -7,6 +7,7 @@ mod repository;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod transfer;
 mod tray;
 
@@ -101,6 +102,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             workspace,
             list_backups,
+            theme::export_theme,
             backup_workspace,
             restore_workspace,
             tray::connect_tray,

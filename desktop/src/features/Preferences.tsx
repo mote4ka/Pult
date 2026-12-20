@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Backups } from './Backups'
-import { Bell, X } from 'lucide-react'
+import { Bell, Database, Palette, Settings2, X } from 'lucide-react'
+import { Customization } from './Customization'
+import type { Themes } from '../state/themes'
+import './preferences.css'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
 import type { Accounts, Status } from './Usage'
@@ -27,15 +30,31 @@ export function readSettings(): Settings {
   return result
 }
 
-export function Preferences({ settings, save, close, tray, drafts }: {
+const sections = [
+  { title: 'Общие', icon: Settings2 },
+  { title: 'Кастомизация', icon: Palette },
+  { title: 'Уведомления', icon: Bell },
+  { title: 'Резервные копии', icon: Database },
+] as const
+type Section = typeof sections[number]['title']
+
+export function Preferences({ settings, save, close, tray, drafts, themes }: {
+  themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
 }) {
+  const [section, setSection] = useState<Section>('Общие')
   const [pending, setPending] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const nav = useRef<HTMLElement>(null)
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
+    const opener = document.activeElement
     dialog.showModal()
-    return () => dialog.close()
+    return () => {
+      dialog.close()
+      if (opener instanceof HTMLElement) opener.focus()
+    }
   }, [])
   function option(id: keyof Settings, label: string) {
     return <label className="check"><input type="checkbox" checked={settings[id]} onChange={e => {
@@ -44,30 +63,64 @@ export function Preferences({ settings, save, close, tray, drafts }: {
       save(next)
     }} />{label}</label>
   }
-  return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => pending ? e.preventDefault() : close()} className="preferences">
-    <div className="flex items-center justify-between">
-      <h2 id="prefs-title">Настройки</h2>
-      <button className="icon" aria-label="Закрыть" disabled={pending} onClick={close}><X /></button>
+  return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => {
+    e.preventDefault()
+    if (pending) return
+    if (editing) { setEditing(false); themes.setPreview(null) }
+    else close()
+  }} className="preferences">
+    <div className="prefs-layout">
+      <nav aria-label="Разделы настроек" ref={nav} onKeyDown={e => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+        const buttons = Array.from(nav.current!.querySelectorAll('button'))
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        const dest = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
+          (index + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+        e.preventDefault()
+        buttons[dest]?.focus()
+      }}>
+        <h2 id="prefs-title">Настройки</h2>
+        {sections.map(({ title, icon: Icon }) =>
+          <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
+            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}</button>)}
+      </nav>
+      <div className="prefs-content">
+        <div className="prefs-heading">
+          <h3>{section}</h3>
+          <button className="icon" aria-label="Закрыть" disabled={pending} onClick={() => {
+            themes.setPreview(null)
+            close()
+          }}><X /></button>
+        </div>
+        <div className="prefs-scroll" key={section}>
+          {section === 'Общие' && <>
+            <h4>Приватность</h4>
+            {option('masked','Скрывать адреса аккаунтов')}
+            <small>Адреса в переписке и заметках остаются видны.</small>
+            <h4>Горячие клавиши</h4>
+            <dl className="prefs-keys">
+              {[['Открыть чат', '1'], ['Открыть аккаунты', '2'], ['Поиск', 'K'], ['Новый чат', 'N'],
+                ['Настройки', ','], ['Закрыть меню или остановить ответ', 'Esc']].map(([label, code]) =>
+                <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
+            </dl>
+            {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Пульт в фоне. Закрытие окна завершает работу приложения.</p>}
+          </>}
+          {section === 'Кастомизация' && <Customization themes={themes} editing={editing} edit={setEditing}
+            pending={pending} setPending={setPending} />}
+          {section === 'Уведомления' && <>
+            <h4>Лимиты аккаунтов</h4>
+            {option('warning','Осталось 20% лимита')}
+            {option('critical','Осталось 5% лимита')}
+            {option('recovery','Лимит снова доступен')}
+            <h4>Подписка</h4>
+            {option('subscription','За три дня до даты подписки')}
+            <p>Пульт показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
+          </>}
+          {section === 'Резервные копии' && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
+        </div>
+        {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>}
+      </div>
     </div>
-    {option('masked','Скрывать адреса аккаунтов')}
-    <small>Адреса в переписке и заметках остаются видны.</small>
-    <fieldset>
-      <legend>Уведомления в Пульте</legend>
-      {option('warning','Осталось 20% лимита')}
-      {option('critical','Осталось 5% лимита')}
-      {option('recovery','Лимит снова доступен')}
-      {option('subscription','За три дня до даты подписки')}
-    </fieldset>
-    <small>Уведомления приходят только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</small>
-    <Backups drafts={drafts} pending={pending} setPending={setPending} />
-    <details className="shortcuts">
-      <summary>Горячие клавиши</summary>
-      <p>Ctrl на Windows и Linux, ⌘ на macOS</p>
-      <p>1 / 2 — чат и аккаунты · K — поиск · N — новый чат · запятая — настройки</p>
-      <p>В меню используйте стрелки и Enter. Esc закрывает меню, а в поле сообщения останавливает ответ в текущем чате.</p>
-    </details>
-    {tray && <p>В системном меню Пульта выберите «Скрыть окно», чтобы оставить чаты в фоне. Закрытие окна завершает работу приложения.</p>}
-    <div className="actions flex justify-end"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>
   </dialog>
 }
 

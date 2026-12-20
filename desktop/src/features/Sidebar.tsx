@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Check, ChevronDown, CircleHelp, Ellipsis,
-  Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
+  Folder, FolderOpen, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { Popup } from './Popup'
 import mark from '../../mark.svg'
 import type { Accounts } from './Usage'
@@ -10,27 +10,17 @@ import { useStreams } from '../state/streams'
 import { available, daysLeft, until, useWorkspace } from '../state/workspace'
 import type { Dialog } from './Dialogs'
 
-const themes = [
-  { id: 'standard', title: 'Стандартная' },
-  { id: 'codex', title: 'Codex' },
-  { id: 'claude', title: 'Claude Code' },
-] as const
-export type Theme = typeof themes[number]['id']
-export function savedTheme(): Theme {
-  return themes.find(t => t.id === localStorage.getItem('theme'))?.id ?? 'standard'
-}
-
 type Props = {
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
-  drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean, theme: Theme,
+  drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
-  setTheme: (theme: Theme) => void, collapse: () => void, open: (dialog: Dialog) => void,
+  collapse: () => void, open: (dialog: Dialog) => void,
   showPool: () => void, showChat: () => void, create: (id: string) => void, locked: boolean,
 }
 
 export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
-export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const trigger = useRef<HTMLButtonElement>(null)
   const results = useRef<HTMLElement>(null)
@@ -38,7 +28,6 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
   const [query, search] = useState('')
   const [archive, showArchive] = useState(false)
   const [menu, setMenu] = useState<{ chat: Conversation, top: number, left: number }>()
-  const [palette, showPalette] = useState(false)
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const status = useStreams(s => s.status)
   const active = data.chats.filter(c => !c.archived && (
@@ -70,10 +59,10 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     }
   }
   useEffect(() => { if (!searching) search('') }, [searching])
-  function reset() { search(''); showSearch(false); showArchive(false); setMenu(undefined); showPalette(false) }
+  function reset() { search(''); showSearch(false); showArchive(false); setMenu(undefined) }
   useEffect(() => {
     const close = (e: PointerEvent) => {
-      if (!(e.target as Element).closest('.popup, [data-menu]')) { setMenu(undefined); showPalette(false) }
+      if (!(e.target as Element).closest('.popup, [data-menu]')) { setMenu(undefined) }
     }
     const keys = (e: KeyboardEvent) => {
       if (locked || busy || document.querySelector('dialog[open]')) return
@@ -110,7 +99,6 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         onClick={e => {
           trigger.current = e.currentTarget
           const bounds = e.currentTarget.getBoundingClientRect()
-          showPalette(false)
           setMenu({ chat: c, top: Math.min(bounds.bottom, window.innerHeight - 162), left: bounds.right - 194 })
         }}><Ellipsis /></button>
     </div>
@@ -187,16 +175,10 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="plain" onClick={() => {reset(); showArchive(true)}}><Archive />Архив</button>
       <button className="icon" title="Импорт истории" aria-label="Импорт истории" disabled={data.imported} onClick={() => open({ kind: 'import' })}><ArrowDownToLine /></button>
       <button className="icon" title="О приложении" aria-label="О приложении" onClick={() => open({ kind: 'about' })}><CircleHelp /></button>
-      <button className="icon" title="Настройки" aria-label="Настройки" onClick={() => {reset(); preferences()}}><Settings2 /></button>
-      <button className="plain theme-toggle" data-menu aria-expanded={palette} onClick={e => {trigger.current = e.currentTarget; setMenu(undefined); showPalette(!palette)}}>
-        <Palette />Оформление<ChevronDown className="ml-auto" /></button>
+      <button className="plain preferences-link" aria-label="Настройки" onClick={() => {reset(); preferences()}}>
+        <Settings2 />Настройки<kbd className="ml-auto">{mod} ,</kbd>
+      </button>
     </div>
-    {palette && <Popup trigger={trigger} close={() => showPalette(false)} className="theme-options" label="Оформление">
-      {themes.map(t => <button key={t.id} className="plain" aria-pressed={theme === t.id}
-        onClick={() => { setTheme(t.id); showPalette(false); trigger.current?.focus() }}>
-        <span className={'swatch ' + t.id} />{t.title}{theme === t.id && <Check className="ml-auto" />}
-      </button>)}
-    </Popup>}
     {menu && <Popup trigger={trigger} close={() => setMenu(undefined)} label="Действия с чатом" className="chat-options" style={{ top: menu.top, left: menu.left }}>
       <button className="plain" onClick={() => { trigger.current?.focus(); open({ kind: 'renameChat', chat: menu.chat }); setMenu(undefined) }}><Pencil />Переименовать</button>
       <button className="plain" onClick={() => { trigger.current?.focus(); void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>

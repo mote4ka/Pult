@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe } from '../ipc/workspace'
 import { useWorkspace } from '../state/workspace'
@@ -47,11 +47,14 @@ export function Backups({ pending, setPending, drafts }: {
     }
   }
 
-  return <details className="backups" onToggle={e => {
-    if (e.currentTarget.open) void run('list_backups')
-    else setReview(false)
-  }}>
-    <summary>Резервные копии</summary>
+  const requested = useRef(false)
+  useEffect(() => {
+    if (requested.current) return
+    requested.current = true
+    void run('list_backups')
+  }, [])
+
+  return <div className="backups">
     <p>Пульт сохраняет чаты, проекты и список профилей на этом устройстве без шифрования. Входы Codex, черновики и файлы проектов в копию не входят.</p>
     <button className="plain" disabled={pending || running} onClick={() => void run('backup_workspace')}>Создать копию</button>
     {copies.length > 0 && <>
@@ -76,5 +79,5 @@ export function Backups({ pending, setPending, drafts }: {
     {running && <p>Дождитесь окончания всех ответов.</p>}
     {error && <p className="warning" role="alert">{error}</p>}
     {(pending || message) && <p role="status">{pending ? 'Проверяю данные…' : message}</p>}
-  </details>
+  </div>
 }

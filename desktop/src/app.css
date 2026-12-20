@@ -212,18 +212,12 @@ aside button.plain, .popup .plain { margin: 0; gap: 10px; color: var(--dim); hei
 .upcoming small { font-size: 11px; color: var(--quiet); }
 .side-bottom { border-top: 1px solid var(--edge); padding-top: 6px; flex-wrap: wrap; }
 .side-bottom .plain:first-child { flex: 1; }
-.side-bottom .theme-toggle { width: 100%; }
+.side-bottom .preferences-link { margin-top: 3px; padding-inline: 5px; }
+.preferences-link kbd { color: var(--quiet); font: inherit; font-size: 12px; }
 .popup { position: absolute; padding: 5px; border: 1px solid color-mix(in srgb, var(--ink) 13%, var(--panel)); border-radius: 14px; z-index: 20; box-shadow: 0 10px 34px #0004; }
 .popup button.plain { width: 100%; justify-content: flex-start; font-size: 13px; color: var(--ink); gap: 9px; }
 .popup button.plain:hover { background: color-mix(in srgb, var(--ink) 8%, var(--panel)); }
-.theme-options { left: 10px; bottom: 50px; width: calc(var(--side-width) - 20px); }
 .chat-options { position: fixed; width: 194px; }
-.swatch { width: 23px; height: 17px; border-radius: 4px; border: 1px solid #ffffff36; background: #222426; box-shadow: inset 6px 0 #111214; }
-.swatch::after { content: ''; display: block; margin: 5px 0 0 10px; width: 8px; height: 4px; border-radius: 3px; background: #70dfaf; }
-.swatch.codex { background: #343435; box-shadow: inset 6px 0 #151617; }
-.swatch.codex::after { background: #fff; }
-.swatch.claude { background: #30302e; box-shadow: inset 6px 0 #222220; }
-.swatch.claude::after { background: #d97757; }
 .topline { display: flex; align-items: center; gap: 5px; min-height: 49px; padding: 4px 15px; color: var(--dim); max-width: none; }
 .pool-page .topline { padding-inline: 0; }
 .topline > svg { width: 14px; color: var(--quiet); }
@@ -384,9 +378,6 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
   .topline .icon { width: 29px; }
 }
 
-.preferences fieldset { margin-block: 18px 12px; border-top: 1px solid var(--edge); }
-.preferences legend { font-weight: 600; padding-right: 10px; }
-.preferences p, .preferences small { color: var(--quiet); font-size: 13px; }
 .reminder {
   display: flex; align-items: center; gap: 10px; padding: 3px 8px 3px 14px;
   margin-bottom: 8px; background: var(--panel); border: 1px solid var(--edge);
@@ -457,5 +448,34 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .backups { margin-block: 12px; }
 .backups select { width: 100%; margin-bottom: 8px; }
 .backups > .plain { border: 1px solid var(--edge); padding: 6px 12px; }
-.shortcuts summary, .backups summary { color: var(--mint); cursor: pointer; }
 .shortcuts p { font-size: 13px; margin-block: 6px; }
+
+/* The sidebar, message and composer may use independent light or dark colors. */
+:root[data-custom] { color-scheme: var(--scheme); }
+[data-custom] aside {
+  --ink: var(--nav-ink); --dim: var(--nav-dim); --quiet: var(--nav-quiet);
+  --muted: var(--nav-quiet); --mint: var(--nav-mint); --hover: var(--nav-hover);
+  --edge: var(--nav-edge); --chosen: var(--nav-chosen); --panel: var(--side);
+  color: var(--ink);
+}
+[data-custom] .side-search input { background: var(--nav-hover); color: var(--ink); caret-color: var(--ink); }
+[data-custom] .chat .compose {
+  background: var(--field-bg); border-color: var(--field-edge); border-radius: var(--editor-radius);
+  color: var(--field-ink); color-scheme: var(--field-scheme);
+  --ink: var(--field-ink); --dim: var(--field-dim); --quiet: var(--field-quiet);
+  --muted: var(--field-quiet); --mint: var(--field-mint); --hover: var(--field-hover);
+  --edge: var(--field-edge); --chosen: var(--field-chosen); --panel: var(--field-bg);
+}
+[data-custom] .compose textarea { caret-color: var(--ink); }
+[data-custom] .editor-actions .attach { border-color: var(--edge); }
+[data-custom] .feed .question { border-radius: var(--message-radius); }
+[data-custom] .feed .question, [data-custom] .prose :not(pre) > code { color: var(--bubble-ink); background: var(--bubble); }
+[data-custom] .feed article, [data-custom] .feed .prose, [data-custom] .compose textarea {
+  font-size: var(--chat-size); font-family: var(--answer-font);
+}
+[data-custom] .quota strong { color: var(--mint); }
+[data-custom] .usage .recipient, [data-custom] button.cell.date span { color: var(--ink); }
+[data-custom] .notice { background: var(--panel); }
+[data-custom] .avatar { background: var(--editor); border-color: var(--edge); color: var(--ink); }
+[data-custom] .toggle[aria-checked=true] span { background: var(--surface); }
+[data-custom] .primary, [data-custom] button.send { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent); }
