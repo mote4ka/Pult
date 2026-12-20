@@ -347,28 +347,14 @@ impl FileArea {
         }
     }
 
-    pub fn call(&mut self, params: &Value) -> (Value, String) {
+    pub fn call(&mut self, params: &Value) -> Value {
         let tool = params["tool"].as_str().unwrap_or_default();
         let args = &params["arguments"];
         let path = args["path"].as_str().unwrap_or_default();
         let result = self.run(tool, path, args);
-        let action = match tool {
-            "project_read" => "Чтение",
-            "project_list" => "Обзор",
-            "project_write" => "Запись",
-            _ => "Файл",
-        };
-        let label = if result.is_ok() {
-            format!("{action} · {path}")
-        } else {
-            format!("{action} · не выполнено")
-        };
         let success = result.is_ok();
         let text = result.unwrap_or_else(|e| e.0.into());
-        (
-            json!({"contentItems":[{"type":"inputText","text":text}],"success":success}),
-            label,
-        )
+        json!({"contentItems":[{"type":"inputText","text":text}],"success":success})
     }
 }
 
@@ -514,7 +500,13 @@ mod tests {
             session=Some(thread);
             println!("turn {} model={} elapsed={:?} tokens={:?} steps={} answer={}",i+1,model.id,started.elapsed(),progress.tokens,progress.steps.len(),answer.chars().take(180).collect::<String>());
             assert_eq!(std::fs::read_to_string(root.join("result.txt")).unwrap().trim(),format!("{marker}{}","!".repeat(i)));
-            assert!(!progress.steps.is_empty());
+            for kind in ["read", "write"] {
+                assert!(progress.steps.iter().any(|step| matches!(
+                    step, crate::providers::Step::Action(action)
+                    if action.kind == kind && action.status == "done"
+                        && action.duration_ms.is_some() && action.detail == "result.txt"
+                )), "Missing completed {kind} action for result.txt");
+            }
             assert!(progress.tokens.is_some_and(|tokens|tokens>0));
         }
     }

@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { messages } from './messages'
+import { messages as baseMessages } from './messages'
+import { chatMessages } from './chatMessages'
+
+const messages = { ...baseMessages, ...chatMessages }
 
 export type MessageKey = keyof typeof messages
 export const languages = { en: 'English', ru: 'Русский', 'zh-CN': '简体中文' }
@@ -78,7 +81,7 @@ export function tr(id: MessageKey, ...args: (string | number)[]): string {
 const backend = new Map((Object.keys(messages) as MessageKey[]).map(id => [messages[id][0] as string, id]))
 export function statusText(value: string) {
   const id = backend.get(value)
-  return id ? tr(id) : value
+  return id ? tr(id) : Object.hasOwn(chatMessages, value) ? tr(value as MessageKey) : value
 }
 
 export function quotaText(value: string) {

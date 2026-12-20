@@ -22,6 +22,24 @@ function editorItems(field: HTMLTextAreaElement | HTMLInputElement): Item[] {
   const end = field.selectionEnd ?? 0
   const old = field.value
   const selected = old.slice(start, end)
+  const composer = field.dataset.filePaste
+  async function paste() {
+    if (composer && navigator.clipboard.read) {
+      const items = await navigator.clipboard.read().catch(() => [])
+      const files: File[] = []
+      for (const item of items) {
+        const mime = item.types.find(type => /^image\/(png|jpeg|webp|gif)$/.test(type))
+        if (mime) files.push(new File([await item.getType(mime)], 'clipboard-' + (files.length + 1) + '.' + mime.split('/')[1], { type: mime }))
+      }
+      if (!field.isConnected || field.dataset.filePaste !== composer || field.disabled) return
+      if (files.length) {
+        field.dispatchEvent(new CustomEvent('pult-files', { detail: files }))
+        return
+      }
+    }
+    const value = await navigator.clipboard.readText()
+    if (value && field.dataset.filePaste === composer) insert(value)
+  }
   function insert(value: string) {
     if (!field.isConnected || field.disabled || field.readOnly || field.value !== old) return
     field.focus()
@@ -37,7 +55,7 @@ function editorItems(field: HTMLTextAreaElement | HTMLInputElement): Item[] {
     ...items,
     ...field.readOnly ? [] : [
       { text: tr("Cut"), icon: Scissors, disabled: !selected, run: async () => { await navigator.clipboard.writeText(selected); insert('') } },
-      { text: tr("Paste"), icon: ClipboardPaste, run: async () => { const value = await navigator.clipboard.readText(); if (value) insert(value) } },
+      { text: tr("Paste"), icon: ClipboardPaste, run: paste },
     ],
     { text: tr("Select all"), icon: TextSelect, separate: true, run: () => { field.focus(); field.select() } },
   ]

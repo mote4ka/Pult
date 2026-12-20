@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { initializeLanguage, locale, quotaText, resolveLocale, setLanguage, statusText, stepText, tr } from './i18n'
 import { messages } from './messages'
+import { chatMessages } from './chatMessages'
 import { until } from './state/workspace'
 
 it('resolves system locales, including Linux locale names and regional variants', () => {
@@ -47,7 +48,7 @@ it('formats application-owned strings and preserves arbitrary text and path segm
 
 it('keeps every translation nonempty with all substitution slots', () => {
   const slots = (text: string) => text.match(/\{\d+\}/g)?.sort() ?? []
-  for (const [source, translations] of Object.entries(messages)) {
+  for (const [source, translations] of Object.entries({ ...messages, ...chatMessages })) {
     for (const value of translations) {
       expect(value.trim(), source).not.toBe('')
       expect(slots(value), source).toEqual(slots(source))

@@ -1,11 +1,13 @@
 import { tr } from '../i18n'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowDownToLine, ArrowUp, Pencil, Plus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
 import type { Themes } from '../state/themes'
+import { Files, PickFiles } from './Attachments'
+import { blankDraft, prepareFiles, type Draft } from '../state/attachments'
 import { Activity } from './Activity'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
@@ -32,7 +34,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files)
   const active = !!job
-  const pending = job?.text
+  const pending = job?.operation
   const answer = job?.answer
   const [error, setError] = useState('')
   const [bundle, setBundle] = useState(noBundle)
@@ -44,10 +46,15 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   const selection = generation(chat, models)
   const seen = lastSeen(rows, current.id, current.identity)
   const key = draftKey(chat.id, current.id, current.identity)
+  const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
   const scope = JSON.stringify([key, rules, account?.version, seen])
   const [, redraw] = useState(0)
-  const text = routing.drafts.get(key) ?? ''
+  const draft = routing.drafts.get(key) ?? blankDraft
+  const { text, files, preparing, issue } = draft
+  const attachEnabled = !!profile && !!account?.identity && !changed
+  const incompatible = selection.model?.images === false && files.some(f => f.kind === 'image')
+  const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
   const fresh = bundle.scope === scope && bundle.fresh
   useEffect(() => {
@@ -55,7 +62,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   }, [scope, profile, changed, bundle.scope])
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
-  const canSend = selection.allowed && !active && !busy && account?.ready && !changed && !!text.trim() && chat.turns === rows.length
+  const canSend = selection.allowed && !active && !busy && account?.ready && !changed && !draft.preparing && !incompatible && (!!text.trim() || !!files.length) && chat.turns === rows.length
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
@@ -82,11 +89,47 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     }
   }, [active, account?.identity, profile?.id, changed])
 
-  function type(value: string) {
-    if (value) routing.drafts.set(key, value)
+  function updateDraft(patch: Partial<Draft>) {
+    const next = { ...(routing.drafts.get(key) ?? blankDraft), ...patch }
+    if (next.text || next.files.length || next.preparing || next.issue) routing.drafts.set(key, next)
     else routing.drafts.delete(key)
-    redraw(n => n + 1)
+    if ('files' in patch || 'preparing' in patch) routing.refreshDrafts(n => n + 1)
+    else redraw(n => n + 1)
   }
+
+  async function addFiles(selected: File[]) {
+    const currentDraft = routing.drafts.get(key) ?? blankDraft
+    if (!selected.length || currentDraft.preparing || !attachEnabled) return
+    updateDraft({ preparing: true, issue: undefined })
+    input.current?.focus()
+    try {
+      const prepared = await prepareFiles(currentDraft.files, selected)
+      if (routing.drafts.get(key)?.preparing) updateDraft({ files: prepared, preparing: false })
+    } catch (e) {
+      if (routing.drafts.get(key)?.preparing) updateDraft({ issue: (e as Error).message, preparing: false })
+    }
+  }
+
+  // A menu paste can finish after a profile change. Bind it to the original composer.
+  useEffect(() => {
+    const field = input.current
+    if (!field || !attachEnabled) return
+    const pasted = (event: Event) => void addFiles((event as CustomEvent<File[]>).detail)
+    field.addEventListener('pult-files', pasted)
+    return () => field.removeEventListener('pult-files', pasted)
+  }, [key, attachEnabled])
+
+  useEffect(() => {
+    function preventNavigation(event: DragEvent) {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    window.addEventListener('dragover', preventNavigation)
+    window.addEventListener('drop', preventNavigation)
+    return () => {
+      window.removeEventListener('dragover', preventNavigation)
+      window.removeEventListener('drop', preventNavigation)
+    }
+  }, [])
 
   async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number) {
     if (!target || !targetStatus) return
@@ -118,19 +161,35 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   function send() {
     if (!selection.model || !canSend || useStreams.getState().jobs[chat.id] || !data || !account || !profile) return
     follow.current = true
-    type('')
+    updateDraft({ text: '', files: [], issue: undefined })
     setError('')
     setBundle(noBundle)
     void transmit({
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort },
       revision: data.revision, profile: profile.id, project: project.id, version: account.version,
+      ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
-      if (!routing.drafts.has(key)) type(text)
+      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
+        updateDraft({ text, files })
     })
   }
 
-  return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}>
+  return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}
+    onDragOver={e => {
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = attachEnabled && !preparing ? 'copy' : 'none'
+      setDragging(attachEnabled && !preparing)
+    }}
+    onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
+    onDrop={e => {
+      setDragging(false)
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      void addFiles(Array.from(e.dataTransfer.files))
+    }}>
+    {dragging && <div className="file-drop">{tr('Drop files here')}</div>}
     <div className="route">
       <select aria-label={tr("Recipient")} disabled={active || busy || loading || !choices.length}
         value={!changed && profile ? profile.id : ''} onChange={e => review(choices.find(p => p.id === e.target.value))}>
@@ -159,8 +218,9 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     }}>
       <div className="feed">
         {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? tr("Archived profile")} />)}
-        {pending && <article>
-          <div className="question">{pending}</div>
+        {job && <article>
+          <Files items={job.attachments} />
+          {job.text && <div className="question">{job.text}</div>}
           {job.profile !== profile?.id && <small>{tr("Replying")} {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
             <Activity job={job} />
             {answer && <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
@@ -183,9 +243,23 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
           </div>
           <textarea readOnly aria-label={tr("Context")} value={attachment} />
         </div>}
-        <textarea ref={input} aria-label={tr("Message")} maxLength={32000} value={!profile || changed ? '' : text}
+        {attachEnabled && <>
+          <Files items={files} disabled={preparing} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
+          {preparing && <small role="status">{tr('Preparing files…')}</small>}
+          {files.length > 0 && <small className="file-notice">{tr('Only extracted text is sent from documents. GIFs use the first frame.')}</small>}
+          {issue && <div className="file-issue warning" role="alert">{issue}
+            <button type="button" className="icon" aria-label={tr('Close')} onClick={() => updateDraft({ issue: undefined })}><X /></button>
+          </div>}
+          {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
+        </>}
+        <textarea ref={input} data-file-paste={composerId}
+          onPaste={e => {
+            if (!e.clipboardData.files?.length) return
+            e.preventDefault()
+            void addFiles(Array.from(e.clipboardData.files))
+          }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed ? '' : text}
           placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1}
-          disabled={!profile || !!changed || !account?.identity} onChange={e => type(e.target.value)}
+          disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.repeat && e.key === 'Escape') return
             if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
@@ -197,6 +271,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
         <div className="editor-actions">
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
+          <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing} />
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}

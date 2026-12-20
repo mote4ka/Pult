@@ -1,0 +1,73 @@
+.chat { position: relative; }
+.file-drop {
+  position: absolute; inset: 14px; z-index: 8; pointer-events: none;
+  display: grid; place-items: center; border-radius: var(--editor-radius);
+  color: var(--ink); background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 2px dashed var(--mint); font-weight: 600;
+}
+.file-strip { display: flex; gap: 8px; overflow-x: auto; padding: 3px 1px 9px; }
+.file-chip {
+  flex: none; position: relative; max-width: min(230px, 85%); border: 1px solid var(--edge);
+  background: var(--surface); color: var(--ink); border-radius: 12px; overflow: hidden;
+}
+.file-chip .file-open {
+  display: flex; align-items: center; justify-content: flex-start; gap: 9px; max-width: 100%; height: 68px;
+  padding: 0 12px; font-size: 13px; font-weight: 500; color: inherit;
+}
+.compose .file-chip:not(.photo) .file-open { padding-right: 36px; }
+.file-chip .file-open svg { color: var(--mint); flex: none; }
+.file-chip.photo .file-open { padding: 0; width: auto; min-width: 68px; max-width: 136px; }
+.file-chip.photo img { object-fit: cover; width: 100%; height: 100%; }
+.file-chip.photo .file-open span { display: none; }
+.file-chip .file-remove {
+  position: absolute; top: 4px; right: 4px; width: 23px; height: 23px;
+  border-radius: 50%; color: white; background: #101114c9;
+}
+.file-chip .file-remove:hover { background: #101114; }
+.file-chip .file-remove svg { width: 14px; height: 14px; }
+.file-chip:focus-within { outline: 1px solid var(--mint); }
+.feed article > .file-strip { justify-content: flex-end; flex-wrap: wrap; }
+.compose .file-issue { display: flex; align-items: center; overflow-wrap: anywhere; justify-content: space-between; }
+.compose .file-notice { display: block; color: var(--dim); margin: 0 4px 6px; font-size: 12px; }
+.compose .file-strip + small { line-height: 1.4; }
+.compose .attach-files { flex: none; }
+dialog.file-preview {
+  width: fit-content; max-width: min(90vw, 1000px); max-height: 90dvh; padding: 10px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--edge); border-radius: 14px;
+}
+.file-preview header { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 0 4px 8px; }
+.file-preview img { max-width: 100%; max-height: 76dvh; margin: auto; object-fit: contain; }
+.file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 68dvh; overflow-y: auto; padding: 10px; font-size: 14px; }
+.file-preview::backdrop { background: #000a; }
+.step-list { display: grid; min-width: 0; gap: 4px; grid-template-columns: minmax(0, 1fr); margin: 6px 0 12px; }
+.step-note { color: var(--ink); font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin: 5px 0; }
+.work-steps .step-note { font-size: 14px; }
+.feed .tool-row { max-width: 100%; margin: 0; text-align: left; }
+.feed .tool-row summary {
+  display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 30px;
+  gap: 9px; cursor: pointer; font-size: 13px; color: var(--dim); font-weight: 500; list-style: none;
+}
+.tool-row summary::-webkit-details-marker { display: none; }
+.feed .tool-row summary:hover { color: var(--ink); }
+.feed .tool-row summary svg { flex: none; width: 15px; height: 15px; transform: none; }
+.feed .tool-row:not(.sent-files) summary span:first-of-type { flex: none; }
+.feed .tool-row .tool-path { color: var(--quiet); font-weight: 400; }
+.feed .tool-row .tool-caret { width: 13px; height: 13px; }
+.feed .tool-row[open] .tool-caret { transform: rotate(90deg); }
+.feed .tool-failed summary { color: var(--danger, #ed867d); }
+.tool-details, .sent-files > .file-strip {
+  margin: 4px 0 8px 7px; padding: 2px 0 2px 16px; border-left: 1px solid var(--edge);
+  color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px;
+}
+.tool-details small { color: var(--quiet); }
+.tool-row .tool-path + .tool-caret { margin-left: -3px; }
+.file-open .truncate { min-width: 0; }
+@media (max-height: 680px) {
+  .compose:has(.file-strip) > textarea { max-height: 15vh; }
+  .compose:has(.file-strip) .attachment textarea { max-height: 9vh; }
+  .compose .file-chip .file-open { height: 54px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feed .tool-spin { animation: tool-spin 1.3s linear infinite; }
+}
+@keyframes tool-spin { to { transform: rotate(360deg); } }

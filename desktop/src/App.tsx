@@ -20,6 +20,7 @@ import { available, canUse, until, useWorkspace } from './state/workspace'
 import { maskProfile, useTray } from './state/daily'
 import { Preferences, readSettings, useReminders } from './features/Preferences'
 import { useStreams } from './state/streams'
+import { hasDraft } from './state/attachments'
 import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
@@ -126,7 +127,7 @@ function Workspace() {
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   useEffect(() => {
     if (!data || !project || setupId !== undefined || busy || dialog || preferences || searching) return
-    if (data.chats.some(c => c.turns > 0) || routing.drafts.size) {
+    if (data.chats.some(c => c.turns > 0) || Array.from(routing.drafts.values()).some(hasDraft)) {
       setSetupId(null)
       return
     }
@@ -142,7 +143,7 @@ function Workspace() {
     const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !jobs[c.id] && !status[c.id] && emptyChat(c, routing.drafts))
     if (blank) {
       for (const [key, text] of routing.drafts) {
-        if (!text.trim() && JSON.parse(key)[0] === blank.id) routing.drafts.delete(key)
+        if (!hasDraft(text) && JSON.parse(key)[0] === blank.id) routing.drafts.delete(key)
       }
     }
     if (await save(blank ? { type: 'reuseChat', id: blank.id, project: id, group } : { type: 'createChat', project: id, group })) {
@@ -297,7 +298,7 @@ function Workspace() {
       </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
-    {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={Array.from(routing.drafts.values()).some(hasDraft)} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
   </div>
 }

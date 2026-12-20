@@ -382,7 +382,7 @@ impl Store {
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2..=6 => (),
+            2..=7 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Pult.",
@@ -400,6 +400,9 @@ impl Store {
         }
         if version < 6 {
             tx.execute_batch(include_str!("../migrations/006_folders.sql"))?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("../migrations/007_attachments.sql"))?;
         }
         tx.commit()?;
         Ok(db)
@@ -501,8 +504,8 @@ impl Store {
         let turns = db
             .prepare(
                 "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, d.elapsed, d.tokens, d.steps, s.identity AS cursor
-             FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, s.identity AS cursor
+             FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
              WHERE t.chat=?1 ORDER BY t.id",
             )?
@@ -511,6 +514,7 @@ impl Store {
                     elapsed:r.get("elapsed")?,
                     tokens:r.get("tokens")?,
                     steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
+                    attachments:r.get::<_,Option<String>>("previews")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     cursor: r.get("cursor")?,
                     id: r.get("id")?,
                     profile: r.get("profile")?,

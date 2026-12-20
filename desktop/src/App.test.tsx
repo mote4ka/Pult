@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
@@ -40,6 +40,42 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('pastes an attachment, keeps it with the original recipient and restores it on a rejected file-only send', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    const status = (identity: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity, user: 'user-' + identity, space: '', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+      if (cmd === 'send_message') throw 'Preflight rejected'
+    }) as typeof invoke)
+    render(<App />)
+    const field = await screen.findByLabelText('Сообщение')
+    await waitFor(() => expect(field.hasAttribute('disabled')).toBe(false))
+    fireEvent.paste(field, { clipboardData: { files: [new File(['test body'], 'note.txt')] } })
+    await screen.findByText('note.txt')
+    await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    expect(screen.queryByText('note.txt')).toBeNull()
+    await user.selectOptions(screen.getByLabelText('Получатель'), 'a')
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    await screen.findByText('note.txt')
+    await user.click(screen.getByRole('button', { name: 'Отправить' }))
+    await screen.findByText('Preflight rejected')
+    expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
+      request: expect.objectContaining({ text: '', profile: 'a', attachments: [
+        { name: 'note.txt', text: 'test body', kind: 'document' },
+      ] }),
+    }))
+    await user.click(screen.getByLabelText('Убрать note.txt'))
+    expect(screen.queryByText('note.txt')).toBeNull()
+  })
+
   it('switches the live workspace language without remounting chats or translating user data', async () => {
     const user = userEvent.setup()
     const state = seed()

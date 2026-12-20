@@ -134,6 +134,7 @@ async fn two_profile_handoff() {
             operation: uuid::Uuid::new_v4().to_string(),
             context,
             text,
+            attachments: vec![],
             approval: None,
             review: None,
             fresh: false,

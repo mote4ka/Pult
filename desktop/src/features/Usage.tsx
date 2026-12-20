@@ -9,6 +9,7 @@ import { ProfileChecks } from './profileChecks'
 import { describe } from '../ipc/workspace'
 
 export interface Model {
+  images?: boolean
   id: string
   label: string
   default: boolean

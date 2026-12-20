@@ -519,13 +519,9 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .work-line .waiting i { height: 4px; width: 4px; }
 .work-line time, .task-stats { font-variant-numeric: tabular-nums; color: var(--quiet); }
 .feed .work-steps { text-align: left; max-width: 100%; font-size: 13px; color: var(--dim); margin: 4px 0 12px; }
-.work-steps summary { display: flex; width: fit-content; gap: 6px; align-items: center; cursor: pointer; list-style: none; }
-.work-steps summary svg { width: 14px; height: 14px; }
-.work-steps[open] summary svg { transform: rotate(90deg); }
-.work-steps ol { margin: 9px 0 0 7px; border-left: 1px solid var(--edge); padding-left: 16px; }
-.work-steps li { padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.step-preview { margin: 4px 0 10px; line-height: 1.55; font-size: 14px; overflow-wrap: anywhere; }
-.work-steps[open] + .step-preview:not(.streaming-step) { display: none; }
+.work-steps > summary { display: flex; width: fit-content; gap: 6px; align-items: center; cursor: pointer; list-style: none; }
+.work-steps > summary svg { width: 14px; height: 14px; }
+.work-steps[open] > summary svg { transform: rotate(90deg); }
 .answer-meta { flex-wrap: wrap; row-gap: 3px; }
 .answer-meta .task-stats { font-size: 12px; margin-left: auto; white-space: nowrap; }
 .prose .katex { font-size: 1.09em; overflow-wrap: normal; }

@@ -1,4 +1,5 @@
 import { statusText, tr } from '../i18n'
+import type { FilePreview } from '../state/attachments'
 import { invoke } from '@tauri-apps/api/core'
 
 export type Provider = 'codex'
@@ -48,10 +49,20 @@ export interface Snapshot {
   profiles: Profile[]
   projects: Project[]
 }
+export interface ToolAction {
+  id: string
+  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan'
+  status: 'running' | 'done' | 'failed'
+  detail: string
+  durationMs?: number | null
+  exitCode?: number | null
+}
+export type Step = string | ToolAction
 export interface Turn {
   elapsed?: number | null
   tokens?: number | null
-  steps?: string[]
+  attachments?: FilePreview[]
+  steps?: Step[]
   cursor: string | null
   id: number
   profile: string

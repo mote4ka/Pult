@@ -145,6 +145,8 @@ pub struct Request {
     operation: String,
     revision: i64,
     text: String,
+    #[serde(default)]
+    attachments: Vec<crate::attachments::Attachment>,
     context: String,
     approval: Option<String>,
     #[serde(skip)]
@@ -174,7 +176,8 @@ impl Request {
     }
 
     fn prompt(&self) -> Result<String> {
-        if self.text.trim().is_empty()
+        crate::attachments::validate(&self.attachments)?;
+        if (self.text.trim().is_empty() && self.attachments.is_empty())
             || self.text.encode_utf16().count() > 32000
             || self.context.encode_utf16().count() > 24000
             || uuid::Uuid::parse_str(&self.operation).is_err()
@@ -182,13 +185,22 @@ impl Request {
         {
             return Err(Failure("Проверьте текст сообщения, контекст и получателя."));
         }
+        let message = if self.text.trim().is_empty() {
+            crate::language::label(
+                "Describe the attached material.",
+                "Опиши прикреплённые материалы.",
+                "请描述所附材料。",
+            )
+        } else {
+            &self.text
+        };
         Ok(if self.context.trim().is_empty() {
-            self.text.clone()
+            message.to_owned()
         } else {
             format!(
                 "User-approved background (quoted JSON):\n{}\n\nUser message:\n{}",
                 serde_json::json!(&self.context),
-                self.text
+                message
             )
         })
     }
@@ -289,7 +301,11 @@ impl Store {
         if !r.context.is_empty() {
             r.review.as_ref().ok_or(STALE)?.check(&tx)?;
         }
-        let title = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = if r.text.trim().is_empty() {
+            r.attachments.first().ok_or(STALE)?.name().to_owned()
+        } else {
+            r.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
         let created = crate::storage::now_millis();
         tx.execute(
             "UPDATE chats SET modified=(SELECT revision FROM workspace), updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
@@ -312,6 +328,13 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
+        if !r.attachments.is_empty() {
+            let previews: Vec<_> = r.attachments.iter().map(|file| file.preview()).collect();
+            tx.execute(
+                "INSERT INTO turn_attachments(turn,previews) VALUES(?1,?2)",
+                params![id, serde_json::json!(previews).to_string()],
+            )?;
+        }
         if tx.execute(
             "INSERT OR IGNORE INTO operations VALUES(?1,?2)",
             params![r.operation, id],
@@ -588,6 +611,18 @@ pub async fn send_message(
     };
     client.status.authorize(&request.identity)?;
     request.generation.check(&client.status)?;
+    if request
+        .attachments
+        .iter()
+        .any(|v| matches!(v, crate::attachments::Attachment::Image { .. }))
+        && !client
+            .status
+            .models
+            .iter()
+            .any(|m| m.id == request.generation.model && m.images)
+    {
+        return Err(crate::attachments::NO_IMAGES);
+    }
     if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
         let project = request.project.clone();
         tokio::select! {
@@ -601,6 +636,7 @@ pub async fn send_message(
         ..Default::default()
     };
     let id = state.begin(&request)?;
+    progress.attachments = std::mem::take(&mut request.attachments);
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
@@ -629,6 +665,7 @@ mod tests {
             operation: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             text: "hello".into(),
+            attachments: vec![],
             approval: None,
             review: None,
             context: "".into(),
@@ -772,7 +809,7 @@ mod tests {
         let r = request();
         let id = db.begin(&r).unwrap();
         let progress = Progress {
-            steps: vec!["First step".into()],
+            steps: vec![crate::providers::Step::Note("First step".into())],
             tokens: Some(851),
             ..Default::default()
         };
@@ -794,7 +831,10 @@ mod tests {
         assert_eq!(turn.answer, "Answer");
         assert_eq!(turn.elapsed, Some(3100));
         assert_eq!(turn.tokens, Some(851));
-        assert_eq!(turn.steps, ["First step"]);
+        assert_eq!(
+            turn.steps,
+            [crate::providers::Step::Note("First step".into())]
+        );
         assert!(db.begin(&r).is_err());
     }
 
@@ -1173,6 +1213,46 @@ mod tests {
         changed.version = "1".into();
         changed.login = Some("different profile".into());
         assert!(validate_login(&cached, &changed).is_err());
+    }
+
+    #[test]
+    fn file_only_message_keeps_preview_but_not_payload_across_backup_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("absent"),
+        };
+        let mut r = request();
+        r.text.clear();
+        r.attachments
+            .push(crate::attachments::Attachment::Document {
+                name: "notes.md".into(),
+                text: "private body".into(),
+            });
+        assert!(r.prompt().is_ok());
+        let id = db.begin(&r).unwrap();
+        db.finish(id, &Ok(("ok".into(), "thread".into())), "")
+            .unwrap();
+        let state = db.workspace().unwrap();
+        assert_eq!(state.chats[0].title, "notes.md");
+        let copy = db.backup().unwrap().remove(0);
+        db.apply(
+            state.revision,
+            crate::domain::Change::DeleteChat { id: r.chat.clone() },
+        )
+        .unwrap();
+        assert!(!db
+            .open()
+            .unwrap()
+            .prepare("SELECT 1 FROM turn_attachments")
+            .unwrap()
+            .exists([])
+            .unwrap());
+        db.restore(&copy.id, db.workspace().unwrap().revision)
+            .unwrap();
+        let history = serde_json::json!(db.history(&r.chat).unwrap());
+        assert_eq!(history[0]["attachments"][0]["name"], "notes.md");
+        assert!(!history.to_string().contains("private body"));
     }
 
     #[test]

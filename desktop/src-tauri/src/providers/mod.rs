@@ -1,3 +1,5 @@
+mod activity;
+pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
 use crate::files::FileArea;
@@ -7,17 +9,19 @@ pub use codex::sign_in;
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum Event {
     Text(String),
-    Step(String),
+    Action(Action),
     Preview(String),
     Commentary(String),
     Answer,
+    Accepted,
     Tokens(i64),
 }
 
 #[derive(Default)]
 pub struct Progress {
     pub partial: String,
-    pub steps: Vec<String>,
+    pub steps: Vec<Step>,
+    pub attachments: Vec<crate::attachments::Attachment>,
     pub tokens: Option<i64>,
     pub files: Option<FileArea>,
 }
@@ -25,16 +29,27 @@ pub struct Progress {
 impl Progress {
     pub fn record(&mut self, event: &Event) {
         match event {
-            Event::Preview(_) => (),
+            Event::Preview(_) | Event::Accepted => (),
             Event::Text(text) => self.partial.push_str(text),
             Event::Answer => self.partial.clear(),
-            Event::Commentary(text) | Event::Step(text) => {
-                if self.steps.len() == 100 {
-                    self.steps.remove(0);
+            Event::Commentary(text) => self
+                .steps
+                .push(Step::Note(text.chars().take(4000).collect())),
+            Event::Action(action) => {
+                if let Some(Step::Action(previous)) = self
+                    .steps
+                    .iter_mut()
+                    .find(|step| matches!(step, Step::Action(a) if a.id==action.id))
+                {
+                    *previous = action.clone();
+                } else {
+                    self.steps.push(Step::Action(action.clone()));
                 }
-                self.steps.push(text.chars().take(4000).collect());
             }
             Event::Tokens(n) => self.tokens = Some(*n),
+        }
+        if self.steps.len() > 100 {
+            self.steps.remove(0);
         }
     }
 }
@@ -101,6 +116,7 @@ pub struct Model {
     pub default: bool,
     pub efforts: Vec<String>,
     pub preferred: Option<String>,
+    pub images: bool,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]

@@ -8,6 +8,7 @@ import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
 
 import { copyItem, useMenu } from './ContextMenu'
+import { Files } from './Attachments'
 import { duration, Steps, tokenCount } from './Activity'
 
 const MathMarkdown = lazy(() => import('./MathMarkdown'))
@@ -48,11 +49,12 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
   useLanguage()
   const menu = useMenu()
-  return <article onContextMenu={e => menu(e, tr("Message actions"), [
-    copyItem(tr("Copy question"), t.text),
+  return <article onContextMenu={e => (t.text || t.answer) && menu(e, tr("Message actions"), [
+    ...(t.text ? [copyItem(tr("Copy question"), t.text)] : []),
     ...(t.answer ? [copyItem(tr("Copy reply"), t.answer)] : []),
   ])}>
-    <div className="question" title={new Date(t.created).toLocaleString(locale)}>{t.text}</div>
+    <Files items={t.attachments} />
+    {t.text && <div className="question" title={new Date(t.created).toLocaleString(locale)}>{t.text}</div>}
     {t.context && <details><summary>{tr("Shared context")}</summary><p>{t.context}</p></details>}
     <div className="answer">
       <Steps steps={t.steps} />

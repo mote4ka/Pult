@@ -82,7 +82,8 @@ pub struct Task {
 pub struct Turn {
     pub elapsed: Option<i64>,
     pub tokens: Option<i64>,
-    pub steps: Vec<String>,
+    pub steps: Vec<crate::providers::Step>,
+    pub attachments: Vec<crate::attachments::Preview>,
     pub cursor: Option<String>,
     pub id: i64,
     pub profile: String,

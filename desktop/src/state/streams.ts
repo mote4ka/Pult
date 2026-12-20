@@ -2,17 +2,19 @@ import { useEffect } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
 import { describe, history, workspace } from '../ipc/workspace'
-import type { Conversation, Turn } from '../ipc/workspace'
+import type { Upload, FilePreview } from './attachments'
+import type { Conversation, Turn, Step, ToolAction } from '../ipc/workspace'
 import { publish } from './workspace'
 
 interface Request {
+  attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
   generation: { model: string, effort: string | null }
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'answer' } | { kind: 'tokens', value: number }
-export type Running = { started: number, preview?: string, steps: string[], tokens?: number, operation: string, text: string, answer: string, rows: Turn[], profile: string }
+type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+export type Running = { started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number, operation: string, text: string, answer: string, rows: Turn[], profile: string }
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
   jobs: Record<string, Running | undefined>
@@ -100,12 +102,22 @@ function reveal(id: string, operation: string) {
   }
 }
 
+export function recordAction(steps: Step[], action: ToolAction) {
+  const index = steps.findIndex(step => typeof step !== 'string' && step.id === action.id)
+  if (index < 0) return [...steps, action].slice(-100)
+  const updated = steps.slice()
+  updated[index] = action
+  return updated
+}
+
 export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   const operation = crypto.randomUUID()
+  const attachments = request.attachments?.map(file => file.kind === 'image'
+    ? { name: file.name, thumbnail: file.thumbnail } : { name: file.name })
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, profile, started: Date.now(), steps: [], answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))
@@ -121,7 +133,9 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       useStreams.setState(state => {
         const job = state.jobs[id]
         if (job?.operation !== operation) return state
-        const update = event.kind === 'tokens' ? { tokens: event.value }
+        const update = event.kind === 'accepted' ? { accepted: true }
+          : event.kind === 'action' ? { steps: recordAction(job.steps, event.value) }
+          : event.kind === 'tokens' ? { tokens: event.value }
           : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
           : { preview: '', steps: [...job.steps, event.value.slice(0, 4000)].slice(-100) }
         return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }

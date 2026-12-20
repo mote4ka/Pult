@@ -1,7 +1,7 @@
 {
   "name": "pult-desktop",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -18,8 +18,10 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
+    "fflate": "0.8.4",
     "katex": "^0.19.1",
     "lucide-react": "^0.555.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",

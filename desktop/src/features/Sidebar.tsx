@@ -6,6 +6,7 @@ import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
+import type { Draft } from '../state/attachments'
 import { emptyChat } from '../state/routing'
 import { useStreams } from '../state/streams'
 import { available, daysLeft, until, useWorkspace } from '../state/workspace'
@@ -13,7 +14,7 @@ import type { Dialog } from './Dialogs'
 
 type Props = {
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
-  drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
+  drafts: Map<string, Draft>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
   collapse: () => void, open: (dialog: Dialog) => void,
   showPool: () => void, showChat: () => void, create: (id: string, group?: string) => void, locked: boolean,
