@@ -76,6 +76,8 @@ describe('Workspace', () => {
     expect(document.documentElement.dataset.theme).toBe('standard')
     await user.click(await screen.findByLabelText('Настройки'))
     await user.click(screen.getByText('Кастомизация'))
+    // Customization is a lazy chunk. Wait for the panel on a cold CI worker.
+    await screen.findByText('Оформление', {}, { timeout: 4000 })
     for (const [label, id] of [['Codex', 'codex'], ['Claude Code', 'claude']] as const) {
       await user.click(await screen.findByRole('button', { name: label }))
       expect(document.documentElement.dataset.theme).toBe(id)
@@ -432,7 +434,7 @@ it('runs two chats independently, keeps drafts and only stops the current operat
   await user.type(input(), 'next draft')
   await user.click(screen.getByLabelText('Настройки'))
   await user.click(screen.getByText('Кастомизация'))
-  await user.click(screen.getByRole('button', { name: 'Codex' }))
+  await user.click(await screen.findByRole('button', { name: 'Codex' }, { timeout: 4000 }))
   await user.click(screen.getByText('Готово'))
   await user.click(screen.getByRole('button', { name: /Аккаунты/ }))
   await user.click(screen.getByTitle('Forma / Second'))
@@ -824,7 +826,7 @@ it('supports Command shortcuts and restores keyboard focus after closing a popup
   await user.keyboard('{End}')
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Резервные копии' }))
   await user.keyboard('{Home}{ArrowDown}{Enter}')
-  expect(screen.getByRole('heading', { name: 'Оформление' })).toBeDefined()
+  expect(await screen.findByRole('heading', { name: 'Оформление' }, { timeout: 4000 })).toBeDefined()
   await user.click(screen.getByText('Готово'))
   expect(document.activeElement).toBe(settings)
   await user.keyboard('{Meta>}2{/Meta}')
