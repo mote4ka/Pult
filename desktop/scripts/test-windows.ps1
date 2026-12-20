@@ -14,8 +14,13 @@ function Invoke-PultPackage([string]$File, [string[]]$Options) {
     $job = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -Wait -PassThru
     if ($job.ExitCode -ne 0) { throw "Package process exited with $($job.ExitCode)" }
 }
+function Assert-PultBinary {
+    python scripts/check-windows-builds.py Pult.exe $binary
+    if ($LASTEXITCODE -ne 0) { throw 'Installed executable verification failed' }
+}
 Invoke-PultPackage $setup @('/S')
 if (!(Test-Path -LiteralPath $binary)) { throw 'Installed executable missing' }
+Assert-PultBinary
 $profileDir = New-Item -ItemType Directory -Path (Join-Path $data 'profiles\fixture') -Force
 $marker = Join-Path $profileDir.FullName 'test.txt'
 Set-Content -LiteralPath $marker -Value 'preserved'
@@ -31,9 +36,7 @@ function Assert-PultData {
 }
 Invoke-PultPackage $setup @('/S','/UPDATE')
 Assert-PultData
-if ((Get-FileHash -LiteralPath $binary).Hash -ne (Get-FileHash -LiteralPath 'Pult.exe').Hash) {
-    throw 'Executable differs from the published build'
-}
+Assert-PultBinary
 Invoke-PultPackage (Join-Path $install 'uninstall.exe') @('/S')
 if (Test-Path -LiteralPath $binary) { throw 'Uninstall failed' }
 Assert-PultData
