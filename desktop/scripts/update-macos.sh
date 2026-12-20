@@ -13,12 +13,34 @@ latest=false
 if [[ $# == 1 && ( $1 == --latest || $1 == --check ) ]]; then
   here=$(cd "$(dirname "$0")" && pwd)
   [[ -f "$here/MacRelease.swift" ]] || die 'Запустите проверку из репозитория Пульта.'
-  info=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --retry 2 \
-    'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100' | \
-    xcrun swift "$here/MacRelease.swift") || die 'Ошибка проверки выпуска. Установка отменена.'
-  read -r tag expected extra <<< "$info"
+  via_git=false
+  if releases=$(curl -q -fsL --proto '=https' --proto-redir '=https' --max-time 30 \
+    -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100'); then
+    # A successful response with invalid metadata must still fail closed.
+    info=$(xcrun swift "$here/MacRelease.swift" <<< "$releases") || die 'Ошибка проверки выпуска. Установка отменена.'
+    read -r tag expected extra <<< "$info"
+  else
+    # Public tags and published SHA256SUMS also work without REST API quota.
+    # Query the fixed upstream without changing the user's checkout or tags.
+    echo 'Список выпусков GitHub недоступен. Проверяем теги через Git.' >&2
+    tag=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.followRedirects=false \
+      -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --refs --tags --sort=-version:refname \
+      https://github.com/mote4ka/Pult.git 'refs/tags/mac-*-beta.*' | \
+      awk '!found && $2 ~ /^refs\/tags\/mac-[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$/ {
+        print substr($2, 11); found=1
+      }') || die 'Не удалось получить теги GitHub. Установка отменена.'
+    extra=''
+    via_git=true
+  fi
   [[ -z $extra && $tag =~ ^mac-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})-beta\.[0-9]{1,12}$ ]] || die 'Некорректный выпуск для Mac.'
   version=${BASH_REMATCH[1]}
+  if [[ $via_git == true ]]; then
+    expected=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --retry 2 \
+      "https://github.com/mote4ka/Pult/releases/download/$tag/SHA256SUMS" | \
+      awk '$2 == "Pult-macOS.zip" { n++; hash=$1; if (NF != 2) bad=1 }
+        END { if (n != 1 || bad) exit 1; print hash }') || \
+      die 'Не удалось проверить SHA-256 последнего выпуска. Установка отменена.'
+  fi
   latest=true
 else
   [[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'

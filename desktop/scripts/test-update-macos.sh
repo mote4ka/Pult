@@ -27,9 +27,24 @@ case "${0##*/}" in
   uname) echo Darwin ;;
   sysctl) echo 1 ;;
   pgrep) [[ ${FAIL:-} == running ]] ;;
+  git)
+    [[ $GIT_TERMINAL_PROMPT == 0 && " $* " == *' ls-remote --refs --tags --sort=-version:refname https://github.com/mote4ka/Pult.git '* ]]
+    [[ ${FAIL:-} != git ]] || exit 128
+    printf 'abc\trefs/tags/%s\n' 'mac-99.0.0-beta.1-extra' 'mac-0.10.0-beta.12' 'mac-0.10.0-beta.9' 'mac-0.9.9-beta.99' ;;
   curl)
     if [[ ${!#} == 'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100' ]]; then
+      if [[ ${DENIED:-} == 403 ]]; then echo 'Forbidden'; exit 56; fi
       cat "$MOCK_DIR/releases.json"
+      exit 0
+    fi
+    if [[ ${!#} == 'https://github.com/mote4ka/Pult/releases/download/mac-0.10.0-beta.12/SHA256SUMS' ]]; then
+      case ${FAIL:-} in
+        empty) exit 22 ;;
+        duplicate) cat "$MOCK_DIR/sums" "$MOCK_DIR/sums" ;;
+        forged) printf '%064d  Pult-macOS.zip\n' 0 ;;
+        other) sed 's/Pult-macOS.zip/another.zip/' "$MOCK_DIR/sums" ;;
+        *) cat "$MOCK_DIR/sums" ;;
+      esac
       exit 0
     fi
     if [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.10.0-beta.12/Pult-macOS.zip '* ]]; then
@@ -66,7 +81,7 @@ case "${0##*/}" in
 esac
 MOCK
 chmod +x bin/mock
-for cmd in uname sysctl pgrep curl ditto plutil codesign lipo mv open; do ln -s mock "bin/$cmd"; done
+for cmd in git uname sysctl pgrep curl ditto plutil codesign lipo mv open; do ln -s mock "bin/$cmd"; done
 reject() {
   local before
   before=$(cat "$app/version")
@@ -113,6 +128,7 @@ cat > releases.json <<JSON
   {"tag_name":"mac-0.10.0-beta.12","draft":false,"assets":[{"name":"Pult-macOS.zip","state":"uploaded","digest":"sha256:$hash"}]}
 ]
 JSON
+printf '%s  Pult-macOS.zip\n%s  update-macos.sh\n' "$hash" "$hash" > sums
 if [[ $(uname -s) == Darwin ]]; then
   xcrun swift MacRelease.swift < releases.json > result
   [[ $(cat result) == "mac-0.10.0-beta.12 $hash" ]]
@@ -124,7 +140,7 @@ if [[ $(uname -s) == Darwin ]]; then
   cp fixture.sh 'test copy/scripts/update-macos.sh'
   xcodebuild -project 'test copy/Pult.xcodeproj' -scheme 'Pult Update' -destination 'platform=macOS' \
     -derivedDataPath "$sandbox/DerivedData" MOCK_DIR="$sandbox" PULT_DESKTOP_DATA_DIR="$data" \
-    PACKAGE_VERSION=0.10.0 build
+    PACKAGE_VERSION=0.10.0 DENIED=403 build
   [[ $(cat "$app/version") == 0.10.0 ]]
   echo 0.9.3 > "$app/version"
 else
@@ -145,4 +161,13 @@ export PACKAGE_VERSION=0.10.0
 mv opened latest-launch
 /bin/bash fixture.sh --latest | grep 'уже установлен'
 [[ ! -e opened ]]
+# A failed API call may return a non-JSON body and curl status 56.
+export DENIED=403
+/bin/bash fixture.sh --check | grep 'mac-0.10.0-beta.12'
+echo 0.9.2 > "$app/version"
+for cause in git empty duplicate other forged; do
+  FAIL="$cause" reject --latest
+done
+/bin/bash fixture.sh --latest
+[[ -f opened && $(cat "$app/version") == 0.10.0 ]]
 echo 'macOS updater mock checks passed'
