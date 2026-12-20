@@ -1,0 +1,55 @@
+//! Run on a disposable Mac runner. No account, CLI, project DB or injected JS.
+use pult_desktop::codex_web::{open_codex_web, Target, LABEL};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tauri::{webview::PageLoadEvent, Manager};
+
+fn main() {
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    let loaded = Arc::new(AtomicBool::new(false));
+    let observed = loaded.clone();
+    tauri::Builder::default()
+        .on_page_load(move |view, page| {
+            if view.label() == LABEL
+                && matches!(page.event(), PageLoadEvent::Finished)
+                && page.url().scheme() == "https"
+                && matches!(
+                    page.url().host_str(),
+                    Some("chatgpt.com" | "auth.openai.com" | "auth.chatgpt.com")
+                )
+            {
+                observed.store(true, Ordering::Release);
+            }
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..2 {
+                    if open_codex_web(handle.clone(), Target::App).await.is_err()
+                        || handle.webview_windows().len() != 1
+                        || handle.get_webview_window(LABEL).is_none()
+                    {
+                        eprintln!("Cannot create or refocus the native web window");
+                        std::process::exit(1);
+                    }
+                }
+                println!("Native Codex Web window opened and reused");
+                for _ in 0..120 {
+                    if loaded.load(Ordering::Acquire) {
+                        println!("Official HTTPS page finished loading without an account");
+                        handle.exit(0);
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                eprintln!("::warning::Website load could not be confirmed on the runner");
+                handle.exit(0);
+            });
+            Ok(())
+        })
+        .run(context)
+        .expect("Cannot run the Codex Web smoke test");
+}

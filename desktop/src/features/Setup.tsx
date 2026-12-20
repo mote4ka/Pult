@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
+import { ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
 import { recipient, type Status } from './Usage'
@@ -68,7 +68,6 @@ interface Props {
   waiting: boolean
   setWaiting: (waiting: boolean) => void
   choose: (profile: string) => void
-  close: () => void
   refresh: () => void
   enable: () => void
   access: () => void
@@ -76,7 +75,7 @@ interface Props {
 }
 
 export function Setup({ profiles, profile, status, allowed, busy, waiting, setWaiting,
-  choose, close, refresh, enable, access, chat }: Props) {
+  choose, refresh, enable, access, chat }: Props) {
   const [problem, setProblem] = useState('')
   const [checked, setChecked] = useState(false)
   const step = status?.ready ? 3 : status?.login || status?.version ? 2 : 1
@@ -106,15 +105,7 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
     }
   }
 
-  return <section className="setup" aria-label="Подключение аккаунта">
-    <div className="setup-bar">
-      <button className="plain" disabled={locked} onClick={close}><ArrowLeft />Все профили</button>
-      <label>Профиль
-        <select value={profile.id} disabled={locked} onChange={e => choose(e.target.value)}>
-          {profiles.map(p => <option value={p.id} key={p.id}>{p.name} · ChatGPT{p.enabled ? '' : ' · выключен'}</option>)}
-        </select>
-      </label>
-    </div>
+  return <>
     <div className="setup-card">
       <ol aria-label="Шаги подключения">
         {['Установка', 'Вход', 'Чат'].map((title, index) =>
@@ -123,7 +114,14 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
           </li>)}
       </ol>
       <div className="setup-body">
-        <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
+        <div className="setup-service">
+          <Avatar />
+          <label>Профиль
+            <select value={profile.id} disabled={locked} onChange={e => choose(e.target.value)}>
+              {profiles.map(p => <option value={p.id} key={p.id}>ChatGPT · {p.name}{p.enabled ? '' : ' · выключен'}</option>)}
+            </select>
+          </label>
+        </div>
         {!profile.enabled ? <>
           <h2>Профиль выключен</h2>
           <p>Включите «{profile.name}», чтобы Пульт проверил вход. Это сделает профиль доступным во всех разрешённых проектах.</p>
@@ -172,5 +170,5 @@ export function Setup({ profiles, profile, status, allowed, busy, waiting, setWa
       </div>
     </div>
     <p className="setup-foot"><SquareTerminal />Для другого аккаунта нажмите «Добавить профиль». У каждого профиля свой вход и лимиты.</p>
-  </section>
+  </>
 }

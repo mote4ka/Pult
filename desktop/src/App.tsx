@@ -6,6 +6,7 @@ import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { Setup } from './features/Setup'
+import { preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
 import { QuotaSettings, Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
@@ -76,11 +77,14 @@ export default function App() {
   const [pool, showPool] = useState(false)
   const [waiting, setWaiting] = useState(false)
   const [setupId, setSetupId] = useState<string | null>()
+  const [setupMode, setSetupMode] = useState<SetupMode>('cli')
   function setPool(value: boolean) {
+    setSetupMode('cli')
     setSetupId(null)
     showPool(value)
   }
-  function guide(id: string) {
+  function guide(id: string, mode: SetupMode = 'cli') {
+    setSetupMode(mode)
     clearError()
     showSearch(false)
     setSetupId(id)
@@ -101,7 +105,7 @@ export default function App() {
     const eligible = data.profiles.filter(p => available(project, p))
     if (!eligible.length || !eligible.every(p => accounts[p.id])) return
     if (eligible.every(p => accounts[p.id]?.missingCli || accounts[p.id]?.login)) {
-      guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
+      guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id, preferredMode())
     } else setSetupId(null)
   }, [data, project, setupId, accounts, busy, dialog, preferences, searching])
   const [composer, resetComposer] = useState(0)
@@ -167,18 +171,18 @@ export default function App() {
 
   const profiles = data.profiles
   const setup = profiles.find(p => p.id === setupId)
-  function quickStart() {
+  function quickStart(mode: SetupMode) {
     const active = profiles.filter(p => project && available(project, p))
     const target = active.find(p => accounts[p.id]?.login) ?? active.find(p => accounts[p.id]?.missingCli)
       ?? active[0] ?? profiles[0]
-    if (target) guide(target.id)
+    if (target || mode === 'web') guide(target?.id ?? '', mode)
     else open({ kind: 'newProfile' })
   }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+    {!collapsed && <Sidebar webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
       locked={busy || waiting} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -198,20 +202,23 @@ export default function App() {
         </div>
       </header>
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
-        allowed={canUse(project, setup.id)} busy={busy} waiting={waiting} setWaiting={setWaiting}
-        choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
-        enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
-        access={() => open({ kind: 'access' })}
-        chat={async () => {
-          if (!await routing.choose(project, setup, false)) return
-          if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
-          else setPool(false)
-        }} /> : pool ? <>
+      {pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy || waiting}
+        select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}>
+        {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
+          allowed={canUse(project, setup.id)} busy={busy} waiting={waiting} setWaiting={setWaiting}
+          choose={guide} refresh={() => refreshUsage(setup.id)}
+          enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
+          access={() => open({ kind: 'access' })}
+          chat={async () => {
+            if (!await routing.choose(project, setup, false)) return
+            if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
+            else setPool(false)
+          }} />}
+      </SetupFrame> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>
           <div className="account-actions">
-            <button disabled={busy} onClick={quickStart}><CircleHelp />Как подключить</button>
+            <button disabled={busy} onClick={() => quickStart(preferredMode())}><CircleHelp />Как подключить</button>
             <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
           </div>
         </div>

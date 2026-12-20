@@ -556,6 +556,72 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
+    render(<App />)
+    await screen.findByText('Установите Codex CLI')
+    await user.click(screen.getByRole('button', { name: 'Codex Web' }))
+    expect(screen.queryByLabelText('Профиль')).toBeNull()
+    expect(screen.queryByText('Установите Codex CLI')).toBeNull()
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toHaveLength(0)
+    await user.click(screen.getByText('Открыть в Пульте'))
+    expect(await screen.findByText('Окно Codex Web открыто.')).toBeDefined()
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web'))
+      .toEqual([['open_codex_web', { target: 'app' }]])
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) =>
+      ['login_profile', 'choose_profile', 'send_message', 'apply_change'].includes(cmd))).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
+    expect(screen.getByText('Установите Codex CLI')).toBeDefined()
+  })
+
+  it('offers the browser after a failed window launch without treating it as a CLI sign-in', async () => {
+    const user = userEvent.setup()
+    mock(initial(), (cmd, args) => {
+      if (cmd === 'inspect_profile') return loggedOut
+      if (cmd === 'open_codex_web' && args.target === 'app') throw 'Окно недоступно'
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(screen.getByText('Открыть в Пульте'))
+    expect(await screen.findByText('Окно недоступно')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', { target: 'browser' })
+    await user.click(screen.getByText('Открыть в браузере'))
+    expect(invoke).toHaveBeenCalledWith('open_codex_web', { target: 'browser' })
+    expect(await screen.findByText('Ссылка передана браузеру.')).toBeDefined()
+    expect(screen.queryByText('Окно недоступно')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
+    expect(screen.getByText('Войти через ChatGPT')).toBeDefined()
+  })
+
+  it('restores the chosen mode without opening an external site and keeps profile login on CLI', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
+    const view = render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Codex Web' }))
+    expect(localStorage.getItem('setup-mode')).toBe('web')
+    view.unmount()
+    render(<App />)
+    expect(await screen.findByText('Codex в облаке')).toBeDefined()
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'open_codex_web')).toBe(false)
+    await user.click(screen.getByText('Все профили'))
+    await user.click(screen.getByText('Войти через ChatGPT'))
+    expect(screen.getByText('Войдите через ChatGPT')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Codex CLI' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps Web available when every CLI profile is paused', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    state.profiles.forEach(p => { p.enabled = false })
+    mock(state, () => undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(screen.getByText('Открыть в Пульте'))
+    expect(invoke).toHaveBeenCalledWith('open_codex_web', { target: 'app' })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'inspect_profile')).toBe(false)
+  })
+
   it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
     const user = userEvent.setup()
     const state = initial()
@@ -624,6 +690,7 @@ describe('Account setup', () => {
     })
     render(<App />)
     await user.click(await screen.findByText('Войти через ChatGPT'))
+    expect((screen.getByRole('button', { name: 'Codex Web' }) as HTMLButtonElement).disabled).toBe(true)
     await user.click(screen.getByText('OpenAI просит номер телефона'))
     expect(screen.getByText(/Это отдельная проверка/)).toBeDefined()
     expect(document.querySelector('input[type=password],input[type=tel]')).toBeNull()

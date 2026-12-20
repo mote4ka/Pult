@@ -66,6 +66,10 @@ jobs:
           name: Pult-Windows-x86_64
           path: desktop/Pult.exe
           if-no-files-found: error
+      - name: Open and refocus the native Codex Web window without a login
+        if: runner.os == 'macOS' && inputs.mac_demo
+        timeout-minutes: 4
+        run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example codex_web_smoke
       - name: Test update safeguards and rollback
         if: runner.os == 'macOS'
         run: /bin/bash scripts/test-update-macos.sh
@@ -149,7 +153,8 @@ jobs:
           shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh $tag $(cut -d' ' -f1 SHA256SUMS | head -1) ./Pult-macOS.zip
           \`\`\`
           Установщик сохраняет копию прежнего приложения из /Applications и локальной базы, если они есть.
-          В разделе «Аккаунты» выберите «Как подключить». Требуется Codex CLI. Вход проходит на сайте сервиса.
+          Для веб-версии выберите «Codex Web» → «Открыть в Пульте». При проблемах со входом используйте «Открыть в браузере».
+          Для локального чата выберите «Аккаунты» → «Как подключить» → «Codex CLI». Веб-вход и профили CLI независимы.
           EOF
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --latest=false --title "Пульт $version · macOS Apple Silicon · Beta $GITHUB_RUN_NUMBER" \

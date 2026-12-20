@@ -411,10 +411,10 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
 
 /* The first connection has one explicit action at each step. */
 .setup { max-width: 720px; margin: 24px auto; }
-.setup-bar, .setup-bar label, .setup-service, .setup-actions, .setup-command, .setup-foot { display: flex; align-items: center; gap: 10px; }
+.setup-bar, .setup-service label, .setup-service, .setup-actions, .setup-command, .setup-foot { display: flex; align-items: center; gap: 10px; }
 .setup-bar { justify-content: space-between; margin-bottom: 16px; }
-.setup-bar label { color: var(--dim); font-size: 13px; min-width: 0; }
-.setup-bar select { min-width: 0; width: auto; max-width: 270px; margin: 0; color: white; }
+.setup-service label { color: var(--dim); font-size: 13px; min-width: 0; }
+.setup-service select { min-width: 0; width: auto; max-width: 230px; margin: 0; color: var(--ink); }
 .setup-card { border: 1px solid var(--edge); background: var(--surface); border-radius: 16px; overflow: hidden; }
 .setup-card ol { display: flex; background: var(--panel); border-bottom: 1px solid var(--edge); padding: 18px 26px; }
 .setup-card li { display: flex; align-items: center; color: var(--muted); font-size: 13px; gap: 8px; }
@@ -441,15 +441,31 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
 button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; }
 @media (max-width: 980px) {
   .setup-card ol { padding: 14px 18px; }
-  .setup-bar select { max-width: 210px; }
+  .setup-service select { max-width: 210px; }
 
 }
 
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @container (max-width: 650px) {
-  .summary, .setup-bar, .setup-command { align-items: flex-start; flex-direction: column; }
+  .summary, .setup-command { align-items: flex-start; flex-direction: column; }
   .setup-card li:not(:last-child)::after { margin: 0 6px; }
   .setup-foot { align-items: flex-start; }
-  .setup-bar label { width: 100%; }
-  .setup-bar select { flex: 1; }
+  .setup-service label { flex: 1; }
+  .setup-service select { flex: 1; }
+}
+
+
+.setup-modes { display: flex; padding: 4px; background: var(--side); border: 1px solid var(--edge); border-radius: 12px; }
+.setup-modes button { flex: 1; background: transparent; border-color: transparent; color: var(--dim); padding: 7px 13px; }
+.setup-modes button[aria-pressed=true] { color: var(--mint); background: var(--chosen); border-color: var(--edge); }
+.web-address { display: flex; align-items: center; gap: 9px; padding: 15px 26px; background: var(--panel); border-bottom: 1px solid var(--edge); font-size: 13px; color: var(--dim); }
+.web-address svg { color: var(--mint); }
+.web-note { border-top: 1px solid var(--edge); margin-top: 26px; padding-top: 20px; font-size: 13px; }
+.web-note p { margin: 6px 0 0; }
+@container (max-width: 450px) {
+  .setup-bar { flex-direction: column; align-items: stretch; }
+  .setup-bar > button { align-self: flex-start; }
+  .setup-modes button { padding-inline: 5px; }
+  .setup-actions button { width: 100%; }
+  .web-address { padding-inline: 16px; }
 }

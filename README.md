@@ -2,9 +2,14 @@
 
 Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
 
-**Desktop 0.7.1 · Бета** · [Скачать для Windows и Fedora](https://github.com/mote4ka/Pult/releases) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
+**Desktop 0.7.2 · Бета** · [Скачать для Windows и Fedora](https://github.com/mote4ka/Pult/releases) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
 
 ![Пульт в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
+
+## Выбор режима
+
+- **Codex Web** открывает [Codex Cloud](https://chatgpt.com/codex/cloud) в отдельном окне Пульта без установки CLI. Нажмите «Codex Web» в боковой панели и выберите «Открыть в Пульте» или «Открыть в браузере». Вход выполните на сайте. Веб-аккаунт общий для всех проектов в этом окне.
+- **Codex CLI** сохраняет локальную историю, поддерживает профили и проверяет лимиты. В «Аккаунтах» откройте «Как подключить» и выберите «Codex CLI». Веб-вход не подключает локальный профиль.
 
 ## Обновление для Mac
 
@@ -77,7 +82,7 @@
 | :---: | :---: | :---: |
 | [![Графитовая тема с зелёным акцентом](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Тёмная тема Codex](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Тёплая тёмная тема в стиле Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
 
-В Desktop 0.7.1 за ответы во всех трёх темах отвечает Codex CLI. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
+В локальных чатах за ответы во всех трёх темах отвечает Codex CLI. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
 
 ## Аккаунты, лимиты и данные
 
