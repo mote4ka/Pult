@@ -1,6 +1,7 @@
 import { tr, useLanguage } from '../i18n'
 import { memo, useEffect, useRef, useState } from 'react'
-import { defaults, wallpaperUrl } from '../state/appearance'
+import { defaults } from '../state/appearance'
+import { wallpaperUrl } from '../state/wallpaper'
 import { readMedia } from '../state/themeMedia'
 import type { SavedTheme } from '../state/themes'
 
@@ -68,7 +69,7 @@ export const Wallpaper = memo(function Wallpaper({ theme, motion }: { theme: Sav
   }, [media, file])
   const a = { ...defaults, ...theme.look }
   const current = local?.id === media && local?.file === file ? local : undefined
-  const url = current?.url ?? (media || file ? '' : wallpaperUrl(a.wallpaper))
+  const url = current?.url ?? (media || file ? '' : wallpaperUrl(theme))
   if (failed) return <small role="status" className="wallpaper-error">{tr("Background unavailable. Choose the file again in theme settings.")}</small>
   if (!url) return null
   const animate = visible && motion

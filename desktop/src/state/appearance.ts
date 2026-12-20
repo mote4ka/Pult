@@ -34,7 +34,7 @@ export const tones = {
 } as const
 export type Tone = keyof typeof tones
 export type Appearance = { [K in keyof typeof choices]: keyof (typeof choices)[K] } &
-  Record<keyof typeof ranges, number> & Partial<Record<Tone, string>>
+  Record<keyof typeof ranges, number> & Partial<Record<Tone | 'tint', string>> & { matchAccent?: boolean }
 export const defaults: Appearance = {
   wallpaper: 'none', fit: 'cover', shader: 'off', effect: 'classic', uiFont: 'system', frame: 'plain',
   ...Object.fromEntries(Object.entries(ranges).map(([key, spec]) => [key, spec[3]])) as Record<keyof typeof ranges, number>,
@@ -42,7 +42,7 @@ export const defaults: Appearance = {
 export const hex = /^#[0-9a-f]{6}$/i
 export function parseAppearance(input: unknown): Partial<Appearance> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error(tr("Invalid appearance settings."))
-  const result: Record<string, string | number> = {}
+  const result: Record<string, string | number | boolean> = {}
   for (const [k, v] of Object.entries(input)) {
     if (v === undefined) continue
     if (Object.hasOwn(choices, k)) {
@@ -50,14 +50,12 @@ export function parseAppearance(input: unknown): Partial<Appearance> {
     } else if (Object.hasOwn(ranges, k)) {
       const [, min, max] = ranges[k as keyof typeof ranges]
       if (!Number.isInteger(v) || v < min || v > max) throw Error(tr("Check dimensions and effects."))
-    } else if (Object.hasOwn(tones, k)) {
+    } else if (k === 'matchAccent') {
+      if (typeof v !== 'boolean') throw Error(tr("Invalid appearance settings."))
+    } else if (k === 'tint' || Object.hasOwn(tones, k)) {
       if (typeof v !== 'string' || !hex.test(v)) throw Error(tr("Invalid color."))
     } else continue
     result[k] = v
   }
   return result
-}
-
-export function wallpaperUrl(name: Appearance['wallpaper']) {
-  return name === 'none' ? '' : '/wallpapers/' + name + '.svg'
 }

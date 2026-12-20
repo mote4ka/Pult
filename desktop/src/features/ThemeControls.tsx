@@ -63,6 +63,12 @@ export function ThemeControls({ value, tab, change, pick, replay, motion, eco }:
     </>}
     {tab === "Background" && <>
       {select('wallpaper', tr("App background"))}
+      {!hasMedia && a.wallpaper !== 'none' && <div className="tone-row wallpaper-color">
+        <label>{tr("Background color")}<input type="color" disabled={a.matchAccent}
+          value={a.matchAccent ? value.accent : a.tint ?? value.accent} onChange={e => update({ tint: e.target.value })} /></label>
+        <label className="check"><input type="checkbox" role="switch" checked={!!a.matchAccent}
+          onChange={e => update({ matchAccent: e.target.checked, tint: a.tint ?? value.accent })} />{tr("Match accent")}</label>
+      </div>}
       <div className="media-actions">
         <input type="file" hidden ref={file} aria-label={tr("Background file")} accept={mediaAccept} onChange={e => {
           const picked = e.target.files?.[0]

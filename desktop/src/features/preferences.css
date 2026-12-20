@@ -78,15 +78,40 @@ dialog.preferences {
 .theme-thumb > span:last-child > b { margin: 0 0 4% auto; width: 61%; height: 22%; border-radius: 9px; }
 .theme-thumb > span:last-child > span { margin-top: auto; padding: 4px; border-radius: 8px; }
 .theme-thumb span span b { display: block; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; }
-.preset-accent { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.preset-accent .color-control { flex: 1; }
-.preset-accent label { margin: 0; font-size: 14px; }
-.preset-accent + .theme-tools { margin-top: 16px; padding-top: 16px; }
+.theme-presets [aria-expanded] svg { width: 15px; color: var(--quiet); }
+.theme-presets [aria-expanded=true] svg { transform: rotate(180deg); }
+.theme-presets.theme-variants {
+  grid-template-columns: repeat(4, minmax(0,1fr)); margin-block: 15px 4px; gap: 12px;
+}
+.theme-variants .theme-thumb > span { gap: 3px; }
+.theme-variants .theme-thumb i { height: 2px; }
+.theme-variants .theme-thumb > span:last-child > span { padding: 3px; }
+.theme-variants .theme-thumb span span b { width: 7px; height: 7px; }
+.theme-presets.theme-variants button > span:last-child { margin: 5px 1px 0; font-size: 13px; }
+.theme-variants button svg { width: 14px; }
+.preset-colors { display: grid; gap: 6px; margin-top: 14px; }
+.preset-color { display: flex; align-items: center; gap: 9px; }
+.preset-color fieldset, .preset-color .color-control { display: contents; }
+.preset-color label { margin: 0 auto 0 0; font-size: 14px; }
+.preset-color label.check { font-size: 13px; margin: 0 5px 0 0; gap: 7px; padding: 4px 0; color: var(--dim); }
+.prefs-scroll input[role=switch] {
+  appearance: none; width: 30px; height: 17px; padding: 2px; margin: 0; border: 0; cursor: pointer;
+  background: var(--quiet); color: var(--surface); border-radius: 12px;
+}
+.prefs-scroll input[role=switch]::after {
+  content: ''; display: block; width: 13px; height: 13px; border-radius: 50%; background: currentColor;
+}
+.prefs-scroll input[role=switch]:checked { background: var(--mint); }
+.prefs-scroll input[role=switch]:checked::after { margin-left: auto; }
+.preset-color .color-control > div, .preset-color button { order: 1; }
+.preset-color fieldset:disabled .color-control > div { color: var(--quiet); background: var(--panel); }
+.preset-color fieldset:disabled input { cursor: default; }
+.preset-colors + .theme-tools { margin-top: 15px; padding-top: 14px; }
 .theme-tools { margin-top: 26px; border-top: 1px solid var(--edge); padding-top: 20px; }
 .theme-tools h4 { margin: 0 auto 0 0; }
 .theme-tools button { padding: 7px 10px; }
 .theme-tools input[hidden] { display: none; }
-.theme-intro { max-width: 54ch; margin: 8px 0 0; }
+.theme-intro { margin: 8px 0 0; }
 .theme-row { padding-block: 8px; gap: 3px; flex-wrap: nowrap; overflow-wrap: anywhere; }
 .theme-row + .theme-row { border-top: 1px solid var(--edge); }
 .theme-row .theme-name { min-width: 0; flex: 1; justify-content: flex-start; font-size: 14px; gap: 10px; }
@@ -182,7 +207,8 @@ dialog.preferences { height: calc(100dvh - 24px); }
 .theme-sample .sample-reply { overflow-wrap: anywhere; }
 .tone-grid { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 22px; }
 .tone-row label { flex: 1; cursor: pointer; }
-.tone-row label input { padding: 0; margin: 0; width: 44px; height: 24px; cursor: pointer; border: 0; background: transparent; }
+.tone-row label input[type=color] { padding: 0; margin: 0; width: 44px; height: 24px; cursor: pointer; border: 0; background: transparent; }
+.wallpaper-color label.check { flex: none; margin-left: 12px; padding: 4px 0; font-size: 13px; }
 .tone-row button { width: 27px; height: 27px; }
 .tone-row svg { width: 14px; }
 .theme-dimensions .font-control { margin-bottom: 6px; }

@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
-import { exportTheme, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
+import { exportTheme, families, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
+import { tr } from '../i18n'
 import { inspectMedia } from '../state/themeMedia'
 
 afterEach(() => {
@@ -12,29 +13,38 @@ afterEach(() => {
   localStorage.clear()
 })
 
+function Panel() {
+  const themes = useThemes()
+  const [editing, edit] = useState(false)
+  const [pending, setPending] = useState(false)
+  return <Customization {...{ themes, editing, edit, pending, setPending }} />
+}
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
 describe('advanced themes', () => {
   it('stores accents separately from personal themes and resets only the selected preset', () => {
-    function Panel() {
-      const themes = useThemes()
-      const [editing, edit] = useState(false)
-      const [pending, setPending] = useState(false)
-      return <Customization {...{ themes, editing, edit, pending, setPending }} />
-    }
     const first = render(<Panel />)
-    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
     const accent = () => document.documentElement.style.getPropertyValue('--accent')
     const field = () => screen.getByLabelText<HTMLInputElement>('Акцентный цвет')
     for (const t of presets.slice(0, 3)) {
       click(t.name)
       expect(screen.queryByLabelText('Акцентный цвет')).toBeNull()
+      expect(screen.queryByLabelText('Цвет фона')).toBeNull()
+      expect(screen.queryByRole('switch')).toBeNull()
       expect(accent()).toBe('')
     }
-    for (const t of presets.slice(3)) {
-      click(t.name)
-      expect(field().value).toBe(t.accent)
-      expect(accent()).toBe(t.accent)
+    expect(screen.queryByText('Графит')).toBeNull()
+    for (const family of families) {
+      click(family.options[0]!.name)
+      for (const t of family.options) {
+        click(t.id === family.id ? tr(family.original) : t.name)
+        expect(field().value).toBe(t.accent)
+        expect(accent()).toBe(t.accent)
+      }
     }
     click('Omarchy')
+    expect(loadThemes().active).toBe('harbor')
+    click('Пиксели')
     fireEvent.change(field(), { target: { value: 'bad' } })
     expect(field().getAttribute('aria-invalid')).toBe('true')
     fireEvent.blur(field())
@@ -49,6 +59,7 @@ describe('advanced themes', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Акцент').value).toBe('#752246')
     click('Сохранить тему')
     click('Omarchy')
+    click('Пиксели')
     first.unmount()
 
     render(<Panel />)
@@ -60,6 +71,40 @@ describe('advanced themes', () => {
     expect(accent()).toBe('#752246')
     click('Сбросить акцент')
     expect(loadThemes().custom[0]?.accent).toBe('#752246')
+  })
+
+  it('restores a legacy variant and keeps its manual background when sync is toggled', () => {
+    localStorage.setItem('pult-themes-v1', JSON.stringify({ custom: [], active: 'graphite' }))
+    const first = render(<Panel />)
+    const color = (label: string) => screen.getByLabelText<HTMLInputElement>(label)
+    const set = (label: string, value: string) => fireEvent.change(color(label), { target: { value } })
+    const toggle = () => fireEvent.click(screen.getByRole('switch', { name: 'В тон акценту' }))
+    expect(screen.getByRole('button', { name: 'Графит' }).getAttribute('aria-pressed')).toBe('true')
+    click('Omarchy')
+    expect(screen.queryByText('Графит')).toBeNull()
+    click('Omarchy')
+    set('Акцентный цвет', '#ffffff')
+    expect(color('Цвет фона').matches(':disabled')).toBe(true)
+    expect(color('Цвет фона').value).toBe('#ffffff')
+    toggle()
+    set('Цвет фона', '#321cab')
+    const surface = () => document.documentElement.style.getPropertyValue('--surface')
+    const manual = surface()
+    set('Акцентный цвет', '#ff4455')
+    expect(surface()).toBe(manual)
+    toggle()
+    expect(surface()).not.toBe(manual)
+    click('Lucid')
+    first.unmount()
+    render(<Panel />)
+    click('Omarchy')
+    expect(color('Цвет фона').value).toBe('#ff4455')
+    toggle()
+    expect(color('Цвет фона').value).toBe('#321cab')
+    expect(surface()).toBe(manual)
+    click('Сбросить цвет фона')
+    expect(color('Цвет фона').value).toBe('#9ebee9')
+    expect(color('Акцентный цвет').value).toBe('#ff4455')
   })
 
   it('round-trips each preset without paths, blobs, local IDs or executable styles', () => {

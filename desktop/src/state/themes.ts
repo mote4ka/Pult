@@ -1,4 +1,4 @@
-import { locale, tr } from '../i18n'
+import { locale, tr, type MessageKey } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { defaults, hex, parseAppearance } from './appearance'
 import type { Appearance } from './appearance'
@@ -12,15 +12,22 @@ export const fonts = {
   serif: { name: "Serif", family: 'Georgia, "Times New Roman", serif' },
   mono: { name: "Monospace", family: 'Consolas, Menlo, monospace' },
 } as const
-export type Base  = 'standard' | 'codex' | 'claude' | 'omarchy' | 'lucid' | 'text' | 'graphite' | 'sand' | 'harbor'
+type Family = 'omarchy' | 'lucid' | 'text'
+export type Base = 'standard' | 'codex' | 'claude' | Family | 'graphite' | 'sand' | 'harbor' |
+  'lucid-lagoon' | 'lucid-dusk' | 'lucid-frost' | 'text-mint' | 'text-violet' | 'text-ivory'
 export type Color = keyof typeof colors
 export type Theme = Record<Color, string> & {
   look?: Partial<Appearance>, name: string, base: Base, font: keyof typeof fonts, size: number, width: number, radius: number, bubbleRadius: number,
 }
 export type SavedTheme = Theme & { id: string, media?: string, file?: Blob }
-export type Library = { active: string, custom: SavedTheme[], accents?: Partial<Record<Base, string>> }
+type Preset = SavedTheme & { id: Base }
+export type Library = {
+  active: string, custom: SavedTheme[], accents?: Partial<Record<Base, string>>,
+  backgrounds?: Partial<Record<Base, { color: string, linked: boolean }>>,
+  variants?: Partial<Record<Family, Base>>,
+}
 
-export const presets: SavedTheme[] = [
+export const mainPresets: Preset[] = [
   { id: 'standard', get name() { return tr("Standard") }, base: 'standard', surface: '#18191b', side: '#111214', editor: '#25272a',
     bubble: '#2c3033', accent: '#70dfaf', font: 'system', size: 15, width: 780, radius: 26, bubbleRadius: 21 },
   { id: 'codex', name: 'Codex', base: 'codex', surface: '#181819', side: '#161617', editor: '#343435',
@@ -39,6 +46,10 @@ export const presets: SavedTheme[] = [
     bubble: '#262638', accent: '#ffcb77', font: 'mono', size: 15, width: 860, radius: 0, bubbleRadius: 0,
     look: { uiFont: 'mono', frame: 'terminal', edge: 0, effect: 'glow', rule: '#726c64', links: '#83d2e0',
       prompt: '#ffcb77', reply: '#d8d6cb', heading: '#99cba3', code: '#cba9ff' } },
+]
+
+const omarchy = mainPresets[3]!, lucid = mainPresets[4]!, terminal = mainPresets[5]!
+const panels: Preset[] = [
   { id: 'graphite', get name() { return tr("Graphite") }, base: 'graphite', surface: '#0d0e10', side: '#0b0c0f', editor: '#1b1d21',
     bubble: '#242933', accent: '#9ebee9', font: 'mono', size: 15, width: 840, radius: 13, bubbleRadius: 10,
     look: { wallpaper: 'weave', uiFont: 'mono', frame: 'tiled', edge: 18, veil: 50, rule: '#525762',
@@ -53,8 +64,34 @@ export const presets: SavedTheme[] = [
       reply: '#daebf2', heading: '#8bbefa', links: '#8bbefa', effect: 'glow' } },
 ]
 
-// Standard, Codex and Claude Code keep their original palettes.
-export const accentPresets = presets.slice(3)
+function variant(parent: Preset, id: Base, name: MessageKey, palette: Record<Color, string>, look: Partial<Appearance>): Preset {
+  return { ...parent, id, base: id, get name() { return tr(name) }, ...palette, look: { ...parent.look, ...look } }
+}
+
+export const families: { id: Family, original: MessageKey, options: Preset[] }[] = [
+  { id: 'omarchy', original: 'Pixels', options: [omarchy, ...panels] },
+  { id: 'lucid', original: 'Olive', options: [
+    lucid,
+    variant(lucid, 'lucid-lagoon', 'Lagoon', { surface: '#091925', side: '#0b202e', editor: '#183644', bubble: '#234454', accent: '#62e3ea' },
+      { wallpaper: 'peaks', veil: 69, bend: 56 }),
+    variant(lucid, 'lucid-dusk', 'Dusk', { surface: '#211421', side: '#271825', editor: '#382336', bubble: '#51304a', accent: '#ffa3be' },
+      { veil: 54, blur: 22 }),
+    variant(lucid, 'lucid-frost', 'Frost', { surface: '#eaf2fe', side: '#e2eafa', editor: '#f4f8ff', bubble: '#cdddf9', accent: '#416ac1' },
+      { wallpaper: 'peaks', veil: 75, fieldOpacity: 68, sidebarOpacity: 82 }),
+  ] },
+  { id: 'text', original: 'Amber', options: [
+    terminal,
+    variant(terminal, 'text-mint', 'Mint', { surface: '#0a1712', side: '#08120f', editor: '#0d1d18', bubble: '#153629', accent: '#67f5ad' },
+      { rule: '#395f4e', prompt: '#67f5ad', reply: '#c3e6cf', heading: '#aeffba', links: '#85dfde', code: '#f4da93' }),
+    variant(terminal, 'text-violet', 'Violet', { surface: '#181425', side: '#120f1b', editor: '#211c32', bubble: '#32294c', accent: '#c19bff' },
+      { rule: '#5d5077', prompt: '#c19bff', reply: '#e7dcfa', heading: '#ffacdf', links: '#a5dcff', code: '#ffbf93' }),
+    variant(terminal, 'text-ivory', 'Ivory', { surface: '#faf5e8', side: '#eee8d8', editor: '#fffaf0', bubble: '#e9dfcb', accent: '#9b4126' },
+      { rule: '#b5a68d', prompt: '#9b4126', reply: '#35291c', heading: '#652e16', links: '#295c71', code: '#416244' }),
+  ] },
+]
+export const accentPresets = families.flatMap(f => f.options)
+export const presets = [...mainPresets.slice(0, 3), ...accentPresets]
+export const familyOf = (id: string) => families.find(f => f.options.some(t => t.id === id))
 
 export { hex }
 const key = 'pult-themes-v1'
@@ -90,8 +127,25 @@ export function exportTheme(theme: Theme) {
 export function resolveTheme(library: Library, id = library.active) {
   const preset = presets.find(t => t.id === id)
   if (!preset) return library.custom.find(t => t.id === id) ?? presets[0]!
-  const accent = library.accents?.[preset.base]
-  return accent && accentPresets.includes(preset) ? { ...preset, accent } : preset
+  if (!accentPresets.includes(preset)) return preset
+  const accent = library.accents?.[preset.id] ?? preset.accent
+  const background = library.backgrounds?.[preset.id]
+  const tint = background?.linked === false ? background.color : accent
+  // Always start from the original palette so repeated edits never compound.
+  const distance = Math.max(...[1, 3, 5].map(i =>
+    Math.abs(parseInt(tint.slice(i, i + 2), 16) - parseInt(preset.accent.slice(i, i + 2), 16))))
+  const tone = (color: string) => mix(color, tint, Math.min(.12, distance / 1000))
+  const surface = tone(preset.surface), bubble = tone(preset.bubble)
+  const look = { ...preset.look }
+  if (look.wallpaper) {
+    look.tint = background?.color ?? accent
+    look.matchAccent = background?.linked ?? true
+  }
+  if (look.heading === preset.accent) look.heading = readable(accent, surface)
+  if (look.prompt === preset.accent) look.prompt = readable(accent, bubble)
+  if (look.rule) look.rule = tone(look.rule)
+  if (look.codeBg) look.codeBg = tone(look.codeBg)
+  return { ...preset, accent, surface, side: tone(preset.side), editor: tone(preset.editor), bubble, look }
 }
 
 export function loadThemes(): Library {
@@ -102,10 +156,22 @@ export function loadThemes(): Library {
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (Array.isArray(data?.custom)) {
       for (const preset of accentPresets) {
+        const bg = data.backgrounds?.[preset.id]
+        if (typeof bg?.color === 'string' && hex.test(bg.color) && typeof bg.linked === 'boolean') {
+          library.backgrounds ??= {}
+          library.backgrounds[preset.id] = { color: bg.color, linked: bg.linked }
+        }
         const accent = data.accents?.[preset.base]
         if (typeof accent === 'string' && hex.test(accent)) {
           library.accents ??= {}
           library.accents[preset.base] = accent
+        }
+      }
+      for (const family of families) {
+        const id = data.variants?.[family.id]
+        if (family.options.some(t => t.id === id)) {
+          library.variants ??= {}
+          library.variants[family.id] = id
         }
       }
       for (const item of data.custom) {
@@ -117,6 +183,8 @@ export function loadThemes(): Library {
         } catch { /* A damaged entry must not hide valid themes. */ }
       }
       library.active = resolveTheme(library, data.active).id
+      const current = familyOf(library.active)
+      if (current) library.variants = { ...library.variants, [current.id]: library.active as Base }
     }
   } catch { /* Use the last built-in theme when storage is unavailable. */ }
   return library
@@ -141,7 +209,7 @@ function luminance(color: string) {
 }
 export const foreground = (bg: string) => luminance(bg) > .179 ? '#000000' : '#ffffff'
 
-function mix(a: string, b: string, weight: number) {
+export function mix(a: string, b: string, weight: number) {
   return '#' + [1, 3, 5].map(i => {
     const start = parseInt(a.slice(i, i + 2), 16)
     const end = parseInt(b.slice(i, i + 2), 16)

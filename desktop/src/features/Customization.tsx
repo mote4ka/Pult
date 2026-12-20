@@ -1,16 +1,17 @@
 import { statusText, tr } from '../i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { accentPresets, colors, exportTheme, fonts, foreground, hex, importTheme, parseTheme, presets, resolveTheme, uniqueName } from '../state/themes'
+import { accentPresets, colors, exportTheme, familyOf, fonts, foreground, hex, importTheme, mainPresets, parseTheme, presets, resolveTheme, uniqueName } from '../state/themes'
 import { Glass } from './Glass'
 import { Letters } from './Lettering'
 import { Wallpaper } from './Wallpaper'
 import { tabs, ThemeControls } from './ThemeControls'
 import type { Tab } from './ThemeControls'
 import { discardMedia, inspectMedia, storeMedia } from '../state/themeMedia'
-import { defaults, wallpaperUrl } from '../state/appearance'
-import type { Color, Library, SavedTheme, Theme, Themes } from '../state/themes'
+import { defaults } from '../state/appearance'
+import { wallpaperUrl } from '../state/wallpaper'
+import type { Base, Color, Library, SavedTheme, Theme, Themes } from '../state/themes'
 
 function hexValue(input: string) {
   const next = input.startsWith('#') ? input : '#' + input
@@ -30,28 +31,34 @@ function ColorControl({ name, label, value, raw, update, blur }: {
   </div>
 }
 
-function PresetAccent({ value, original, change, pending }: {
-  value: string, original: string, change: (accent: string) => void, pending: boolean,
+function PresetColor({ name, value, original, change, children, disabled }: {
+  name: 'accent' | 'surface', value: string, original: string, change: (color: string) => void,
+  children?: React.ReactNode, disabled?: boolean,
 }) {
   const [raw, setRaw] = useState<string>()
-  return <fieldset className="preset-accent" disabled={pending}>
-    <ColorControl name="accent" label={tr("Accent color")} value={value} raw={raw} blur={() => setRaw(undefined)}
-      update={input => {
-        const next = hexValue(input)
-        setRaw(next ? undefined : input)
-        if (next && next !== value) change(next)
-      }} />
-    <button className="icon" title={tr("Reset accent")} aria-label={tr("Reset accent")}
-      disabled={value === original} onClick={() => { setRaw(undefined); change(original) }}><RotateCcw /></button>
-  </fieldset>
+  const reset = name === 'accent' ? tr("Reset accent") : tr("Reset background color")
+  return <div className="preset-color">
+    <fieldset disabled={disabled}>
+      <ColorControl name={name} label={name === 'accent' ? tr("Accent color") : tr("Background color")}
+        value={value} raw={raw} blur={() => setRaw(undefined)}
+        update={input => {
+          const next = hexValue(input)
+          setRaw(next ? undefined : input)
+          if (next && next !== value) change(next)
+        }} />
+      <button className="icon" title={reset} aria-label={reset}
+        disabled={value === original} onClick={() => { setRaw(undefined); change(original) }}><RotateCcw /></button>
+    </fieldset>
+    {children}
+  </div>
 }
 
 function Thumbnail({ theme: t }: { theme: Theme }) {
   const a = { ...defaults, ...t.look }
-  const image = wallpaperUrl(a.wallpaper)
+  const image = wallpaperUrl(t)
   const tint = t.surface + Math.round(a.veil * 2.55).toString(16).padStart(2, '0')
   return <span aria-hidden="true" className="theme-thumb" style={{
-    background: image ? `linear-gradient(${tint}, ${tint}), url(${image}) center / cover` : t.surface,
+    background: image ? `linear-gradient(${tint}, ${tint}), url("${image}") center / cover` : t.surface,
     color: foreground(t.surface), borderRadius: a.edge,
   }}>
     <span style={{ background: t.side, color: foreground(t.side) }}><i /><i /><i /><i /></span>
@@ -96,6 +103,10 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   const returning = useRef(false)
   const isNew = !library.custom.some(t => t.id === draft.id)
   const preset = accentPresets.find(t => t.id === active.id)
+  const family = familyOf(active.id)
+  const [folded, setFolded] = useState(false)
+  const background = preset && library.backgrounds?.[preset.id]
+  const linked = background?.linked ?? true
   const all = [...presets, ...library.custom]
   const duplicate = all.some(t => t.id !== draft.id && t.name.toLowerCase() === draft.name.trim().toLowerCase())
 
@@ -123,6 +134,16 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       commit({ ...library, ...patch })
       edit(false)
     } catch (e) { setError((e as Error).message) }
+  }
+
+  function choose(id: Base) {
+    const group = familyOf(id)
+    setFolded(false)
+    apply({ active: id, ...(group && { variants: { ...library.variants, [group.id]: id } }) })
+  }
+
+  function setBackground(color: string, linked: boolean) {
+    if (preset) apply({ backgrounds: { ...library.backgrounds, [preset.id]: { color, linked } } })
   }
 
   async function share(t: SavedTheme) {
@@ -182,14 +203,35 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     </div>
     {themes.eco && <p>{tr("Background paused. Glass and text effects are off.")}</p>}
     <div className="theme-presets" role="group" aria-label={tr("Built-in themes")}>
-      {presets.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
-        onClick={() => apply({ active: t.id })}>
-        <Thumbnail theme={resolveTheme(library, t.id)} />
-        <span>{t.name}{t.id === active.id && <Check />}</span>
-      </button>)}
+      {mainPresets.map(t => {
+        const group = familyOf(t.id)
+        const selected = group ? group === family : active.id === t.id
+        const id = group ? library.variants?.[group.id] ?? t.id : t.id
+        return <button key={t.id} disabled={pending} aria-pressed={selected}
+          aria-expanded={group && selected && !folded} aria-controls={group && selected && !folded ? 'theme-variants' : undefined}
+          onClick={() => group && selected ? setFolded(!folded) : choose(id)}>
+          <Thumbnail theme={resolveTheme(library, id)} />
+          <span>{t.name}{group ? <ChevronDown /> : selected && <Check />}</span>
+        </button>
+      })}
     </div>
-    {preset && <PresetAccent key={preset.id} value={active.accent} original={preset.accent} pending={pending}
-      change={accent => apply({ accents: { ...library.accents, [preset.base]: accent === preset.accent ? undefined : accent } })} />}
+    {family && !folded && <div className="theme-presets theme-variants" id="theme-variants" role="group"
+      aria-label={tr("{0} variants", family.options[0]!.name)}>
+      {family.options.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
+        onClick={() => choose(t.id)}>
+        <Thumbnail theme={resolveTheme(library, t.id)} />
+        <span>{t.id === family.id ? tr(family.original) : t.name}{t.id === active.id && <Check />}</span>
+      </button>)}
+    </div>}
+    {preset && <fieldset className="preset-colors" key={preset.id} disabled={pending}>
+      <PresetColor name="accent" value={active.accent} original={preset.accent}
+        change={accent => apply({ accents: { ...library.accents, [preset.id]: accent === preset.accent ? undefined : accent } })} />
+      <PresetColor name="surface" value={background?.linked === false ? background.color : active.accent} original={preset.accent}
+        disabled={linked} change={color => setBackground(color, false)}>
+        <label className="check"><input type="checkbox" role="switch" checked={linked}
+          onChange={e => setBackground(background?.color ?? active.accent, e.target.checked)} />{tr("Match accent")}</label>
+      </PresetColor>
+    </fieldset>}
     <div className="theme-tools">
       <h4>{tr("My themes")}</h4>
       <input hidden ref={picker} type="file" accept=".json,application/json" aria-label={tr("Theme file")} onChange={e => {
@@ -200,7 +242,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       <button className="plain" disabled={pending} onClick={() => picker.current?.click()}><Upload />{tr("Import")}</button>
       <button ref={create} disabled={pending} onClick={() => begin({ ...active, name: tr("My theme") })}><Plus />{tr("Create theme")}</button>
     </div>
-    {!library.custom.length && <p className="theme-intro">{tr("Start with “{0}” and customize the background, glass and reply animations.", active.name)}</p>}
+    {!library.custom.length && <p className="theme-intro">{tr("Create a copy of “{0}” to change fonts, panels and effects.", active.name)}</p>}
     {library.custom.map(t => <div key={t.id} className="theme-row">
       {remove === t.id ? <>
         <span className="min-w-0">{tr('Delete “{0}”?', t.name)}</span>
@@ -235,9 +277,9 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
     name.current?.select()
     name.current?.closest('.editor-body')?.scrollTo?.(0, 0)
   }, [])
-  function reset(t: Theme) {
+  function reset(id: string) {
     setRaw({})
-    change({ ...t, id: value.id, name: value.name })
+    change({ ...resolveTheme({ active: id, custom: [] }), id: value.id, name: value.name })
   }
   function updateColor(key: Color, input: string) {
     const next = hexValue(input)
@@ -256,7 +298,7 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
           <input ref={name} required maxLength={40} value={value.name} onChange={e => change({ ...value, name: e.target.value })} />
         </label>
         <label>{tr("Base theme")}
-          <select value={value.base} onChange={e => reset(presets.find(t => t.id === e.target.value)!)}>
+          <select value={value.base} onChange={e => reset(e.target.value)}>
             {presets.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}
           </select>
         </label>
@@ -267,7 +309,7 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
           {tabs.map(t => <button key={t} type="button" aria-pressed={tab === t} disabled={invalid && tab !== t}
             onClick={() => select(t)}>{tr(t)}</button>)}
         </div>
-        <button type="button" className="plain" title={tr("Restore base theme settings")} aria-label={tr("Reset")} onClick={() => reset(presets.find(t => t.id === value.base)!)}>
+        <button type="button" className="plain" title={tr("Restore base theme settings")} aria-label={tr("Reset")} onClick={() => reset(value.base)}>
           <RotateCcw /></button></div>
       {tab === "Colors" && <div className="theme-colors">
         {(Object.keys(colors) as Color[]).map(k => <ColorControl key={k} name={k} label={tr(colors[k])}
