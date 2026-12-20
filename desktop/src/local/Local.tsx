@@ -1,4 +1,4 @@
-import { Agents } from './Agents'
+import { Agents } from './AgentQueue'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
