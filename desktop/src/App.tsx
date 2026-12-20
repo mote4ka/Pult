@@ -8,7 +8,7 @@ import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
 import { Setup, useLogin } from './features/Setup'
-import { QuotaHistory, Usage, useAccounts } from './features/Usage'
+import { QuotaHistory, Usage } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
@@ -75,8 +75,8 @@ export default function App() {
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
-  const login = useLogin()
-  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
+  const login = useLogin(data?.profiles, settings.masked)
+  const { accounts, now, update, refresh: refreshUsage } = login.usage
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [local, showLocal] = useState(false)

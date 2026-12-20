@@ -697,7 +697,7 @@ describe('Account setup', () => {
     const state = initial()
     const checks = [missing, loggedOut, signedIn]
     mock(state, cmd => {
-      if (cmd === 'inspect_profile') return checks.shift()
+      if (cmd === 'inspect_profile') return { ...checks.shift(), checkedAt: Math.floor(Date.now() / 1000) }
       if (cmd === 'choose_profile') return [state, signedIn]
     })
     render(<App />)
@@ -708,6 +708,7 @@ describe('Account setup', () => {
     await user.click(await screen.findByText('Войти через ChatGPT'))
     expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one' })
     expect(await screen.findByText(/one@example.org/)).toBeDefined()
+    await screen.findByText(/Профиль подтверждён в/)
     await user.click(screen.getByText('Открыть чат'))
     expect(invoke).toHaveBeenCalledWith('choose_profile', {
       choice: { project: 'atlas', profile: 'one', revision: 3, identity: 'demo', version: '1', remember: false },
@@ -724,6 +725,7 @@ describe('Account setup', () => {
     await user.click(await screen.findByText('Войти через ChatGPT'))
     await screen.findByText(/профиль не подтвердил вход/)
     expect(screen.getByText(/Попытка входа CLI/)).toBeDefined()
+    expect(screen.queryByText(/Профиль подтверждён в/)).toBeNull()
     await user.click(screen.getByText(/Не подходит пароль/))
     expect(screen.getByText(/Google, Apple или Microsoft/)).toBeDefined()
     expect(document.querySelector('input[type=password]')).toBeNull()

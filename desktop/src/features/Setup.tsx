@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
-import { recipient, type Status } from './Usage'
+import { recipient, useAccounts, type Status } from './Usage'
 
 function Command({ text }: { text: string }) {
   const [result, setResult] = useState('')
@@ -75,9 +75,23 @@ function VerificationHelp() {
 }
 
 // The browser flow outlives the guide. Navigating away must keep cancellation available.
-export function useLogin() {
-  const [attempt, record] = useState<{ id: string, start: number, end?: number, completed?: boolean }>()
+type Attempt = {
+  id: string, start: number, end?: number, completed?: boolean,
+  check?: { at: number, identity: string },
+}
+
+export function useLogin(profiles: Profile[] | undefined, masked: boolean) {
+  const [attempt, record] = useState<Attempt>()
   const pending = attempt && !attempt.end ? attempt.id : undefined
+  const usage = useAccounts(profiles, masked, pending)
+  const status = attempt && usage.accounts[attempt.id]
+  // Freeze the first post-login result. Routine quota refreshes must never count as a login.
+  useEffect(() => {
+    if (!attempt?.completed || !attempt.end || attempt.check || !status) return
+    const fresh = !status.stale && status.checkedAt >= Math.floor(attempt.end / 1000)
+    const check = { at: Date.now(), identity: fresh && status.ready ? status.identity : '' }
+    record(current => current === attempt ? { ...current, check } : current)
+  }, [attempt, status])
   const [error, setError] = useState<{ id: string, text: string }>()
   async function signIn(project: string, profile: string) {
     if (pending) return
@@ -102,7 +116,7 @@ export function useLogin() {
       setError({ id: pending, text: 'Не удалось остановить вход. Дождитесь окончания попытки.' })
     }
   }
-  return { pending, attempt, error, signIn, stop, clear: () => setError(undefined) }
+  return { usage, pending, attempt, error, signIn, stop, clear: () => setError(undefined) }
 }
 
 interface Props {
@@ -153,6 +167,9 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
           Попытка входа CLI · {new Date(attempt.start).toLocaleTimeString('ru')} · {Math.max(0, Math.round((attempt.end - attempt.start) / 1000))} с
           {attempt.completed ? ' · Команда завершена' : ' · Вход прерван'}
         </small>}
+        {attempt?.check?.identity && attempt.check.identity === status?.identity && <small>
+          Профиль подтверждён в {new Date(attempt.check.at).toLocaleTimeString('ru')} · С учётом проверки {Math.max(0, (attempt.check.at - attempt.start) / 1000).toFixed(1)} с
+        </small>}
         {waiting ? <>
           <h2>Завершите вход в браузере</h2>
           <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
@@ -175,7 +192,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             {retry('Проверить установку')}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>
-            {attempt?.completed && <p className="warning">CLI завершил команду, но профиль не подтвердил вход. Проверьте аккаунт и выполните команду для этого профиля в терминале.</p>}
+            {attempt?.completed && !attempt.check?.identity && <p className="warning">CLI завершил команду, но профиль не подтвердил вход. Проверьте аккаунт и выполните команду для этого профиля в терминале.</p>}
             <PasswordHelp />
             <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>
             {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
