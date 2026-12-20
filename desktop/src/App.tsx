@@ -254,7 +254,7 @@ export default function App() {
       </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
-    {preferences && <Preferences settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

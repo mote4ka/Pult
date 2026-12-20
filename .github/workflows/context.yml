@@ -8,6 +8,8 @@ on:
     paths:
       - 'desktop/src-tauri/src/repository.rs'
       - 'desktop/src-tauri/src/context.rs'
+      - 'desktop/src-tauri/src/recovery.rs'
+      - 'desktop/scripts/test-installed.py'
       - 'desktop/src-tauri/src/tray.rs'
       - 'desktop/src-tauri/examples/**'
       - 'desktop/src/features/Usage.tsx'
@@ -43,6 +45,15 @@ jobs:
         working-directory: desktop
       - name: Check tray actions and record 30 samples
         run: cargo +stable run --locked --example daily --features tauri/custom-protocol --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Check first launch and upgrade in a local macOS test bundle
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          npm run tauri -- build --debug --bundles app
+          contents=src-tauri/target/debug/bundle/macos/Pult.app/Contents
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$contents/Info.plist")
+          python3 scripts/test-installed.py "$contents/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
 
   fedora:
     name: Context / Fedora 44

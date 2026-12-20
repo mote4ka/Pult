@@ -7,12 +7,12 @@ version=$(node -p "require('./desktop/package.json').version")
 cd packages
 shopt -s nullglob
 rpm_files=(*.rpm)
-[[ ${#rpm_files[@]} == 1 && -s Pult.exe && -s "${rpm_files[0]}" ]] || {
-  echo "Expected one RPM and Pult.exe" >&2
+[[ ${#rpm_files[@]} == 1 && -s Pult.exe && -s Pult-Setup.exe && -s "${rpm_files[0]}" ]] || {
+  echo "Expected one RPM, Pult.exe and Pult-Setup.exe" >&2
   exit 1
 }
 sha256sum -c SHA256SUMS
-assets=(Pult.exe "${rpm_files[0]}")
+assets=(Pult.exe Pult-Setup.exe "${rpm_files[0]}")
 
 case "$GITHUB_REF" in
   refs/heads/main)
@@ -56,13 +56,16 @@ size() {
 
 | Платформа | Файл | Размер |
 | :--- | :--- | ---: |
-| Windows x64 | **[Скачать EXE]($download/Pult.exe)** | $(size Pult.exe) МиБ |
+| Windows x64 | **[Установщик]($download/Pult-Setup.exe)** | $(size Pult-Setup.exe) МиБ |
+| Windows x64 | **[EXE без установки]($download/Pult.exe)** | $(size Pult.exe) МиБ |
 | Fedora 44 x86_64 | **[Скачать RPM]($download/$rpm)** | $(size "$rpm") МиБ |
 EOF
   if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
     echo "| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |"
   fi
   cat <<EOF
+
+**Обновление.** В настройках создайте резервную копию и закройте Пульт. На Windows запустите установщик или замените отдельный EXE. При удалении оставьте данные приложения на диске.
 
 **Первый запуск.** Откройте **Аккаунты → Как подключить**. Мастер поможет установить Codex CLI и войти через ChatGPT.
 

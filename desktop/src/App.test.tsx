@@ -40,6 +40,36 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('requires confirmation of the selected backup and keeps the dialog usable on failure', async () => {
+    const user = userEvent.setup()
+    const first = { id: 'one', created: 1710000000000, bytes: 4096 }
+    const second = { id: 'two', created: 1720000000000, bytes: 8192 }
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'list_backups') return [first]
+      if (cmd === 'backup_workspace') return [second, first]
+      if (cmd === 'restore_workspace') throw 'Копия повреждена'
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByLabelText('Настройки'))
+    await user.click(screen.getByText('Резервные копии'))
+    await screen.findByLabelText('Сохранённые копии')
+    await user.click(screen.getByText('Создать копию'))
+    await screen.findByText('Копия сохранена и проверена.')
+    await user.click(screen.getByText('Восстановить…'))
+    await user.selectOptions(screen.getByLabelText('Сохранённые копии'), 'one')
+    expect(screen.queryByText('Заменить базу')).toBeNull()
+    await user.click(screen.getByText('Восстановить…'))
+    await user.click(screen.getByText('Отмена'))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'restore_workspace')).toBe(false)
+    await user.click(screen.getByText('Восстановить…'))
+    await user.click(screen.getByText('Заменить базу'))
+    await screen.findByText('Копия повреждена')
+    expect(invoke).toHaveBeenCalledWith('restore_workspace', { id: 'one', revision: 3 })
+    await user.click(screen.getByText('Готово'))
+    expect(screen.queryByText('Создать копию')).toBeNull()
+  })
+
   it('restores the selected theme independently of the current chat', async () => {
     const user = userEvent.setup()
     const first = render(<App />)

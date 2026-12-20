@@ -2,6 +2,7 @@ mod chat;
 mod context;
 mod domain;
 mod providers;
+mod recovery;
 mod repository;
 mod storage;
 #[cfg(test)]
@@ -30,6 +31,21 @@ async fn worker<T: Send + 'static>(
 #[tauri::command]
 async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
     worker(state, |db| db.workspace()).await
+}
+
+#[tauri::command]
+async fn list_backups(state: State<'_, Store>) -> Result<Vec<recovery::CopyInfo>> {
+    worker(state, |db| db.copies()).await
+}
+
+#[tauri::command]
+async fn backup_workspace(state: State<'_, Store>) -> Result<Vec<recovery::CopyInfo>> {
+    worker(state, |db| db.backup()).await
+}
+
+#[tauri::command]
+async fn restore_workspace(state: State<'_, Store>, id: String, revision: i64) -> Result<()> {
+    worker(state, move |db| db.restore(&id, revision)).await
 }
 
 #[tauri::command]
@@ -84,6 +100,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            list_backups,
+            backup_workspace,
+            restore_workspace,
             tray::connect_tray,
             link_repository,
             repository_status,
