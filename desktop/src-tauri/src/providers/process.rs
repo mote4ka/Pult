@@ -149,10 +149,17 @@ impl Config {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| LOGIN_FAILED)?;
+            .map_err(|_| {
+                Failure(
+                    "Не удалось запустить codex login. Проверьте установку CLI и права запуска.",
+                )
+            })?;
         match tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await {
             Ok(Ok(status)) if status.success() => Ok(()),
-            Ok(_) => Err(LOGIN_FAILED),
+            Ok(Ok(_)) => Err(LOGIN_FAILED),
+            Ok(Err(_)) => Err(Failure(
+                "Не удалось получить результат codex login. Проверьте статус профиля.",
+            )),
             Err(_) => {
                 let _ = child.kill().await;
                 Err(Failure(

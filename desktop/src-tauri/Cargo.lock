@@ -2559,10 +2559,11 @@ dependencies = [
 
 [[package]]
 name = "pult-desktop"
-version = "0.9.1"
+version = "0.9.3"
 dependencies = [
  "chrono",
  "git2",
+ "reqwest",
  "rfd",
  "rusqlite",
  "serde",

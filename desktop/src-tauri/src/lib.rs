@@ -1,6 +1,9 @@
 mod chat;
+pub mod codex_web;
 mod context;
 mod domain;
+mod local_data;
+mod ollama;
 mod providers;
 mod recovery;
 mod repository;
@@ -81,6 +84,28 @@ fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
 }
 
 pub fn run() {
+    let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
+        workspace,
+        list_backups,
+        theme::export_theme,
+        backup_workspace,
+        restore_workspace,
+        codex_web::open_codex_web,
+        local_data::local_document,
+        ollama::ollama_models,
+        ollama::ollama_chat,
+        tray::connect_tray,
+        link_repository,
+        repository_status,
+        approve_context,
+        apply_change,
+        history,
+        inspect_profile,
+        login_profile,
+        choose_profile,
+        send_message,
+        cancel_turn
+    ]);
     tauri::Builder::default()
         .manage(Runtime::default())
         .manage(Approvals::default())
@@ -99,24 +124,17 @@ pub fn run() {
             app.manage(tray::Tray::new(available));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            workspace,
-            list_backups,
-            theme::export_theme,
-            backup_workspace,
-            restore_workspace,
-            tray::connect_tray,
-            link_repository,
-            repository_status,
-            approve_context,
-            apply_change,
-            history,
-            inspect_profile,
-            login_profile,
-            choose_profile,
-            send_message,
-            cancel_turn
-        ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(web) = window.get_webview_window(codex_web::LABEL) {
+                    let _ = web.destroy();
+                }
+            }
+        })
+        .invoke_handler(move |invoke| {
+            // The website must never reach project, account, or chat commands.
+            invoke.message.webview_ref().label() == "main" && commands(invoke)
+        })
         .run(tauri::generate_context!())
         .expect("Pult failed to start");
 }

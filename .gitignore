@@ -40,3 +40,8 @@ desktop.ini
 /desktop/src-tauri/.tauri/
 *.tsbuildinfo
 *.local
+
+# Per-user Xcode state
+xcuserdata/
+*.xcuserstate
+/desktop/Pult.xcodeproj/project.xcworkspace/

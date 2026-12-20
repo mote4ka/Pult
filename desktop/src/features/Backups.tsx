@@ -55,7 +55,7 @@ export function Backups({ pending, setPending, drafts }: {
   }, [])
 
   return <div className="backups">
-    <p>Пульт сохраняет чаты, проекты и список профилей на этом устройстве без шифрования. Входы Codex, черновики и файлы проектов в копию не входят.</p>
+    <p>Пульт сохраняет чаты, проекты, очередь агентов, локальную память и список профилей на этом устройстве без шифрования. Входы Codex, черновики и файлы проектов в копию не входят.</p>
     <button className="plain" disabled={pending || running} onClick={() => void run('backup_workspace')}>Создать копию</button>
     {copies.length > 0 && <>
       <label htmlFor="backup-select">Сохранённые копии</label>
@@ -67,7 +67,7 @@ export function Backups({ pending, setPending, drafts }: {
       }}>
         {copies.map(copy => <option key={copy.id} value={copy.id}>{label(copy)}</option>)}
       </select>
-      {drafts ? <p>Перед восстановлением отправьте или уберите черновики во всех чатах.</p> :
+      {drafts ? <p>Перед восстановлением сохраните черновики, очистите поля ввода и выйдите из раздела «Ollama и агенты».</p> :
         review && chosen ? <>
           <p>Заменить текущую базу копией от {label(chosen)}? Пульт сначала сохранит текущую базу, затем перезагрузит окно. Следующее сообщение начнёт новую сессию Codex.</p>
           <div className="flex items-center justify-end gap-2">

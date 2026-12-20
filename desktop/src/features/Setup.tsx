@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
-import type { Profile } from '../ipc/workspace'
+import { ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal, MessageSquare, Plus } from 'lucide-react'
+import { available } from '../state/workspace'
+import type { Profile, Project } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
-import { recipient, type Status } from './Usage'
+import { recipient, Usage, useAccounts, type Status } from './Usage'
 
 function Command({ text }: { text: string }) {
   const [result, setResult] = useState('')
@@ -49,6 +50,24 @@ function Installation({ profile }: { profile: Profile }) {
   </>
 }
 
+export function PasswordHelp() {
+  return <details>
+    <summary>Не подходит пароль или вход завис</summary>
+    <p>«Operation timed out» означает, что истекло время ожидания. Откройте сайт в обычном браузере и начните вход заново тем же способом, которым регистрировались. Если при регистрации выбрали Google, Apple или Microsoft, используйте ту же кнопку.</p>
+    <p>Если это повторяется и в браузере, проверьте другую сеть и доступность cookies и JavaScript для сайта OpenAI. Сбрасывайте пароль только если забыли его.</p>
+    <p>Пульт не видит пароль и причину отказа на сайте. Не отправляйте пароль, коды или ссылку входа в чат.</p>
+  </details>
+}
+
+function Elapsed({ start }: { start: number }) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <small>С начала попытки прошло {Math.max(0, Math.floor((now - start) / 1000))} с. Проверка CLI до открытия браузера занимает дополнительное время.</small>
+}
+
 function VerificationHelp() {
   return <details>
     <summary>OpenAI просит номер телефона</summary>
@@ -58,19 +77,37 @@ function VerificationHelp() {
 }
 
 // The browser flow outlives the guide. Navigating away must keep cancellation available.
-export function useLogin() {
-  const [pending, setPending] = useState<string>()
+type Attempt = {
+  id: string, start: number, end?: number, completed?: boolean,
+  check?: { at: number, identity: string },
+}
+
+export function useLogin(profiles: Profile[] | undefined, masked: boolean) {
+  const [attempt, record] = useState<Attempt>()
+  const pending = attempt && !attempt.end ? attempt.id : undefined
+  const usage = useAccounts(profiles, masked, pending)
+  const status = attempt && usage.accounts[attempt.id]
+  // Freeze the first post-login result. Routine quota refreshes must never count as a login.
+  useEffect(() => {
+    if (!attempt?.completed || !attempt.end || attempt.check || !status) return
+    const fresh = !status.stale && status.checkedAt >= Math.floor(attempt.end / 1000)
+    const check = { at: Date.now(), identity: fresh && status.ready ? status.identity : '' }
+    record(current => current === attempt ? { ...current, check } : current)
+  }, [attempt, status])
   const [error, setError] = useState<{ id: string, text: string }>()
   async function signIn(project: string, profile: string) {
     if (pending) return
-    setPending(profile)
+    const start = Date.now()
+    record({ id: profile, start })
+    let completed = false
     setError(undefined)
     try {
       await invoke('login_profile', { project, profile })
+      completed = true
     } catch (e) {
       setError({ id: profile, text: typeof e === 'string' ? e : 'Вход не завершён. Используйте команду для терминала.' })
     } finally {
-      setPending(undefined)
+      record({ id: profile, start, end: Date.now(), completed })
     }
   }
   async function stop() {
@@ -81,7 +118,7 @@ export function useLogin() {
       setError({ id: pending, text: 'Не удалось остановить вход. Дождитесь окончания попытки.' })
     }
   }
-  return { pending, error, signIn, stop, clear: () => setError(undefined) }
+  return { usage, pending, attempt, error, signIn, stop, clear: () => setError(undefined) }
 }
 
 interface Props {
@@ -93,7 +130,6 @@ interface Props {
   project: string
   login: ReturnType<typeof useLogin>
   choose: (profile: string) => void
-  close: () => void
   refresh: () => void
   enable: () => void
   access: () => void
@@ -101,8 +137,9 @@ interface Props {
 }
 
 export function Setup({ profiles, profile, status, allowed, busy, project, login,
-  choose, close, refresh, enable, access, chat }: Props) {
+  choose, refresh, enable, access, chat }: Props) {
   const waiting = login.pending === profile.id
+  const attempt = login.attempt?.id === profile.id ? login.attempt : undefined
   const problem = login.error?.id === profile.id && login.error.text
   const [checked, setChecked] = useState(false)
   const step = status?.ready ? 3 : waiting || status?.login || status?.version ? 2 : 1
@@ -110,15 +147,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
   const retry = (title: string) => <button className="primary" disabled={locked}
     onClick={() => { login.clear(); setChecked(true); refresh() }}><RefreshCw />{title}</button>
 
-  return <section className="setup" aria-label="Подключение аккаунта">
-    <div className="setup-bar">
-      <button className="plain" disabled={busy} onClick={close}><ArrowLeft />Все профили</button>
-      <label>Профиль
-        <select value={profile.id} disabled={busy} onChange={e => choose(e.target.value)}>
-          {profiles.map(p => <option value={p.id} key={p.id}>{p.name} · ChatGPT{p.enabled ? '' : ' · выключен'}</option>)}
-        </select>
-      </label>
-    </div>
+  return <>
     <div className="setup-card">
       <ol aria-label="Шаги подключения">
         {['Установка', 'Вход', 'Чат'].map((title, index) =>
@@ -127,11 +156,27 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
           </li>)}
       </ol>
       <div className="setup-body">
-        <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
+        <div className="setup-service">
+          <Avatar />
+          <label>Профиль
+            <select value={profile.id} disabled={busy} onChange={e => choose(e.target.value)}>
+              {profiles.map(p => <option value={p.id} key={p.id}>ChatGPT · {p.name}{p.enabled ? '' : ' · выключен'}</option>)}
+            </select>
+          </label>
+        </div>
+        {problem && <p className="warning" role="alert">{problem}</p>}
+        {attempt?.end && <small>
+          Попытка входа CLI · {new Date(attempt.start).toLocaleTimeString('ru')} · {Math.max(0, Math.round((attempt.end - attempt.start) / 1000))} с
+          {attempt.completed ? ' · Команда завершена' : ' · Вход прерван'}
+        </small>}
+        {attempt?.check?.identity && attempt.check.identity === status?.identity && <small>
+          Профиль подтверждён в {new Date(attempt.check.at).toLocaleTimeString('ru')} · С учётом проверки {Math.max(0, (attempt.check.at - attempt.start) / 1000).toFixed(1)} с
+        </small>}
         {waiting ? <>
           <h2>Завершите вход в браузере</h2>
           <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
-          {problem && <p className="warning" role="alert">{problem}</p>}
+          {attempt && <Elapsed start={attempt.start} />}
+          <PasswordHelp />
           <button onClick={login.stop}>Остановить вход</button>
           <VerificationHelp />
         </> : !profile.enabled ? <>
@@ -149,9 +194,10 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             {retry('Проверить установку')}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>
-            <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>
+            {attempt?.completed && !attempt.check?.identity && <p className="warning">CLI завершил команду, но профиль не подтвердил вход. Проверьте аккаунт и выполните команду для этого профиля в терминале.</p>}
+            <PasswordHelp />
+            <p>В браузере выберите нужный аккаунт или введите почту и пароль от ChatGPT на сайте OpenAI. Если потребуется, подтвердите вход. Затем вернитесь в Пульт.</p>
             {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
-            {problem && <p className="warning" role="alert">{problem}</p>}
             {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>Вернуться к текущему входу</button>}
             <div className="setup-actions">
               <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />Войти через ChatGPT</button>
@@ -170,12 +216,82 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             <button className="primary" disabled={locked} onClick={chat}>Открыть чат <ArrowRight /></button>
           </> : <>
             <h2>{status.identity ? 'Вход выполнен, чат недоступен' : 'Не удалось проверить профиль'}</h2>
-            {status.user && <p>{recipient(status)}</p>}
-            <p role="status">{status.reason || 'Проверьте интернет и версию клиента.'}</p>
+            <Usage status={status} />
+            {!status.reason && <p role="status">Проверьте интернет и версию клиента.</p>}
             {retry('Проверить снова')}
           </>}
       </div>
     </div>
     <p className="setup-foot"><SquareTerminal />Для другого аккаунта выберите «Все профили» → «Добавить профиль».</p>
+  </>
+}
+
+// Keep the local profile picker in the trusted main window. The Web window
+// only receives its fixed start address and never participates in CLI login.
+export function ChatAccess({ project, profiles, selected, login, locked, choose, configure, add, details, chat, blank }: {
+  project: Project, profiles: Profile[], selected: Profile | undefined, login: ReturnType<typeof useLogin>,
+  locked: boolean, choose: (id: string) => void, configure: () => void, add: () => void,
+  details: () => void, chat: () => Promise<void>, blank: boolean,
+}) {
+  const options = profiles.filter(p => available(project, p))
+  const profile = options.find(p => p.id === selected?.id)
+  const status = profile && login.usage.accounts[profile.id]
+  const attempt = login.attempt
+  const resume = useRef(false)
+
+  // A single explicit login can open an empty conversation once. Leaving
+  // this view, switching profiles or seeing a failed probe cancels the intent.
+  useEffect(() => {
+    if (!resume.current) return
+    if (!profile || locked || !blank || attempt?.id !== profile.id || (attempt.end && !attempt.completed)) {
+      resume.current = false
+      return
+    }
+    if (!attempt.check) return
+    resume.current = false
+    if (attempt.check.identity && status?.ready && attempt.check.identity === status.identity) void chat()
+  }, [profile, locked, blank, attempt, status, chat])
+
+  const disabled = locked || !!login.pending
+  return <section className="chat-access" aria-label="Внутренний чат Пульта">
+    <div className="access-head">
+      <h2><MessageSquare />Внутренний чат Пульта</h2>
+      <button className="plain" disabled={disabled} onClick={add}><Plus />Добавить профиль</button>
+    </div>
+    {options.length > 0 && <label>Профиль чата
+      <select value={profile?.id ?? ''} disabled={disabled} onChange={e => choose(e.target.value)}>
+        {!profile && <option value="" disabled>Выберите профиль</option>}
+        {options.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </label>}
+    {login.error && login.error.id === profile?.id && <p className="warning" role="alert">{login.error.text}</p>}
+    {login.pending ? <>
+      <p role="status">Завершите вход на сайте OpenAI в браузере. Пульт проверит аккаунт и доступный лимит.</p>
+      <div className="setup-actions">
+        <button disabled={locked} onClick={() => { resume.current = false; void login.stop() }}>Остановить вход</button>
+        <button className="plain" disabled={locked} onClick={configure}>Помощь со входом</button>
+      </div>
+    </> : !profile ? <>
+      <p>Выберите включённый профиль с доступом к проекту или создайте новый.</p>
+      <button disabled={locked} onClick={configure}>Настроить профиль</button>
+    </> : !status ? <p role="status">Проверяем вход и лимиты…</p>
+      : status.missingCli ? <>
+        <p>Для чата с проектами и агентами один раз установите Codex CLI и войдите через ChatGPT.</p>
+        <button disabled={locked} onClick={details}>Как подключить чат <ArrowRight /></button>
+      </> : status.login ? <>
+        <p>Введите почту и пароль от ChatGPT на сайте OpenAI в браузере. Вход в Codex Web действует отдельно.</p>
+        {attempt?.id === profile.id && attempt.completed && <p role="alert" className="warning">Профиль пока не подтверждён. Проверьте вход в настройках.</p>}
+        <div className="setup-actions">
+          <button className="primary" disabled={locked} onClick={() => {
+            resume.current = blank
+            void login.signIn(project.id, profile.id)
+          }}><ExternalLink />{blank ? 'Войти и открыть чат' : 'Войти через ChatGPT'}</button>
+          <button className="plain" disabled={locked} onClick={details}>Настройки входа</button>
+        </div>
+      </> : <>
+        <Usage status={status} />
+        {status.ready ? <button className="primary" disabled={locked} onClick={() => void chat()}>Открыть чат <ArrowRight /></button>
+          : <button disabled={locked} onClick={() => login.usage.refresh(profile.id)}><RefreshCw />Проверить снова</button>}
+      </>}
   </section>
 }

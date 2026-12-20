@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мясное прокси · Подписки</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1060px;padding:4vw;background:#f6f5f0;color:#242821;font:16px/1.5 system-ui,sans-serif}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:22px;border-bottom:1px solid #d5d8ce}header b{font-size:20px;letter-spacing:-.7px}b i{color:#e75532}
+h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.05em;line-height:1.1;margin:40px 0 14px}h2{font-size:20px;margin:0 0 12px}
+main{display:grid;grid-template-columns:1.6fr 1fr;gap:24px;align-items:start;margin-top:30px}
+article,aside{background:white;border:1px solid #dedfd7;border-radius:20px;padding:24px;overflow-wrap:anywhere}
+article{margin-bottom:14px}aside.auth{max-width:460px;margin:6vh auto}aside h1{font-size:32px;margin:12px 0 20px}
+span{background:#e2f5da;color:#295526;padding:4px 12px;border-radius:18px;font-weight:600}
+input,button{font:inherit;border:0;border-radius:10px;padding:11px 15px}
+input{display:block;width:100%;margin-top:5px;border:1px solid #c9cfc5;background:#fbfcfa}
+button{color:white;background:#234636;cursor:pointer;font-weight:600}button:hover{opacity:.82}
+a,button.link{color:#275642;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+button.link{background:none;padding:0}button.danger,.errorlist{color:#a53621}small,.helptext,label,summary{font-size:14px;color:#586259}
+summary{cursor:pointer}footer{margin-top:18px}ul{padding-left:20px}p{margin:14px 0}
+@media(max-width:740px){main{grid-template-columns:1fr}aside{grid-row:1}article,aside{padding:18px}}
+</style>
+<header><b><i>◈</i> Мясное прокси</b>
+{% if panel %}<form class="row" method="post" action="/logout/">{% csrf_token %}{{ user.username }} <a href="/draft/">Макет Пульта</a> <button class="link">Выйти</button></form>{% else %}<small>Локальная панель</small>{% endif %}</header>
+{% if panel %}
+<h1>Мои подписки</h1>
+<p>Тарифы и даты вводятся вручную. Для сверки изменений на другом устройстве <a href="/">обнови список</a>.</p>
+<main><section>
+{% for item in cards %}
+<article>
+<div class="row"><small>{{ item.provider }}</small><span>{{ item.plan }}</span></div>
+<h2>{{ item.alias }}</h2>
+Продление · {{ item.renewal|date:"d.m.Y"|default:"дата не указана" }}<br>
+<small>Лимиты неизвестны · Нет связи с провайдером</small>
+<footer><a href="/edit/{{ item.pk }}/">Изменить</a>
+<details><summary>Удалить</summary><form method="post" action="/remove/{{ item.pk }}/">{% csrf_token %}
+<input type="hidden" name="revision" value="{{ item.revision }}">
+<p>Убрать запись из списка? Подписка останется активной у сервиса.</p>
+<button class="link danger">Да, убрать запись</button></form></details></footer>
+</article>
+{% empty %}
+<article><h2>Начни с первого профиля</h2>Например, добавь ChatGPT Plus под именем «Работа». Для второго Plus выбери другое имя, например «Личный».</article>
+{% endfor %}
+</section>
+<aside>
+<h2>{% if card %}Изменить профиль{% else %}Добавить подписку{% endif %}</h2>
+<small>Используй псевдонимы. Пароли и ключи сервисов здесь не нужны.</small>
+<datalist id="services"><option value="ChatGPT"><option value="Claude"><option value="Kimi"><option value="Qwen"></datalist>
+<form method="post">{% csrf_token %}{{ form.as_p }}
+{% if card %}<input type="hidden" name="revision" value="{{ card.revision }}">{% endif %}
+<footer><button>Сохранить</button>{% if card %}<a href="/">Отмена</a>{% endif %}</footer>
+</form></aside></main>
+{% else %}
+<aside class="auth"><small>ПРОФИЛЬ ПРИЛОЖЕНИЯ</small>
+<h1>{% if signup %}Регистрация{% else %}Вход{% endif %}</h1>
+<p>Используй отдельный пароль для этой панели. Данные хранятся на компьютере с сервером.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}
+<footer>{% if signup %}<button>Создать профиль</button><a href="/login/">Войти</a>{% else %}<button>Войти</button><a href="/signup/">Регистрация</a>{% endif %}</footer></form></aside>
+{% endif %}
+</html>

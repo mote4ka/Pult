@@ -297,6 +297,7 @@ impl Store {
         if version < 5 {
             tx.execute_batch(include_str!("../migrations/005_context.sql"))?;
         }
+        tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.commit()?;
         Ok(db)
     }

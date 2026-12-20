@@ -1,0 +1,16 @@
+.local { max-width: 800px; margin: 20px auto; display: grid; gap: 18px; overflow-wrap: anywhere; }
+.local h1, .local-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.local h1 { font-size: 21px; }
+.local h2 { font-size: 16px; }
+.local-row > .plain:last-child { margin-left: auto; }
+.local-card { padding: clamp(14px, 2vw, 22px); border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); display: grid; gap: 14px; min-width: 0; }
+.local > *, .local-card > * { min-width: 0; }
+.local select, .local textarea, .local input { background: var(--surface); border-color: var(--edge); }
+.local textarea { min-height: 84px; }
+.local-text { white-space: pre-wrap; }
+.local strong, .local button[aria-pressed=true] { color: var(--mint); }
+.local summary { cursor: pointer; }
+.local code { color: var(--mint); }
+.local input[type=checkbox] { width: auto; margin: 0 7px 0 0; display: inline-block; accent-color: var(--mint); }
+.local details[open] summary { margin-bottom: 12px; }
+.local .local-text { max-height: 360px; overflow: auto; }

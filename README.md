@@ -6,6 +6,14 @@
 
 ![Пульт в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
 
+## Ветка 0.9.3 для Mac и тестирования
+
+- [Открыть проект в Xcode](desktop/README.md#пульт-в-xcode) и устанавливать новые Mac-беты через **Pult Update → ⌘B**.
+- Для Apple Silicon откройте [выпуски macOS](https://github.com/mote4ka/Pult/releases) и следуйте [инструкции обновления](desktop/README.md#обновление-на-mac-с-apple-silicon). Выпуск Mac помечен как предварительный. Ссылка Latest ведёт на сборку основной ветки для Windows и Fedora.
+- Для чата в Пульте откройте **Codex Web → Внутренний чат Пульта** и выберите профиль. [Вход через ChatGPT](desktop/README.md#внутренний-чат-через-chatgpt).
+- Для облачной задачи выберите **Codex Web → Открыть в браузере**. На Mac с Chrome есть отдельное окно **В окне Chrome**. Если встроенное окно показывает `Operation timed out`, вернитесь в Пульт и откройте сайт через браузер. Профиль CLI подключается отдельно.
+- Раздел **Ollama и агенты** работает с установленными локальными моделями. [Руководство по локальным задачам](desktop/README.md#ollama-и-агенты).
+
 ## Установка на Windows и Fedora
 
 1. Откройте [последнюю сборку](https://github.com/mote4ka/Pult/releases/latest). Для Windows x64 выберите **Установщик** (`Pult-Setup.exe`) или **EXE без установки** (`Pult.exe`). Для Fedora 44 x86_64 нажмите **Скачать RPM** и разверните «Установка на Fedora». В описании выпуска также есть ссылка на контрольные суммы.
@@ -79,7 +87,7 @@
 | :---: | :---: | :---: |
 | [![Графитовая тема с зелёным акцентом](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Тёмная тема Codex](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Тёплая тёмная тема в стиле Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
 
-Во всех темах за ответы отвечает Codex CLI. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
+В настройках можно выбрать одну из трёх встроенных тем или создать свою. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
 
 ## Аккаунты, лимиты и данные
 
@@ -92,14 +100,19 @@
 
 ## Запуск из исходников
 
-Для разработки нужны Node.js 22.13+ из ветки 22, стабильный Rust и [системные зависимости Tauri 2](https://v2.tauri.app/start/prerequisites/). Для общения с моделью установите Codex CLI отдельно.
+Для версии с агентами установите [Git](https://git-scm.com/downloads), [Node.js](https://nodejs.org/) версии 22.13 или новее из ветки 22, [Rust](https://rustup.rs/) и [зависимости Tauri 2 для вашей системы](https://v2.tauri.app/start/prerequisites/). Для локального чата установите и запустите [Ollama](https://ollama.com/download). Вход в ChatGPT для него не требуется.
+
+Откройте новый терминал в папке, куда хотите скачать проект, и выполните команды по очереди
 
 ```sh
-git clone https://github.com/mote4ka/Pult.git
-cd Pult/desktop
+git clone --branch feature/subscription-hub --single-branch https://github.com/mote4ka/Pult.git Pult-agents
+cd Pult-agents/desktop
 npm ci
+ollama pull qwen2.5:1.5b
 npm run dev
 ```
+
+При первом запуске дождитесь сборки и оставьте терминал открытым. В окне Пульта нажмите **Ollama и агенты → Обновить модели**. Откройте **Локальный чат** или **Очередь агентов**. Для повторного запуска выполните `npm run dev` в папке `Pult-agents/desktop`. [Настройка моделей и общей памяти](desktop/README.md#ollama-и-агенты).
 
 Интерфейс написан на React и TypeScript. Ядро на Rust управляет процессами CLI, проверяет доступ к профилям и хранит историю в SQLite. Следующие команды выполняются из `desktop/`.
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
-  Folder, FolderOpen, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+  Cpu, Folder, FolderOpen, Globe, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { Popup } from './Popup'
 import mark from '../../mark.svg'
 import type { Accounts } from './Usage'
@@ -11,6 +11,8 @@ import { available, daysLeft, until, useWorkspace } from '../state/workspace'
 import type { Dialog } from './Dialogs'
 
 type Props = {
+  local: boolean, openLocal: () => void,
+  webActive: boolean, openWeb: () => void,
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
   drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
@@ -20,7 +22,7 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
-export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ local, openLocal, webActive, openWeb, accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const trigger = useRef<HTMLButtonElement>(null)
   const results = useRef<HTMLElement>(null)
@@ -128,7 +130,9 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="plain" onClick={() => { reset(); expand(prev => ({ ...prev, [project.id]: true })); create(project.id) }}>
         <SquarePen />Новый чат<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />Поиск чатов<kbd>{mod} K</kbd></button>
-      <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />Аккаунты<span className="ml-auto">{data.profiles.length}</span></button>
+      <button className="plain" aria-pressed={pool && !local && !webActive} onClick={() => { reset(); showPool() }}><Users />Аккаунты<span className="ml-auto">{data.profiles.length}</span></button>
+      <button className="plain" aria-label="Перейти к Codex Web" aria-pressed={webActive} onClick={() => { reset(); openWeb() }}><Globe />Codex Web</button>
+      <button className="plain" aria-pressed={local} onClick={() => { reset(); openLocal() }}><Cpu />Ollama и агенты</button>
     </div>
     {searching && <div className="side-search">
       <input autoFocus id="chat-search" placeholder="Чат, проект или профиль" onKeyDown={navigate} aria-label="Поиск чатов"

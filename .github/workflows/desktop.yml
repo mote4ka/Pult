@@ -11,6 +11,10 @@ on:
         description: Build only the Apple Silicon demo
         type: boolean
         default: false
+      publish_mac_beta:
+        description: Publish the verified Apple Silicon demo as a pre-release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,9 +76,21 @@ jobs:
             desktop/Pult.exe
             desktop/Pult-Setup.exe
           if-no-files-found: error
+      - name: Open and refocus the native Codex Web window without a login
+        if: runner.os == 'macOS' && inputs.mac_demo
+        timeout-minutes: 4
+        run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example codex_web_smoke
+      - name: Test update safeguards and rollback
+        if: runner.os == 'macOS'
+        run: /bin/bash scripts/test-update-macos.sh
       - name: Build macOS application
         if: runner.os == 'macOS'
-        run: npm run tauri -- build --bundles app
+        run: |
+          if [[ "${{ inputs.mac_demo }}" == "true" ]]; then
+            xcodebuild -project Pult.xcodeproj -scheme Pult -destination 'platform=macOS' build
+          else
+            npm run tauri -- build --bundles app
+          fi
       - name: Verify Apple Silicon application and packaged ZIP
         if: runner.os == 'macOS'
         run: |
@@ -101,6 +117,24 @@ jobs:
           extracted="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
           python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
+      - name: Install Mac demo twice in an isolated folder and verify backup
+        if: runner.os == 'macOS' && inputs.mac_demo
+        run: |
+          set -euo pipefail
+          export PULT_DESKTOP_DATA_DIR="$RUNNER_TEMP/pult-smoke-data"
+          export apps="$RUNNER_TEMP/Apps"
+          mkdir -p "$apps" "$PULT_DESKTOP_DATA_DIR"
+          sed -e 's|/Applications|"$apps"|g' -e '/^open /d' scripts/update-macos.sh > "$RUNNER_TEMP/updater-test.sh"
+          ! grep -qE '/Applications|^open ' "$RUNNER_TEMP/updater-test.sh" || exit 1
+          zip="$PWD/Pult-macOS.zip"
+          digest=$(shasum -a 256 "$zip" | cut -d' ' -f1)
+          version=$(node -p "require('./package.json').version")
+          for attempt in 1 2; do
+            /bin/bash "$RUNNER_TEMP/updater-test.sh" "mac-$version-beta.$GITHUB_RUN_NUMBER" "$digest" "$zip"
+            codesign --verify --deep --strict "$apps/Pult.app"
+          done
+          ditto -x -k "$PULT_DESKTOP_DATA_DIR"/backups/*/Pult.app.zip "$RUNNER_TEMP/restore-test"
+          codesign --verify --deep --strict "$RUNNER_TEMP/restore-test/Pult.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
@@ -109,6 +143,50 @@ jobs:
             desktop/Pult-macOS.zip
             desktop/Pult-macOS.zip.sha256
           if-no-files-found: error
+
+  mac_beta:
+    name: Publish Apple Silicon beta
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.mac_demo && inputs.publish_mac_beta && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Pult-macOS
+          path: packages
+      - name: Publish verified ZIP and updater
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s Pult-macOS.zip
+          sha256sum -c Pult-macOS.zip.sha256
+          cp ../desktop/scripts/update-macos.sh .
+          sha256sum Pult-macOS.zip update-macos.sh | tee SHA256SUMS
+          version=$(jq -er .version ../desktop/package.json)
+          tag="mac-$version-beta.$GITHUB_RUN_NUMBER"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариального заверения Apple.
+          Полностью закройте Пульт (⌘Q). Откройте Терминал в папке с тремя скачанными файлами и выполните
+          \`\`\`sh
+          shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh $tag $(cut -d' ' -f1 SHA256SUMS | head -1) ./Pult-macOS.zip
+          \`\`\`
+          Установщик сохраняет копию прежнего приложения из /Applications и локальной базы, если они есть.
+          При тайм-ауте после пароля выберите «Codex Web» → «Открыть в браузере» или «В окне Chrome». Входы независимы.
+          «Ollama и агенты» работает с уже установленными локальными моделями. Резервные копии доступны в настройках.
+          Для локального чата выберите «Аккаунты» → «Как подключить» → «Codex CLI». Веб-вход и профили CLI независимы.
+          EOF
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Пульт $version · macOS Apple Silicon · Beta $GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md" Pult-macOS.zip update-macos.sh SHA256SUMS
 
   fedora:
     if: ${{ !inputs.mac_demo || startsWith(github.ref, 'refs/tags/v') }}

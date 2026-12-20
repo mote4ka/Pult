@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { CodexReview } from './local/CodexReview'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { useThemes } from './state/themes'
 import { Sidebar, titleOf } from './features/Sidebar'
@@ -6,8 +7,9 @@ import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
-import { Setup, useLogin } from './features/Setup'
-import { QuotaHistory, Usage, useAccounts } from './features/Usage'
+import { AccountWeb, preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
+import { ChatAccess, Setup, useLogin } from './features/Setup'
+import { QuotaHistory, Usage } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
@@ -17,6 +19,8 @@ import { useStreams } from './state/streams'
 import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
+
+const Local = lazy(() => import('./local/Local').then(module => ({ default: module.Local })))
 
 const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('ru', {
   day: 'numeric', month: 'short', year: 'numeric',
@@ -72,18 +76,24 @@ export default function App() {
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
-  const login = useLogin()
-  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
+  const login = useLogin(data?.profiles, settings.masked)
+  const { accounts, now, update, refresh: refreshUsage } = login.usage
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
+  const [local, showLocal] = useState(false)
   const [pool, showPool] = useState(false)
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
+  const [setupMode, setSetupMode] = useState<SetupMode>('cli')
   function setPool(value: boolean) {
+    showLocal(false)
+    setSetupMode('cli')
     setSetupId(null)
     showPool(value)
   }
-  function guide(id: string) {
+  function guide(id: string, mode: SetupMode = 'cli') {
+    showLocal(false)
+    setSetupMode(mode)
     clearError()
     showSearch(false)
     setSetupId(id)
@@ -104,7 +114,7 @@ export default function App() {
     const eligible = data.profiles.filter(p => available(project, p))
     if (!eligible.length || !eligible.every(p => accounts[p.id])) return
     if (eligible.every(p => accounts[p.id]?.missingCli || accounts[p.id]?.login)) {
-      guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
+      guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id, preferredMode())
     } else setSetupId(null)
   }, [data, project, setupId, accounts, busy, dialog, preferences, searching])
   const [composer, resetComposer] = useState(0)
@@ -177,18 +187,31 @@ export default function App() {
 
   const profiles = data.profiles
   const setup = profiles.find(p => p.id === setupId)
-  function quickStart() {
+  function quickStart(mode: SetupMode) {
     const active = profiles.filter(p => project && available(project, p))
     const target = profiles.find(p => p.id === login.pending) ?? active.find(p => accounts[p.id]?.login) ?? active.find(p => accounts[p.id]?.missingCli)
       ?? active[0] ?? profiles[0]
-    if (target) guide(target.id)
+    if (target || mode === 'web') guide(target?.id ?? '', mode)
     else open({ kind: 'newProfile' })
+  }
+  async function openChat() {
+    if (!setup || !project || !available(project, setup) || !accounts[setup.id]?.ready) return
+    const route = routing.resolve(project, profiles)
+    const switching = route.current.id !== setup.id || route.changed
+    if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+      setPool(false)
+      chooseRecipient(setup)
+      return
+    }
+    if (!await routing.choose(project, setup, false)) return
+    if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
+    else setPool(false)
   }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -209,30 +232,32 @@ export default function App() {
       </header>
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
-        allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
-        choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
-        enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
-        access={() => open({ kind: 'access' })}
-        chat={async () => {
-          const route = routing.resolve(project, profiles)
-          const switching = route.current.id !== setup.id || route.changed
-          if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
-            setPool(false)
-            chooseRecipient(setup)
-            return
-          }
-          if (!await routing.choose(project, setup, false)) return
-          if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
-          else setPool(false)
-        }} /> : pool ? <>
+      {local ? <Suspense fallback={<p role="status">Загружаем локальные модели…</p>}><Local key={project.id} project={project.id} review={initial =>
+        <CodexReview key={initial} initial={initial} project={project} profiles={profiles} accounts={accounts}
+          choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
+      } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
+        select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}
+        access={<ChatAccess key={JSON.stringify([project.id, setup?.id, chat?.id])}
+          project={project} profiles={profiles} selected={setup} login={login}
+          locked={busy || !!dialog || preferences || searching} choose={id => guide(id, 'web')}
+          configure={() => quickStart('cli')} add={() => open({ kind: 'newProfile' })}
+          details={() => setup && guide(setup.id)} chat={openChat}
+          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} />}>
+        {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
+          allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
+          choose={guide} refresh={() => refreshUsage(setup.id)}
+          enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
+          access={() => open({ kind: 'access' })}
+          chat={openChat} />}
+      </SetupFrame> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>
           <div className="account-actions">
-            <button disabled={busy} onClick={quickStart}><CircleHelp />Как подключить</button>
+            <button disabled={busy} onClick={() => quickStart(preferredMode())}><CircleHelp />Как подключить</button>
             <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
           </div>
         </div>
+        <AccountWeb locked={busy} />
         {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
         <section aria-label="Профили">
           <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>
@@ -251,7 +276,7 @@ export default function App() {
       </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
-    {preferences && <Preferences themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences themes={themes} drafts={local || routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }
