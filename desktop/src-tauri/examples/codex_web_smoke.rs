@@ -37,6 +37,22 @@ fn main() {
                     }
                 }
                 println!("Native Codex Web window opened and reused");
+                #[cfg(target_os = "macos")]
+                if std::env::var_os("GITHUB_ACTIONS").is_some()
+                    && std::path::Path::new(
+                        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                    )
+                    .is_file()
+                {
+                    if open_codex_web(handle.clone(), Target::Chrome)
+                        .await
+                        .is_err()
+                    {
+                        eprintln!("Chrome launch failed");
+                        std::process::exit(1);
+                    }
+                    println!("Chrome launch request returned without waiting for browser exit");
+                }
                 for _ in 0..120 {
                     if loaded.load(Ordering::Acquire) {
                         println!("Official HTTPS page finished loading without an account");

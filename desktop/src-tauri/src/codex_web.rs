@@ -107,17 +107,43 @@ fn show_web(app: &AppHandle) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn chrome_args() -> [&'static str; 5] {
-    [
-        "-n",
-        "-b",
-        "com.google.Chrome",
-        "--args",
-        "--app=https://chatgpt.com/codex/cloud",
-    ]
+const CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+#[cfg(target_os = "macos")]
+fn chrome_command() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(CHROME);
+    cmd.arg(format!("--app={CLOUD}"));
+    cmd
 }
 
-async fn show_browser(target: Target) -> Result<()> {
+// Chrome itself is long-lived. A running browser must never keep the launch
+// controls disabled. A second process can also hand off to an existing one.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+async fn start_browser_process(
+    mut command: tokio::process::Command,
+    grace: std::time::Duration,
+) -> Result<()> {
+    use std::process::Stdio;
+    const FAILED: Failure = Failure("Не удалось открыть Google Chrome. Нажмите «Открыть в браузере» или проверьте установку Chrome в «Программах».");
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| FAILED)?;
+    match tokio::time::timeout(grace, child.wait()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(_) => Err(FAILED),
+        Err(_) => {
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn show_browser() -> Result<()> {
     use std::process::Stdio;
     use tokio::process::Command;
 
@@ -133,27 +159,16 @@ async fn show_browser(target: Target) -> Result<()> {
     #[cfg(not(any(target_os = "macos", windows)))]
     let mut command = Command::new("xdg-open");
 
-    let error = match target {
-        Target::Browser => {
-            command.arg(CLOUD);
-            BROWSER_FAILED
-        }
-        #[cfg(target_os = "macos")]
-        Target::Chrome => {
-            command.args(chrome_args());
-            Failure("Не удалось открыть Google Chrome. Если он не установлен, нажмите «Открыть в браузере».")
-        }
-        Target::App => return Err(WINDOW_FAILED),
-    };
-    let status = command
+    let launch = command
+        .arg(CLOUD)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .await;
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        _ => Err(error),
+        .status();
+    match tokio::time::timeout(std::time::Duration::from_secs(12), launch).await {
+        Ok(Ok(exit)) if exit.success() => Ok(()),
+        Ok(_) => Err(BROWSER_FAILED),
+        Err(_) => Err(Failure("Браузер не подтвердил запуск. Проверьте его окно или откройте chatgpt.com/codex/cloud вручную.")),
     }
 }
 
@@ -161,7 +176,11 @@ async fn show_browser(target: Target) -> Result<()> {
 pub async fn open_codex_web(app: AppHandle, target: Target) -> Result<()> {
     match target {
         Target::App => show_web(&app),
-        browser => show_browser(browser).await,
+        Target::Browser => show_browser().await,
+        #[cfg(target_os = "macos")]
+        Target::Chrome => {
+            start_browser_process(chrome_command(), std::time::Duration::from_secs(2)).await
+        }
     }
 }
 
@@ -208,20 +227,41 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn chrome_only_receives_the_fixed_cloud_address() {
+        let cmd = chrome_command();
+        assert_eq!(cmd.as_std().get_program(), std::ffi::OsStr::new(CHROME));
         assert_eq!(
-            chrome_args(),
-            [
-                "-n",
-                "-b",
-                "com.google.Chrome",
-                "--args",
-                &format!("--app={CLOUD}")
-            ]
+            cmd.as_std().get_args().collect::<Vec<_>>(),
+            [std::ffi::OsStr::new(
+                "--app=https://chatgpt.com/codex/cloud"
+            )]
         );
         assert!(matches!(
             serde_json::from_str::<Target>(r#""chrome""#),
             Ok(Target::Chrome)
         ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn launcher_does_not_wait_for_browser_exit_and_reports_launch_failures() {
+        use std::time::Duration;
+        use tokio::process::Command;
+        let mut running = Command::new("/bin/sleep");
+        running.arg("3");
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            start_browser_process(running, Duration::from_millis(30)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        for binary in ["/usr/bin/false", "/nonexistent/browser"] {
+            assert!(
+                start_browser_process(Command::new(binary), Duration::from_secs(2))
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[test]

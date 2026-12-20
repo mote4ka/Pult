@@ -80,15 +80,6 @@ jobs:
         if: runner.os == 'macOS' && inputs.mac_demo
         timeout-minutes: 4
         run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example codex_web_smoke
-      - name: Verify standalone Chrome launch on Mac when installed
-        if: runner.os == 'macOS' && inputs.mac_demo
-        run: |
-          if [[ -d "/Applications/Google Chrome.app" ]]; then
-            /usr/bin/open -n -b com.google.Chrome --args --app=https://chatgpt.com/codex/cloud
-            echo "Chrome launch request accepted"
-          else
-            echo "Chrome not installed on this runner"
-          fi
       - name: Test update safeguards and rollback
         if: runner.os == 'macOS'
         run: /bin/bash scripts/test-update-macos.sh
