@@ -28,13 +28,21 @@ case "${0##*/}" in
   sysctl) echo 1 ;;
   pgrep) [[ ${FAIL:-} == running ]] ;;
   curl)
+    if [[ ${!#} == 'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100' ]]; then
+      cat "$MOCK_DIR/releases.json"
+      exit 0
+    fi
+    if [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.10.0-beta.12/Pult-macOS.zip '* ]]; then
+      cp "$MOCK_DIR/fixture file.zip" "${!#}"
+      exit 0
+    fi
     [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.9.3-beta.34/Pult-macOS.zip '* ]]
-    cp 'fixture file.zip' "${!#}" ;;
+    cp "$MOCK_DIR/fixture file.zip" "${!#}" ;;
   ditto)
     dest=${!#}
     if [[ $1 == -x ]]; then
       mkdir -p "$dest/Pult.app/Contents/MacOS"
-      echo 0.9.3 > "$dest/Pult.app/version"
+      echo "${PACKAGE_VERSION:-0.9.3}" > "$dest/Pult.app/version"
       touch "$dest/Pult.app/Contents/MacOS/pult-desktop"
       chmod +x "$dest/Pult.app/Contents/MacOS/pult-desktop"
     else
@@ -93,4 +101,48 @@ echo 0.7.10 > "$app/version"
 /bin/mv "$app" "$sandbox/retired.app"
 /bin/bash fixture.sh "$tag" "$hash"
 [[ $(cat "$app/version") == 0.9.3 ]]
+# The automatic channel must select the highest Mac version/build, not
+# GitHub Latest, a draft, a lexicographically greater tag or an older asset.
+cp "$here/MacRelease.swift" .
+cat > releases.json <<JSON
+[
+  {"tag_name":"v2.0.0-beta.14","draft":false,"assets":[]},
+  {"tag_name":"mac-1.0.0-beta.13","draft":true,"assets":[]},
+  {"tag_name":"mac-0.9.9-beta.99","draft":false,"assets":[]},
+  {"tag_name":"mac-0.10.0-beta.9","draft":false,"assets":[]},
+  {"tag_name":"mac-0.10.0-beta.12","draft":false,"assets":[{"name":"Pult-macOS.zip","state":"uploaded","digest":"sha256:$hash"}]}
+]
+JSON
+if [[ $(uname -s) == Darwin ]]; then
+  xcrun swift MacRelease.swift < releases.json > result
+  [[ $(cat result) == "mac-0.10.0-beta.12 $hash" ]]
+  if sed "s/$hash/invalid/" releases.json | xcrun swift MacRelease.swift >/dev/null 2>&1; then exit 1; fi
+  # Execute the shared scheme against the fixture instead of /Applications.
+  mkdir -p 'test copy/scripts'
+  cp -R "$here/../Pult.xcodeproj" 'test copy/'
+  cp MacRelease.swift 'test copy/scripts/'
+  cp fixture.sh 'test copy/scripts/update-macos.sh'
+  xcodebuild -project 'test copy/Pult.xcodeproj' -scheme 'Pult Update' -destination 'platform=macOS' \
+    -derivedDataPath "$sandbox/DerivedData" MOCK_DIR="$sandbox" PULT_DESKTOP_DATA_DIR="$data" \
+    PACKAGE_VERSION=0.10.0 build
+  [[ $(cat "$app/version") == 0.10.0 ]]
+  echo 0.9.3 > "$app/version"
+else
+  # Linux has no Xcode. Exercise the shell boundary with the same Swift output.
+  printf '#!/bin/bash\ncat >/dev/null\necho "mac-0.10.0-beta.12 %s"\n' "$hash" > bin/xcrun
+  chmod +x bin/xcrun
+fi
+mv opened previous-launch
+/bin/bash fixture.sh --check | grep 'mac-0.10.0-beta.12'
+[[ ! -e opened && $(cat "$app/version") == 0.9.3 ]]
+reject --latest
+echo 0.10.1 > "$app/version"
+PACKAGE_VERSION=0.10.0 reject --latest
+echo 0.9.9 > "$app/version"
+export PACKAGE_VERSION=0.10.0
+/bin/bash fixture.sh --latest
+[[ -f opened && $(cat "$app/version") == 0.10.0 ]]
+mv opened latest-launch
+/bin/bash fixture.sh --latest | grep 'уже установлен'
+[[ ! -e opened ]]
 echo 'macOS updater mock checks passed'

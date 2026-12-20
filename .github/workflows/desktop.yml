@@ -85,7 +85,12 @@ jobs:
         run: /bin/bash scripts/test-update-macos.sh
       - name: Build macOS application
         if: runner.os == 'macOS'
-        run: npm run tauri -- build --bundles app
+        run: |
+          if [[ "${{ inputs.mac_demo }}" == "true" ]]; then
+            xcodebuild -project Pult.xcodeproj -scheme Pult -destination 'platform=macOS' build
+          else
+            npm run tauri -- build --bundles app
+          fi
       - name: Verify Apple Silicon application and packaged ZIP
         if: runner.os == 'macOS'
         run: |

@@ -8,11 +8,29 @@ die() { printf 'Пульт: %s\n' "$*" >&2; exit 1; }
 version=0.9.3
 app=/Applications/Pult.app
 data=${PULT_DESKTOP_DATA_DIR:-"$HOME/Library/Application Support/app.pult.desktop"}
-[[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
-tag=$1
-expected=$2
-[[ $tag =~ ^mac-0\.9\.3-beta\.[0-9]+$ && $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте тег и SHA-256.'
 [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64) == 1 ]] || die 'Нужен Mac с Apple Silicon.'
+latest=false
+if [[ $# == 1 && ( $1 == --latest || $1 == --check ) ]]; then
+  here=$(cd "$(dirname "$0")" && pwd)
+  [[ -f "$here/MacRelease.swift" ]] || die 'Запустите проверку из репозитория Пульта.'
+  info=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --retry 2 \
+    'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100' | \
+    xcrun swift "$here/MacRelease.swift") || die 'Ошибка проверки выпуска. Установка отменена.'
+  read -r tag expected extra <<< "$info"
+  [[ -z $extra && $tag =~ ^mac-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})-beta\.[0-9]{1,12}$ ]] || die 'Некорректный выпуск для Mac.'
+  version=${BASH_REMATCH[1]}
+  latest=true
+else
+  [[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
+  tag=$1
+  expected=$2
+  [[ $tag =~ ^mac-0\.9\.3-beta\.[0-9]+$ ]] || die 'Проверьте тег выпуска.'
+fi
+[[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте SHA-256.'
+if [[ $latest == true ]]; then
+  printf 'Пульт для Mac · %s\n' "$tag"
+  if [[ $1 == --check ]]; then exit 0; fi
+fi
 [[ $data == /* && -w /Applications ]] || die 'Проверьте путь к данным и права записи в «Программы».'
 [[ ! -L "$app" ]] || die 'Путь установки занят символической ссылкой.'
 
@@ -31,10 +49,13 @@ check_closed
 if [[ -e "$app" ]]; then
   check_id "$app"
   old=$(plist "$app" CFBundleShortVersionString)
-  [[ $old =~ ^0\.([0-9]{1,6})\.([0-9]{1,6})$ ]] || die 'Неизвестная версия установленного приложения.'
-  minor=$((10#${BASH_REMATCH[1]}))
-  patch=$((10#${BASH_REMATCH[2]}))
-  (( minor < 9 || (minor == 9 && patch <= 3) )) || die 'Установленная версия новее. Обновление отменено.'
+  [[ $old =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || die 'Неизвестная версия установленного приложения.'
+  IFS=. read -r -a installed <<< "$old"
+  IFS=. read -r -a candidate <<< "$version"
+  for i in 0 1 2; do
+    if (( 10#${installed[i]} > 10#${candidate[i]} )); then die 'Установленная версия новее. Обновление отменено.'; fi
+    if (( 10#${installed[i]} < 10#${candidate[i]} )); then break; fi
+  done
 fi
 
 # Stage on the destination volume so that both renames stay on one filesystem.
@@ -71,6 +92,11 @@ check_id "$new"
 exe=$(plist "$new" CFBundleExecutable)
 [[ $exe == pult-desktop && -x "$new/Contents/MacOS/$exe" ]] || die 'Не найден исполняемый файл Пульта.'
 lipo "$new/Contents/MacOS/$exe" -verify_arch arm64
+
+if [[ $latest == true && -d "$app" ]] && diff -qr "$app" "$new" >/dev/null; then
+  printf 'Пульт %s уже установлен.\n' "$version"
+  exit 0
+fi
 
 # Keep backups private. Do not copy login directories or change the live DB.
 check_closed
