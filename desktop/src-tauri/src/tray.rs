@@ -33,7 +33,7 @@ pub fn connect_tray(tray: State<'_, Tray>, channel: Channel<String>) -> bool {
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
     use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
     let menu = MenuBuilder::new(app)
-        .text("show", "Показать Пульт")
+        .text("show", "Показать Pult")
         .text("hide", "Скрыть окно")
         .separator()
         .text("new", "Новый чат")
@@ -41,11 +41,11 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         .text("accounts", "Аккаунты")
         .text("refresh", "Обновить лимиты")
         .separator()
-        .text("quit", "Выйти из Пульта")
+        .text("quit", "Выйти из Pult")
         .build()?;
     let mut icon = TrayIconBuilder::with_id("pult")
         .menu(&menu)
-        .tooltip("Пульт")
+        .tooltip("Pult")
         .on_menu_event(|app, event| {
             dispatch(app, event.id().as_ref());
         });

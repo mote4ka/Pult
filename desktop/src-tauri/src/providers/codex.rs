@@ -206,7 +206,7 @@ pub(super) async fn connect(
         &mut pipe,
         1,
         "initialize",
-        json!({"clientInfo":{"name":"pult","title":"Пульт","version":env!("CARGO_PKG_VERSION")}}),
+        json!({"clientInfo":{"name":"pult","title":"Pult","version":env!("CARGO_PKG_VERSION")}}),
         PROTOCOL,
     )
     .await?;

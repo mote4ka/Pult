@@ -48,7 +48,7 @@
   vertical-align: -.1em;
 }
 [data-theme=omarchy] .greeting::before {
-  content: ''; display: block; width: min(60%, 285px); aspect-ratio: 38/9;
+  content: ''; display: block; width: min(60%, 222px); aspect-ratio: 27/9;
   margin: 0 auto 30px; background: url('/wallpapers/pult.svg') center / contain no-repeat;
 }
 [data-theme=omarchy] .greeting h1 { font-size: 22px; color: var(--reply-ink); }

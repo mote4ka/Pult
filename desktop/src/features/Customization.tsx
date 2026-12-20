@@ -105,7 +105,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     try {
       if (file.size > 16384) throw Error()
       begin(importTheme(await file.text()))
-    } catch { setError('Не удалось открыть тему. Выберите JSON Пульта размером до 16 КиБ.') }
+    } catch { setError('Не удалось открыть тему. Выберите JSON Pult размером до 16 КиБ.') }
     finally { setPending(false) }
   }
 

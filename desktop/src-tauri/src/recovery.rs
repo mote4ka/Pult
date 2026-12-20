@@ -16,7 +16,7 @@ use uuid::Uuid;
 const BUSY: Failure = Failure("Дождитесь окончания запросов и входа во всех окнах.");
 const ACCESS: Failure =
     Failure("Не удалось открыть хранилище копий. Проверьте права и свободное место.");
-const INVALID: Failure = Failure("Копия повреждена или несовместима с этой версией Пульта.");
+const INVALID: Failure = Failure("Копия повреждена или несовместима с этой версией Pult.");
 const TABLES: &[&str] = &[
     "workspace",
     "profiles",

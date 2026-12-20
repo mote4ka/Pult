@@ -31,7 +31,7 @@ function Installation({ profile }: { profile: Profile }) {
   const brew = 'brew install --cask codex'
   return <>
     <h2>Установите Codex CLI</h2>
-    <p>Пульт подключается к ChatGPT через Codex CLI. Установите его один раз для всех профилей.</p>
+    <p>Pult подключается к ChatGPT через Codex CLI. Установите его один раз для всех профилей.</p>
     <p>{mac ? 'Нажмите ⌘ + Пробел и откройте «Терминал».' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'}{' '}
       {mac ? 'При установленном Homebrew выполните команду ниже.' : 'При установленном Node.js выполните команду npm.'}</p>
     <Command text={mac ? brew : npm} />
@@ -42,7 +42,7 @@ function Installation({ profile }: { profile: Profile }) {
     </details>}
     <details>
       <summary>Как проверить установку?</summary>
-      <p>Выполните команду ниже. Если видите номер версии, нажмите «Проверить установку». Если Пульт не видит программу, полностью закройте его и запустите снова.</p>
+      <p>Выполните команду ниже. Если видите номер версии, нажмите «Проверить установку». Если Pult не видит программу, полностью закройте его и запустите снова.</p>
       <Command text={profile.provider + ' --version'} />
       <p>Инструкции по установке — developers.openai.com/codex/cli.</p>
     </details>
@@ -52,7 +52,7 @@ function Installation({ profile }: { profile: Profile }) {
 function VerificationHelp() {
   return <details>
     <summary>OpenAI просит номер телефона</summary>
-    <p>Это отдельная проверка доступа к Codex. Код из приложения-аутентификатора подходит для двухфакторного входа. Если сайт просит подтвердить номер, Пульт не может заменить этот шаг.</p>
+    <p>Это отдельная проверка доступа к Codex. Код из приложения-аутентификатора подходит для двухфакторного входа. Если сайт просит подтвердить номер, Pult не может заменить этот шаг.</p>
     <p>Если подтверждение недоступно, остановите попытку. Профиль сохранится. Для помощи с доступом обратитесь на help.openai.com.</p>
   </details>
 }
@@ -136,7 +136,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
           <VerificationHelp />
         </> : !profile.enabled ? <>
           <h2>Профиль выключен</h2>
-          <p>Включите «{profile.name}», чтобы Пульт проверил вход. Профиль станет доступен во всех разрешённых проектах.</p>
+          <p>Включите «{profile.name}», чтобы Pult проверил вход. Профиль станет доступен во всех разрешённых проектах.</p>
           <button className="primary" disabled={locked} onClick={enable}>Включить профиль</button>
         </> : !allowed ? <>
           <h2>Профиль недоступен в этом проекте</h2>
@@ -145,7 +145,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
         </> : !status ? <h2 role="status">Проверяем профиль…</h2>
           : status.missingCli ? <>
             <Installation profile={profile} />
-            {checked && <p role="status">Клиент пока не найден. Проверьте установку по инструкции выше и перезапустите Пульт.</p>}
+            {checked && <p role="status">Клиент пока не найден. Проверьте установку по инструкции выше и перезапустите Pult.</p>}
             {retry('Проверить установку')}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>

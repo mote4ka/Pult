@@ -114,7 +114,7 @@ impl Account {
         }
     }
     pub fn missing_cli() -> Self {
-        let reason = "Codex CLI не найден. Установите codex и перезапустите Пульт.";
+        let reason = "Codex CLI не найден. Установите codex и перезапустите Pult.";
         Self {
             missing_cli: true,
             ..Self::blocked(reason)

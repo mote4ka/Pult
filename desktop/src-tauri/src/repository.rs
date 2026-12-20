@@ -139,7 +139,7 @@ pub async fn link_repository(
     revision: i64,
 ) -> Result<Option<Snapshot>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title("Разрешить Пульту локальную проверку папки Git")
+        .set_title("Разрешить Pult локальную проверку папки Git")
         .pick_folder()
         .await
     else {

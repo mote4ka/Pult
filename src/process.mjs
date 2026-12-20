@@ -49,7 +49,7 @@ function binary(name) {
       if (existsSync(candidate)) return candidate
     }
   }
-  throw new Problem('Не найден ' + name + '. Установите официальный CLI, затем перезапустите Пульт.')
+  throw new Problem('Не найден ' + name + '. Установите официальный CLI, затем перезапустите Pult.')
 }
 
 // Inherit OS essentials only. Never pass API keys, auth overrides or the parent agent's environment.

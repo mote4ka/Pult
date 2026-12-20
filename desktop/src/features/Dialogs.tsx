@@ -20,7 +20,7 @@ const titles = {
   newProfile: 'Новый профиль', renameProfile: 'Название профиля',
   pool: 'Выключить профиль?', access: 'Доступ к проекту',
   subscription: 'Срок подписки', note: 'Заметка проекта',
-  import: 'Импорт истории', about: 'О Пульте',
+  import: 'Импорт истории', about: 'О Pult',
 }
 
 interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void, created: (profile: string) => void }
@@ -149,7 +149,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.10.0</p>
+        <p>Pult · 0.10.1</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

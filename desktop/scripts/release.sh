@@ -17,12 +17,12 @@ assets=(Pult.exe Pult-Setup.exe "${rpm_files[0]}")
 case "$GITHUB_REF" in
   refs/heads/main)
     tag="v$version-beta.$GITHUB_RUN_NUMBER"
-    title="Пульт $version · Beta $GITHUB_RUN_NUMBER"
+    title="Pult $version · Beta $GITHUB_RUN_NUMBER"
     options=(--target "$GITHUB_SHA" --latest)
     ;;
   refs/tags/v*)
     tag="$GITHUB_REF_NAME"
-    title="Пульт $tag"
+    title="Pult $tag"
     test -s Pult-macOS.zip
     sha256sum -c Pult-macOS.zip.sha256
     assets+=(Pult-macOS.zip)
@@ -65,7 +65,7 @@ EOF
   fi
   cat <<EOF
 
-**Обновление.** В настройках создайте резервную копию и закройте Пульт. На Windows запустите установщик или замените отдельный EXE. При удалении оставьте данные приложения на диске.
+**Обновление.** В настройках создайте резервную копию и закройте Pult. На Windows запустите установщик или замените отдельный EXE. При удалении оставьте данные приложения на диске.
 
 **Первый запуск.** Откройте **Аккаунты → Как подключить**. Мастер поможет установить Codex CLI и войти через ChatGPT.
 

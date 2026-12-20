@@ -104,7 +104,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
                 ['Настройки', ','], ['Закрыть меню или остановить ответ', 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>
-            {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Пульт в фоне. Закрытие окна завершает работу приложения.</p>}
+            {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Pult в фоне. Закрытие окна завершает работу приложения.</p>}
           </>}
           {section === 'Кастомизация' && <Suspense fallback={<p role="status">Загрузка тем…</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}
@@ -115,7 +115,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
             {option('recovery','Лимит снова доступен')}
             <h4>Подписка</h4>
             {option('subscription','За три дня до даты подписки')}
-            <p>Пульт показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
+            <p>Pult показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
           </>}
           {section === 'Резервные копии' && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
         </div>

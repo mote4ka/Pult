@@ -171,7 +171,7 @@ export default function App() {
     setReview(p && chat ? { chat: chat.id, id: p.id } : undefined)
   }
   if (!data || !project) return <div className="empty h-screen">
-    <img src={mark} width={44} alt="" /><h2>Пульт</h2>
+    <img src={mark} width={44} alt="" /><h2>Pult</h2>
     <p>{error || 'Открываю проекты…'}</p>
     {error && <button onClick={() => void load()}>Повторить</button>}
   </div>
@@ -240,7 +240,7 @@ export default function App() {
           <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, p, true)} />)}
         </section>
-        <p className="hint">Для входа дата подписки не нужна. Она используется для напоминаний. Перед отправкой Пульт проверяет получателя и лимиты.</p>
+        <p className="hint">Для входа дата подписки не нужна. Она используется для напоминаний. Перед отправкой Pult проверяет получателя и лимиты.</p>
         <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">

@@ -86,7 +86,7 @@ async function codex(profile, signal, request, launch) {
     }
   }
   try {
-    const init=await rpc('initialize',{clientInfo:{name:'pult',title:'Пульт',version:'0.1.0'}})
+    const init=await rpc('initialize',{clientInfo:{name:'pult',title:'Pult',version:'0.1.0'}})
     c.write({method:'initialized',params:{}})
     check(samePath(init.codexHome,profileDir(profile)),'Codex открыл другую папку профиля.')
     checkConfig((await rpc('config/read',{includeLayers:false})).config,profile,!!request)
