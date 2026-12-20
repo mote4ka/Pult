@@ -5,13 +5,13 @@ umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 die() { printf 'Пульт: %s\n' "$*" >&2; exit 1; }
 
-version=0.9.2
+version=0.9.3
 app=/Applications/Pult.app
 data=${PULT_DESKTOP_DATA_DIR:-"$HOME/Library/Application Support/app.pult.desktop"}
 [[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
 tag=$1
 expected=$2
-[[ $tag =~ ^mac-0\.9\.2-beta\.[0-9]+$ && $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте тег и SHA-256.'
+[[ $tag =~ ^mac-0\.9\.3-beta\.[0-9]+$ && $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте тег и SHA-256.'
 [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64) == 1 ]] || die 'Нужен Mac с Apple Silicon.'
 [[ $data == /* && -w /Applications ]] || die 'Проверьте путь к данным и права записи в «Программы».'
 [[ ! -L "$app" ]] || die 'Путь установки занят символической ссылкой.'
@@ -34,7 +34,7 @@ if [[ -e "$app" ]]; then
   [[ $old =~ ^0\.([0-9]{1,6})\.([0-9]{1,6})$ ]] || die 'Неизвестная версия установленного приложения.'
   minor=$((10#${BASH_REMATCH[1]}))
   patch=$((10#${BASH_REMATCH[2]}))
-  (( minor < 9 || (minor == 9 && patch <= 2) )) || die 'Установленная версия новее. Обновление отменено.'
+  (( minor < 9 || (minor == 9 && patch <= 3) )) || die 'Установленная версия новее. Обновление отменено.'
 fi
 
 # Stage on the destination volume so that both renames stay on one filesystem.

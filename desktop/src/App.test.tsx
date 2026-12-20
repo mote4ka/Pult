@@ -663,6 +663,85 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('opens a blank internal chat only after verifying the selected ChatGPT account twice', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    let loggedIn = false
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') return loggedIn && args.profile === 'b'
+        ? { ...signedIn, checkedAt: Math.floor(Date.now() / 1000) } : loggedOut
+      if (cmd === 'login_profile') loggedIn = true
+      if (cmd === 'choose_profile') return [state, signedIn]
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.selectOptions(await screen.findByLabelText('Профиль чата'), 'b')
+    expect(document.querySelector('input[type=password],input[type=email]')).toBeNull()
+    await user.click(await screen.findByText('Войти и открыть чат'))
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
+    expect(invoke).toHaveBeenCalledWith('login_profile', { profile: 'b', project: 'atlas' })
+    expect(invoke).toHaveBeenCalledWith('choose_profile', { choice: {
+      project: 'atlas', profile: 'b', revision: 3, identity: 'demo', version: '1', remember: false,
+    } })
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'choose_profile')).toHaveLength(1)
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['open_codex_web', 'send_message'].includes(cmd))).toBe(false)
+  })
+
+  it('shows the CLI reset time on Web without logging in again or opening an exhausted profile', async () => {
+    const user = userEvent.setup()
+    const reset = Math.floor(Date.now() / 1000) + 600
+    mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false,
+      windows: [{ label: '5 ч', left: 0, reset }], reason: 'Лимит исчерпан' } : undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await screen.findByText('Лимит исчерпан')
+    expect(screen.getByText('0%')).toBeDefined()
+    expect(screen.getByText(/^до /)).toBeDefined()
+    expect(screen.queryByText('Открыть чат')).toBeNull()
+    await user.click(screen.getByText('Проверить снова'))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['login_profile', 'choose_profile', 'send_message'].includes(cmd))).toBe(false)
+  })
+
+  it('discards automatic chat opening after leaving the login screen', async () => {
+    const user = userEvent.setup()
+    let loggedIn = false
+    let finish!: () => void
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return loggedIn ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
+      if (cmd === 'login_profile') return new Promise<void>(resolve => { finish = () => { loggedIn = true; resolve() } })
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByText('Войти и открыть чат'))
+    await screen.findByText('Остановить вход')
+    await user.click(screen.getByText('Все профили'))
+    await act(async () => finish())
+    await screen.findByText(/one@example.org/)
+    expect(screen.getByText('Пул аккаунтов')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+  })
+
+  it('keeps a nonempty chat on manual confirmation and hides denied profiles', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.chats[0]!.title = 'Important'
+    state.projects[0]!.restricted = true
+    state.projects[0]!.allowed = ['b']
+    let loggedIn = false
+    mock(state, cmd => {
+      if (cmd === 'inspect_profile') return loggedIn ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
+      if (cmd === 'login_profile') loggedIn = true
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    expect((await screen.findByLabelText('Профиль чата') as HTMLSelectElement).options).toHaveLength(1)
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    await screen.findByText('Открыть чат')
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'b' })
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
   it('runs two of three local steps and requires explicit approval for one Codex verification', async () => {
     const user = userEvent.setup()
     const state = initial()

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
-import type { Profile } from '../ipc/workspace'
+import { ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal, MessageSquare, Plus } from 'lucide-react'
+import { available } from '../state/workspace'
+import type { Profile, Project } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
-import { recipient, useAccounts, type Status } from './Usage'
+import { recipient, Usage, useAccounts, type Status } from './Usage'
 
 function Command({ text }: { text: string }) {
   const [result, setResult] = useState('')
@@ -195,7 +196,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             <h2>Войдите через ChatGPT</h2>
             {attempt?.completed && !attempt.check?.identity && <p className="warning">CLI завершил команду, но профиль не подтвердил вход. Проверьте аккаунт и выполните команду для этого профиля в терминале.</p>}
             <PasswordHelp />
-            <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>
+            <p>В браузере выберите нужный аккаунт или введите почту и пароль от ChatGPT на сайте OpenAI. Если потребуется, подтвердите вход. Затем вернитесь в Пульт.</p>
             {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
             {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>Вернуться к текущему входу</button>}
             <div className="setup-actions">
@@ -215,12 +216,82 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             <button className="primary" disabled={locked} onClick={chat}>Открыть чат <ArrowRight /></button>
           </> : <>
             <h2>{status.identity ? 'Вход выполнен, чат недоступен' : 'Не удалось проверить профиль'}</h2>
-            {status.user && <p>{recipient(status)}</p>}
-            <p role="status">{status.reason || 'Проверьте интернет и версию клиента.'}</p>
+            <Usage status={status} />
+            {!status.reason && <p role="status">Проверьте интернет и версию клиента.</p>}
             {retry('Проверить снова')}
           </>}
       </div>
     </div>
     <p className="setup-foot"><SquareTerminal />Для другого аккаунта выберите «Все профили» → «Добавить профиль».</p>
   </>
+}
+
+// Keep the local profile picker in the trusted main window. The Web window
+// only receives its fixed start address and never participates in CLI login.
+export function ChatAccess({ project, profiles, selected, login, locked, choose, configure, add, details, chat, blank }: {
+  project: Project, profiles: Profile[], selected: Profile | undefined, login: ReturnType<typeof useLogin>,
+  locked: boolean, choose: (id: string) => void, configure: () => void, add: () => void,
+  details: () => void, chat: () => Promise<void>, blank: boolean,
+}) {
+  const options = profiles.filter(p => available(project, p))
+  const profile = options.find(p => p.id === selected?.id)
+  const status = profile && login.usage.accounts[profile.id]
+  const attempt = login.attempt
+  const resume = useRef(false)
+
+  // A single explicit login can open an empty conversation once. Leaving
+  // this view, switching profiles or seeing a failed probe cancels the intent.
+  useEffect(() => {
+    if (!resume.current) return
+    if (!profile || locked || !blank || attempt?.id !== profile.id || (attempt.end && !attempt.completed)) {
+      resume.current = false
+      return
+    }
+    if (!attempt.check) return
+    resume.current = false
+    if (attempt.check.identity && status?.ready && attempt.check.identity === status.identity) void chat()
+  }, [profile, locked, blank, attempt, status, chat])
+
+  const disabled = locked || !!login.pending
+  return <section className="chat-access" aria-label="Внутренний чат Пульта">
+    <div className="access-head">
+      <h2><MessageSquare />Внутренний чат Пульта</h2>
+      <button className="plain" disabled={disabled} onClick={add}><Plus />Добавить профиль</button>
+    </div>
+    {options.length > 0 && <label>Профиль чата
+      <select value={profile?.id ?? ''} disabled={disabled} onChange={e => choose(e.target.value)}>
+        {!profile && <option value="" disabled>Выберите профиль</option>}
+        {options.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </label>}
+    {login.error && login.error.id === profile?.id && <p className="warning" role="alert">{login.error.text}</p>}
+    {login.pending ? <>
+      <p role="status">Завершите вход на сайте OpenAI в браузере. Пульт проверит аккаунт и доступный лимит.</p>
+      <div className="setup-actions">
+        <button disabled={locked} onClick={() => { resume.current = false; void login.stop() }}>Остановить вход</button>
+        <button className="plain" disabled={locked} onClick={configure}>Помощь со входом</button>
+      </div>
+    </> : !profile ? <>
+      <p>Выберите включённый профиль с доступом к проекту или создайте новый.</p>
+      <button disabled={locked} onClick={configure}>Настроить профиль</button>
+    </> : !status ? <p role="status">Проверяем вход и лимиты…</p>
+      : status.missingCli ? <>
+        <p>Для чата с проектами и агентами один раз установите Codex CLI и войдите через ChatGPT.</p>
+        <button disabled={locked} onClick={details}>Как подключить чат <ArrowRight /></button>
+      </> : status.login ? <>
+        <p>Введите почту и пароль от ChatGPT на сайте OpenAI в браузере. Вход в Codex Web действует отдельно.</p>
+        {attempt?.id === profile.id && attempt.completed && <p role="alert" className="warning">Профиль пока не подтверждён. Проверьте вход в настройках.</p>}
+        <div className="setup-actions">
+          <button className="primary" disabled={locked} onClick={() => {
+            resume.current = blank
+            void login.signIn(project.id, profile.id)
+          }}><ExternalLink />{blank ? 'Войти и открыть чат' : 'Войти через ChatGPT'}</button>
+          <button className="plain" disabled={locked} onClick={details}>Настройки входа</button>
+        </div>
+      </> : <>
+        <Usage status={status} />
+        {status.ready ? <button className="primary" disabled={locked} onClick={() => void chat()}>Открыть чат <ArrowRight /></button>
+          : <button disabled={locked} onClick={() => login.usage.refresh(profile.id)}><RefreshCw />Проверить снова</button>}
+      </>}
+  </section>
 }

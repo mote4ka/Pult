@@ -8,7 +8,7 @@ import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { AccountWeb, preferredMode, SetupFrame, type SetupMode } from './features/CodexWeb'
-import { Setup, useLogin } from './features/Setup'
+import { ChatAccess, Setup, useLogin } from './features/Setup'
 import { QuotaHistory, Usage } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
@@ -194,6 +194,19 @@ export default function App() {
     if (target || mode === 'web') guide(target?.id ?? '', mode)
     else open({ kind: 'newProfile' })
   }
+  async function openChat() {
+    if (!setup || !project || !available(project, setup) || !accounts[setup.id]?.ready) return
+    const route = routing.resolve(project, profiles)
+    const switching = route.current.id !== setup.id || route.changed
+    if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+      setPool(false)
+      chooseRecipient(setup)
+      return
+    }
+    if (!await routing.choose(project, setup, false)) return
+    if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
+    else setPool(false)
+  }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
@@ -223,24 +236,19 @@ export default function App() {
         <CodexReview key={initial} initial={initial} project={project} profiles={profiles} accounts={accounts}
           choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
       } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
-        select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}>
+        select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}
+        access={<ChatAccess key={JSON.stringify([project.id, setup?.id, chat?.id])}
+          project={project} profiles={profiles} selected={setup} login={login}
+          locked={busy || !!dialog || preferences || searching} choose={id => guide(id, 'web')}
+          configure={() => quickStart('cli')} add={() => open({ kind: 'newProfile' })}
+          details={() => setup && guide(setup.id)} chat={openChat}
+          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} />}>
         {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
           allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
           choose={guide} refresh={() => refreshUsage(setup.id)}
           enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
           access={() => open({ kind: 'access' })}
-          chat={async () => {
-            const route = routing.resolve(project, profiles)
-            const switching = route.current.id !== setup.id || route.changed
-            if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
-              setPool(false)
-              chooseRecipient(setup)
-              return
-            }
-            if (!await routing.choose(project, setup, false)) return
-            if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
-            else setPool(false)
-          }} />}
+          chat={openChat} />}
       </SetupFrame> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>

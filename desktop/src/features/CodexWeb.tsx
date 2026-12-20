@@ -63,7 +63,7 @@ function CodexWeb() {
     <div className="web-address"><LockKeyhole />chatgpt.com/codex/cloud</div>
     <div className="setup-body">
       <h2>Codex в облаке</h2>
-      <p>Для входа откройте сайт OpenAI в браузере. Устанавливать Codex CLI не нужно.</p>
+      <p>Отдельное окно сайта. Веб-вход и история остаются на сайте.</p>
       <WebActions />
       <div className="web-note">
         {/Mac/i.test(navigator.platform) && <p>«В окне Chrome» запускает сайт как отдельное приложение с профилем Google Chrome. Требуется установленный Chrome.</p>}
@@ -76,8 +76,8 @@ function CodexWeb() {
   </div>
 }
 
-export function SetupFrame({ mode, select, close, locked, children }: {
-  mode: SetupMode, select: (mode: SetupMode) => void, close: () => void, locked: boolean, children: ReactNode,
+export function SetupFrame({ mode, select, close, locked, access, children }: {
+  mode: SetupMode, select: (mode: SetupMode) => void, close: () => void, locked: boolean, access: ReactNode, children: ReactNode,
 }) {
   function choose(next: SetupMode) {
     localStorage.setItem('setup-mode', next)
@@ -91,6 +91,6 @@ export function SetupFrame({ mode, select, close, locked, children }: {
         <button aria-pressed={mode === 'web'} disabled={locked} onClick={() => choose('web')}><Globe />Codex Web</button>
       </div>
     </div>
-    {mode === 'web' ? <CodexWeb /> : children}
+    {mode === 'web' ? <>{access}<CodexWeb /></> : children}
   </section>
 }
