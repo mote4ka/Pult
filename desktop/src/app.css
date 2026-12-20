@@ -447,6 +447,12 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
 .setup-body .primary, .setup-actions { margin-top: 22px; }
 .setup-actions .primary { margin-top: 0; }
 .setup-actions { flex-wrap: wrap; }
+.setup-progress { display: flex; align-items: center; gap: 12px; }
+.setup-progress progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--mint); }
+.setup-progress progress[value] { appearance: none; border: 0; border-radius: 4px; background: var(--edge); overflow: hidden; }
+.setup-progress progress[value]::-webkit-progress-bar { background: var(--edge); }
+.setup-progress progress[value]::-webkit-progress-value { background: var(--mint); }
+.setup-progress small { font-variant-numeric: tabular-nums; }
 .setup-command { background: var(--side); border: 1px solid var(--edge); padding: 8px 10px 8px 16px; border-radius: 10px; margin: 13px 0; justify-content: space-between; }
 .setup-command code { min-width: 0; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; font-size: 13px; }
 .setup-command button { color: var(--mint); }

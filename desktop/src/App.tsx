@@ -8,7 +8,7 @@ import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
-import { Setup, useLogin } from './features/Setup'
+import { Setup, useCliInstall, useLogin } from './features/Setup'
 import { QuotaHistory, Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
@@ -44,7 +44,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
     </div>
     <div className="limits">{!p.enabled ? <small>Выключен</small> :
       signingIn || status?.missingCli || status?.login ?
-        <button className="setup-link" onClick={connect}>{signingIn ? 'Продолжить вход' : status?.missingCli ? 'Как установить Codex' : 'Войти через ChatGPT'}</button>
+        <button className="setup-link" onClick={connect}>{signingIn ? 'Продолжить вход' : status?.missingCli ? 'Установка Codex CLI' : 'Войти через ChatGPT'}</button>
         : <Usage status={status} />}</div>
     <button className="plain cell date" aria-label={'Подписка ' + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
       {p.eventDate ? <span><span className="block">{eventLabel(p)} · {until(p.eventDate, now).toLowerCase()}</span>
@@ -77,6 +77,7 @@ export default function App() {
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
   const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
+  const installer = useCliInstall(refreshUsage)
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, showPool] = useState(false)
@@ -217,7 +218,7 @@ export default function App() {
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
       {pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
-        allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
+        allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}
         choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
         enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
         access={() => open({ kind: 'access' })}

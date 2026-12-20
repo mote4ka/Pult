@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Copy, Download, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
 import { recipient, type Status } from './Usage'
@@ -24,36 +24,71 @@ function Command({ text }: { text: string }) {
   </>
 }
 
-function Installation({ profile }: { profile: Profile }) {
+type InstallProgress = { stage: 'download', bytes: number, total: number | null } | { stage: 'unpack' | 'verify' }
+
+// Keep the download alive when the user changes profiles or leaves the guide.
+export function useCliInstall(refresh: () => void) {
+  const current = useRef<Channel<InstallProgress> | null>(null)
+  const [progress, setProgress] = useState<InstallProgress>()
+  const [error, setError] = useState('')
+  async function install(project: string, profile: string) {
+    if (current.current) return
+    const channel = new Channel<InstallProgress>()
+    current.current = channel
+    channel.onmessage = event => {
+      if (current.current === channel) setProgress(event)
+    }
+    setError('')
+    setProgress({ stage: 'download', bytes: 0, total: null })
+    try {
+      await invoke('install_codex_cli', { project, profile, progress: channel })
+      refresh()
+    } catch (e) {
+      setError(typeof e === 'string' ? e : 'Не удалось установить Codex CLI. Повторите попытку или установите его вручную.')
+    } finally {
+      current.current = null
+      setProgress(undefined)
+    }
+  }
+  return { install, progress, error, clear: () => setError('') }
+}
+
+function InstallStatus({ progress }: { progress: InstallProgress }) {
+  if (progress.stage !== 'download') return <p role="status">
+    {progress.stage === 'unpack' ? 'Распаковываем Codex CLI…' : 'Проверяем, запускается ли Codex CLI…'}
+  </p>
+  const mib = (bytes: number) => Math.round(bytes / 1048576)
+  const { bytes, total } = progress
+  return <>
+    <p role="status">Скачиваем Codex CLI…</p>
+    <div className="setup-progress">
+      <progress aria-label="Загрузка Codex CLI" value={total ? bytes : undefined} max={total ?? undefined} />
+      {bytes > 0 && <small>{mib(bytes)}{total ? ' из ' + mib(total) : ''} МиБ</small>}
+    </div>
+  </>
+}
+
+function ManualInstallation() {
   const mac = /Mac/i.test(navigator.platform)
   const windows = /Win/i.test(navigator.platform)
   const npm = 'npm install -g @openai/codex'
   const brew = 'brew install --cask codex'
-  return <>
-    <h2>Установите Codex CLI</h2>
-    <p>Pult подключается к ChatGPT через Codex CLI. Установите его один раз для всех профилей.</p>
-    <p>{mac ? 'Нажмите ⌘ + Пробел и откройте «Терминал».' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'}{' '}
-      {mac ? 'При установленном Homebrew выполните команду ниже.' : 'При установленном Node.js выполните команду npm.'}</p>
-    <Command text={mac ? brew : npm} />
-    {mac && <details>
-      <summary>Установить через npm</summary>
-      <p>Если у вас есть Node.js, можно использовать npm вместо Homebrew.</p>
-      <Command text={npm} />
-    </details>}
-    <details>
-      <summary>Как проверить установку?</summary>
-      <p>Выполните команду ниже. Если видите номер версии, нажмите «Проверить установку». Если Pult не видит программу, полностью закройте его и запустите снова.</p>
-      <Command text={profile.provider + ' --version'} />
-      <p>Инструкции по установке — developers.openai.com/codex/cli.</p>
-    </details>
-  </>
+  return <details>
+    <summary>Установить вручную</summary>
+    {mac && <><p>Если у вас есть Homebrew, откройте «Терминал» и выполните команду.</p><Command text={brew} /></>}
+    <p>{mac ? 'Можно также установить Codex CLI через npm.' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'} Для этой команды нужен Node.js с npm.</p>
+    <Command text={npm} />
+    <p>Проверьте версию клиента. Если появился номер версии, нажмите «Проверить установку».</p>
+    <Command text="codex --version" />
+    <p>Если Pult по-прежнему не видит Codex CLI, закройте приложение и откройте его снова.</p>
+  </details>
 }
 
 function VerificationHelp() {
   return <details>
     <summary>OpenAI просит номер телефона</summary>
-    <p>Это отдельная проверка доступа к Codex. Код из приложения-аутентификатора подходит для двухфакторного входа. Если сайт просит подтвердить номер, Pult не может заменить этот шаг.</p>
-    <p>Если подтверждение недоступно, остановите попытку. Профиль сохранится. Для помощи с доступом обратитесь на help.openai.com.</p>
+    <p>OpenAI иногда просит подтвердить номер телефона отдельно от входа. Код из приложения-аутентификатора для этого не подойдёт.</p>
+    <p>Если подтвердить номер не получается, остановите вход. Профиль сохранится. За помощью можно обратиться на help.openai.com.</p>
   </details>
 }
 
@@ -115,6 +150,7 @@ interface Props {
   busy: boolean
   project: string
   login: ReturnType<typeof useLogin>
+  installer: ReturnType<typeof useCliInstall>
   choose: (profile: string) => void
   close: () => void
   refresh: () => void
@@ -123,7 +159,7 @@ interface Props {
   chat: () => void
 }
 
-export function Setup({ profiles, profile, status, allowed, busy, project, login,
+export function Setup({ profiles, profile, status, allowed, busy, project, login, installer,
   choose, close, refresh, enable, access, chat }: Props) {
   const waiting = login.pending === profile.id
   const problem = login.error?.id === profile.id && login.error.text
@@ -171,9 +207,23 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
           <button className="primary" disabled={locked} onClick={access}>Настроить доступ</button>
         </> : !status ? <h2 role="status">Проверяем профиль…</h2>
           : status.missingCli ? <>
-            <Installation profile={profile} />
-            {checked && <p role="status">Клиент пока не найден. Проверьте установку по инструкции выше и перезапустите Pult.</p>}
-            {retry('Проверить установку')}
+            <h2>Установите Codex CLI</h2>
+            <p>Codex CLI нужен для входа в ChatGPT и работы с чатами. Одной установки хватит для всех профилей.</p>
+            {installer.progress ? <InstallStatus progress={installer.progress} /> : <>
+              <p>Pult скачает пакет OpenAI из реестра npm, проверит его и сохранит в своей папке. Node.js для этого не нужен.</p>
+              {installer.error ? <p className="warning" role="alert">{installer.error}</p> :
+                checked && <p role="status">Pult пока не видит Codex CLI. Если вы установили его вручную, перезапустите Pult.</p>}
+              <div className="setup-actions">
+                <button className="primary" disabled={locked || !!login.pending}
+                  onClick={() => { setChecked(false); void installer.install(project, profile.id) }}>
+                  <Download />{installer.error ? 'Повторить установку' : 'Установить Codex CLI'}
+                </button>
+                <button disabled={locked} onClick={() => { installer.clear(); setChecked(true); refresh() }}>
+                  <RefreshCw />Проверить установку
+                </button>
+              </div>
+              <ManualInstallation />
+            </>}
           </> : status.login ? <>
             <h2>Войдите через ChatGPT</h2>
             <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>

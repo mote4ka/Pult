@@ -116,7 +116,11 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   return {
     now, accounts,
     update: (id: string, value: Status) => checks.update(id, value),
-    refresh: (id?: string) => checks.refresh(id),
+    refresh: (id?: string) => {
+      setAccounts(prev => Object.fromEntries(Object.entries(prev).map(([key, status]) =>
+        [key, (!id || id === key) && status?.missingCli ? undefined : status])))
+      checks.refresh(id)
+    },
   }
 }
 

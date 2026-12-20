@@ -663,6 +663,53 @@ describe('Account setup', () => {
     copy.mockRestore()
   })
 
+  it('installs once across profile changes, then checks every enabled account without signing in', async () => {
+    const user = userEvent.setup()
+    let finish!: () => void
+    let installed = false
+    const checked: string[] = []
+    mock(seed(), (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        if (installed) checked.push(args.profile)
+        return installed ? loggedOut : missing
+      }
+      if (cmd === 'install_codex_cli') {
+        args.progress.onmessage({ stage: 'download', bytes: 1048576, total: 4194304 })
+        return new Promise<void>(resolve => { finish = () => { installed = true; resolve() } })
+      }
+    })
+    render(<App />)
+    const start = await screen.findByText('Установить Codex CLI')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'install_codex_cli')).toBe(false)
+    await user.click(start)
+    expect(invoke).toHaveBeenCalledWith('install_codex_cli', { project: 'atlas', profile: 'a', progress: expect.anything() })
+    expect(screen.getByText('1 из 4 МиБ')).toBeDefined()
+    await user.selectOptions(screen.getByLabelText('Профиль'), 'b')
+    expect(screen.getByText('1 из 4 МиБ')).toBeDefined()
+    expect(screen.queryByText('Установить Codex CLI')).toBeNull()
+    await act(async () => finish())
+    await screen.findByText('Войти через ChatGPT')
+    expect(checked.sort()).toEqual(['a', 'b'])
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'login_profile')).toBe(false)
+  })
+
+  it('keeps the manual commands and allows another attempt after download failure', async () => {
+    const user = userEvent.setup()
+    let attempts = 0
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return attempts < 2 ? missing : signedIn
+      if (cmd === 'install_codex_cli' && ++attempts === 1) throw 'Не удалось скачать Codex CLI.'
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Установить Codex CLI'))
+    await screen.findByText('Не удалось скачать Codex CLI.')
+    await user.click(screen.getByText('Установить вручную'))
+    expect(screen.getByText('npm install -g @openai/codex')).toBeDefined()
+    await user.click(screen.getByText('Повторить установку'))
+    await screen.findByText('Открыть чат')
+    expect(attempts).toBe(2)
+  })
+
   it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
     const user = userEvent.setup()
     const state = initial()
@@ -756,7 +803,7 @@ describe('Account setup', () => {
     render(<App />)
     await user.click(await screen.findByText('Войти через ChatGPT'))
     await user.click(screen.getByText('OpenAI просит номер телефона'))
-    expect(screen.getByText(/Это отдельная проверка/)).toBeDefined()
+    expect(screen.getByText(/подтвердить номер телефона отдельно от входа/)).toBeDefined()
     expect(document.querySelector('input[type=password],input[type=tel]')).toBeNull()
     await user.click(screen.getByText('Все профили'))
     await user.click(screen.getByText('Чат'))
