@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 const min = 204
@@ -35,8 +36,8 @@ export function SidebarResize() {
     return () => window.removeEventListener('resize', resize)
   }, [])
   return <div ref={grip} className="sidebar-resize" role="separator" aria-orientation="vertical"
-    aria-label="Ширина боковой панели" aria-valuenow={width} aria-valuemin={min} aria-valuemax={max()}
-    title="Перетащите границу. Двойной щелчок вернёт исходную ширину." tabIndex={0}
+    aria-label={tr("Sidebar width")} aria-valuenow={width} aria-valuemin={min} aria-valuemax={max()}
+    title={tr("Drag to resize. Double-click to reset the width.")} tabIndex={0}
     onDoubleClick={() => change(null, true)}
     onPointerDown={e => {
       if (e.button !== 0 || !e.isPrimary) return

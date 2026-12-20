@@ -1,17 +1,18 @@
+import { locale, tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { defaults, hex, parseAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { discardMedia } from './themeMedia'
 
 export const colors = {
-  accent: 'Акцент', surface: 'Фон чата', side: 'Боковая панель', editor: 'Поле ввода', bubble: 'Мои сообщения',
-}
+  accent: "Accent", surface: "Chat background", side: "Sidebar", editor: "Message field", bubble: "My messages",
+} as const
 export const fonts = {
-  system: { name: 'Системный', family: 'inherit' },
-  serif: { name: 'С засечками', family: 'Georgia, "Times New Roman", serif' },
-  mono: { name: 'Моноширинный', family: 'Consolas, Menlo, monospace' },
-}
-export type Base = 'standard' | 'codex' | 'claude' | 'omarchy' | 'lucid' | 'text' | 'graphite' | 'sand' | 'harbor'
+  system: { name: "System", family: 'inherit' },
+  serif: { name: "Serif", family: 'Georgia, "Times New Roman", serif' },
+  mono: { name: "Monospace", family: 'Consolas, Menlo, monospace' },
+} as const
+export type Base  = 'standard' | 'codex' | 'claude' | 'omarchy' | 'lucid' | 'text' | 'graphite' | 'sand' | 'harbor'
 export type Color = keyof typeof colors
 export type Theme = Record<Color, string> & {
   look?: Partial<Appearance>, name: string, base: Base, font: keyof typeof fonts, size: number, width: number, radius: number, bubbleRadius: number,
@@ -20,7 +21,7 @@ export type SavedTheme = Theme & { id: string, media?: string, file?: Blob }
 export type Library = { active: string, custom: SavedTheme[], accents?: Partial<Record<Base, string>> }
 
 export const presets: SavedTheme[] = [
-  { id: 'standard', name: 'Стандартная', base: 'standard', surface: '#18191b', side: '#111214', editor: '#25272a',
+  { id: 'standard', get name() { return tr("Standard") }, base: 'standard', surface: '#18191b', side: '#111214', editor: '#25272a',
     bubble: '#2c3033', accent: '#70dfaf', font: 'system', size: 15, width: 780, radius: 26, bubbleRadius: 21 },
   { id: 'codex', name: 'Codex', base: 'codex', surface: '#181819', side: '#161617', editor: '#343435',
     bubble: '#303031', accent: '#ffffff', font: 'system', size: 14, width: 810, radius: 22, bubbleRadius: 15 },
@@ -38,15 +39,15 @@ export const presets: SavedTheme[] = [
     bubble: '#262638', accent: '#ffcb77', font: 'mono', size: 15, width: 860, radius: 0, bubbleRadius: 0,
     look: { uiFont: 'mono', frame: 'terminal', edge: 0, effect: 'glow', rule: '#726c64', links: '#83d2e0',
       prompt: '#ffcb77', reply: '#d8d6cb', heading: '#99cba3', code: '#cba9ff' } },
-  { id: 'graphite', name: 'Графит', base: 'graphite', surface: '#0d0e10', side: '#0b0c0f', editor: '#1b1d21',
+  { id: 'graphite', get name() { return tr("Graphite") }, base: 'graphite', surface: '#0d0e10', side: '#0b0c0f', editor: '#1b1d21',
     bubble: '#242933', accent: '#9ebee9', font: 'mono', size: 15, width: 840, radius: 13, bubbleRadius: 10,
     look: { wallpaper: 'weave', uiFont: 'mono', frame: 'tiled', edge: 18, veil: 50, rule: '#525762',
       shader: 'glass', sidebarOpacity: 82, fieldOpacity: 50, effect: 'focus', heading: '#9ebee9' } },
-  { id: 'sand', name: 'Песок', base: 'sand', surface: '#f1ebdf', side: '#eee8de', editor: '#f6f1e7',
+  { id: 'sand', get name() { return tr("Sand") }, base: 'sand', surface: '#f1ebdf', side: '#eee8de', editor: '#f6f1e7',
     bubble: '#dad7c7', accent: '#416487', font: 'mono', size: 16, width: 810, radius: 2, bubbleRadius: 2,
     look: { wallpaper: 'peaks', uiFont: 'mono', frame: 'tiled', edge: 1, veil: 86, sidebarOpacity: 91, fieldOpacity: 67, rule: '#8b94a1',
       heading: '#8a552d', reply: '#313745', code: '#276560', codeBg: '#e9e3d6', effect: 'type' } },
-  { id: 'harbor', name: 'Гавань', base: 'harbor', surface: '#122130', side: '#101e2a', editor: '#162937',
+  { id: 'harbor', get name() { return tr("Harbor") }, base: 'harbor', surface: '#122130', side: '#101e2a', editor: '#162937',
     bubble: '#243d50', accent: '#a4bf85', font: 'mono', size: 15, width: 840, radius: 4, bubbleRadius: 4,
     look: { wallpaper: 'peaks', uiFont: 'mono', frame: 'tiled', edge: 3, veil: 79, sidebarOpacity: 90, fieldOpacity: 73, rule: '#607c97',
       reply: '#daebf2', heading: '#8bbefa', links: '#8bbefa', effect: 'glow' } },
@@ -61,13 +62,13 @@ const integer = (n: unknown, min: number, max: number) => Number.isInteger(n) &&
 
 // Project imported data onto a fixed schema. No CSS, file paths or external resources.
 export function parseTheme(value: unknown): Theme {
-  if (typeof value !== 'object' || value === null) throw Error('Некорректная тема.')
+  if (typeof value !== 'object' || value === null) throw Error(tr("Invalid theme."))
   const t = value as Theme
   if (typeof t.name !== 'string' || !t.name.trim() || t.name.length > 40 || /[\u0000-\u001f]/.test(t.name) ||
       !presets.some(p => p.id === t.base) || typeof t.font !== 'string' || !Object.hasOwn(fonts, t.font) ||
       !integer(t.size, 12, 24) || !integer(t.width, 600, 1200) || !integer(t.radius, 0, 36) || !integer(t.bubbleRadius, 0, 36) ||
       (Object.keys(colors) as Color[]).some(k => typeof t[k] !== 'string' || !hex.test(t[k]))) {
-    throw Error('Проверьте название, цвета и параметры темы.')
+    throw Error(tr("Check the theme name, colors and settings."))
   }
   const { base, font, size, width, radius, bubbleRadius, accent, surface, side, editor, bubble } = t
   const look = t.look === undefined ? {} : parseAppearance(t.look)
@@ -75,9 +76,9 @@ export function parseTheme(value: unknown): Theme {
 }
 
 export function importTheme(text: string): Theme {
-  if (text.length > 16384) throw Error('Файл темы слишком большой.')
+  if (text.length > 16384) throw Error(tr("Theme file is too large."))
   const data = JSON.parse(text)
-  if (data?.version !== 1 && data?.version !== 2) throw Error('Неподдерживаемая версия темы.')
+  if (data?.version !== 1 && data?.version !== 2) throw Error(tr("Unsupported theme version."))
   return parseTheme(data.theme)
 }
 
@@ -201,7 +202,7 @@ export function variables(t: Theme): Record<string, string> {
 export function useThemes() {
   const [library, setLibrary] = useState(loadThemes)
   const [preview, setPreview] = useState<SavedTheme | null>(null)
-  const active = useMemo(() => resolveTheme(library), [library])
+  const active = useMemo(() => resolveTheme(library), [library, locale])
   const [eco, setEco] = useState(() => {
     try { return localStorage.getItem('pult-eco') === 'true' } catch { return false }
   })
@@ -241,7 +242,7 @@ export function useThemes() {
 
   function commit(next: Library) {
     try { localStorage.setItem(key, JSON.stringify(next)) }
-    catch { throw Error('Не удалось сохранить тему. Проверьте свободное место на устройстве.') }
+    catch { throw Error(tr("Could not save theme. Check available disk space.")) }
     try { localStorage.setItem('theme', resolveTheme(next).base) } catch { /* Older clients only. */ }
     for (const old of library.custom) {
       if (old.media && !next.custom.some(t => t.media === old.media)) discardMedia(old.media)

@@ -1,3 +1,4 @@
+import { statusText, tr } from '../i18n'
 import { useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, ArrowRight, Check, Copy, Download, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
@@ -10,15 +11,15 @@ function Command({ text }: { text: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)
-      setResult('Скопировано')
+      setResult(tr("Copied"))
     } catch {
-      setResult('Выделите команду и скопируйте вручную.')
+      setResult(tr("Select the command and copy it manually."))
     }
   }
   return <>
     <div className="setup-command">
       <code dir="ltr">{text}</code>
-      <button className="plain" onClick={copy} type="button"><Copy />Копировать</button>
+      <button className="plain" onClick={copy} type="button"><Copy />{tr("Copy")}</button>
     </div>
     {result && <small role="status">{result}</small>}
   </>
@@ -44,7 +45,7 @@ export function useCliInstall(refresh: () => void) {
       await invoke('install_codex_cli', { project, profile, progress: channel })
       refresh()
     } catch (e) {
-      setError(typeof e === 'string' ? e : 'Не удалось установить Codex CLI. Повторите попытку или установите его вручную.')
+      setError(typeof e === 'string' ? statusText(e) : tr("Could not install Codex CLI. Try again or install it manually."))
     } finally {
       current.current = null
       setProgress(undefined)
@@ -55,15 +56,15 @@ export function useCliInstall(refresh: () => void) {
 
 function InstallStatus({ progress }: { progress: InstallProgress }) {
   if (progress.stage !== 'download') return <p role="status">
-    {progress.stage === 'unpack' ? 'Распаковываем Codex CLI…' : 'Проверяем, запускается ли Codex CLI…'}
+    {progress.stage === 'unpack' ? tr("Extracting Codex CLI…") : tr("Checking that Codex CLI starts…")}
   </p>
   const mib = (bytes: number) => Math.round(bytes / 1048576)
   const { bytes, total } = progress
   return <>
-    <p role="status">Скачиваем Codex CLI…</p>
+    <p role="status">{tr("Downloading Codex CLI…")}</p>
     <div className="setup-progress">
-      <progress aria-label="Загрузка Codex CLI" value={total ? bytes : undefined} max={total ?? undefined} />
-      {bytes > 0 && <small>{mib(bytes)}{total ? ' из ' + mib(total) : ''} МиБ</small>}
+      <progress aria-label={tr("Codex CLI download")} value={total ? bytes : undefined} max={total ?? undefined} />
+      {bytes > 0 && <small>{mib(bytes)}{total ? tr(" of ") + mib(total) : ''} {tr("MiB")}</small>}
     </div>
   </>
 }
@@ -74,21 +75,21 @@ function ManualInstallation() {
   const npm = 'npm install -g @openai/codex'
   const brew = 'brew install --cask codex'
   return <details>
-    <summary>Установить вручную</summary>
-    {mac && <><p>Если у вас есть Homebrew, откройте «Терминал» и выполните команду.</p><Command text={brew} /></>}
-    <p>{mac ? 'Можно также установить Codex CLI через npm.' : windows ? 'Откройте PowerShell.' : 'Откройте терминал.'} Для этой команды нужен Node.js с npm.</p>
+    <summary>{tr("Install manually")}</summary>
+    {mac && <><p>{tr("If you use Homebrew, open Terminal and run this command.")}</p><Command text={brew} /></>}
+    <p>{mac ? tr("You can also install Codex CLI with npm.") : windows ? tr("Open PowerShell.") : tr("Open a terminal.")} {tr("This command requires Node.js and npm.")}</p>
     <Command text={npm} />
-    <p>Проверьте версию клиента. Если появился номер версии, нажмите «Проверить установку».</p>
+    <p>{tr("Check the CLI version. If you see a version number, click Check installation.")}</p>
     <Command text="codex --version" />
-    <p>Если Pult по-прежнему не видит Codex CLI, закройте приложение и откройте его снова.</p>
+    <p>{tr("If Pult still can't find Codex CLI, quit and reopen Pult.")}</p>
   </details>
 }
 
 function VerificationHelp() {
   return <details>
-    <summary>OpenAI просит номер телефона</summary>
-    <p>OpenAI иногда просит подтвердить номер телефона отдельно от входа. Код из приложения-аутентификатора для этого не подойдёт.</p>
-    <p>Если подтвердить номер не получается, остановите вход. Профиль сохранится. За помощью можно обратиться на help.openai.com.</p>
+    <summary>{tr("OpenAI asks for a phone number")}</summary>
+    <p>{tr("OpenAI may require separate phone verification. An authenticator app code won't work for this step.")}</p>
+    <p>{tr("If phone verification fails, stop signing in. Your profile will be saved. Visit help.openai.com for help.")}</p>
   </details>
 }
 
@@ -105,7 +106,7 @@ export function useLogin() {
       await navigator.clipboard.writeText(address)
       if (attempt === current.current) { mark(true); setError(undefined) }
     } catch {
-      if (attempt === current.current) setError({ id: id ?? '', text: 'Не удалось скопировать ссылку. Нажмите ещё раз.' })
+      if (attempt === current.current) setError({ id: id ?? '', text: tr("Could not copy the link. Try again.") })
     }
   }
   async function signIn(project: string, profile: string, copyOnly = false) {
@@ -123,7 +124,7 @@ export function useLogin() {
     try {
       await invoke('login_profile', { project, profile, copyOnly, link })
     } catch (e) {
-      setError({ id: profile, text: typeof e === 'string' ? e : 'Вход не завершён. Используйте команду для терминала.' })
+      setError({ id: profile, text: typeof e === 'string' ? statusText(e) : tr("Sign-in incomplete. Use the terminal command.") })
     } finally {
       current.current = null
       setUrl('')
@@ -136,7 +137,7 @@ export function useLogin() {
     try {
       await invoke('cancel_turn', { operation: 'login:' + pending })
     } catch {
-      setError({ id: pending, text: 'Не удалось остановить вход. Дождитесь окончания попытки.' })
+      setError({ id: pending, text: tr("Could not stop sign-in. Wait for this attempt to finish.") })
     }
   }
   return { pending, error, signIn, stop, copied, canCopy: !!url, copy: () => copy(), clear: () => setError(undefined) }
@@ -169,18 +170,18 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
   const retry = (title: string) => <button className="primary" disabled={locked}
     onClick={() => { login.clear(); setChecked(true); refresh() }}><RefreshCw />{title}</button>
 
-  return <section className="setup" aria-label="Подключение аккаунта">
+  return <section className="setup" aria-label={tr("Connect an account")}>
     <div className="setup-bar">
-      <button className="plain" disabled={busy} onClick={close}><ArrowLeft />Все профили</button>
-      <label>Профиль
+      <button className="plain" disabled={busy} onClick={close}><ArrowLeft />{tr("All profiles")}</button>
+      <label>{tr("Profile")}
         <select value={profile.id} disabled={busy} onChange={e => choose(e.target.value)}>
-          {profiles.map(p => <option value={p.id} key={p.id}>{p.name} · ChatGPT{p.enabled ? '' : ' · выключен'}</option>)}
+          {profiles.map(p => <option value={p.id} key={p.id}>{p.name} · ChatGPT{p.enabled ? '' : tr(" · disabled")}</option>)}
         </select>
       </label>
     </div>
     <div className="setup-card">
-      <ol aria-label="Шаги подключения">
-        {['Установка', 'Вход', 'Чат'].map((title, index) =>
+      <ol aria-label={tr("Connection steps")}>
+        {[tr("Installation"), tr("Sign-in"), tr("Chat")].map((title, index) =>
           <li key={title} aria-current={index + 1 === step ? 'step' : undefined} className={index + 1 < step ? 'done' : ''}>
             <span>{index + 1 < step ? <Check /> : index + 1}</span>{title}
           </li>)}
@@ -188,72 +189,72 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
       <div className="setup-body">
         <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
         {waiting ? <>
-          <h2>Завершите вход в браузере</h2>
-          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Pult ждёт подтверждения до 10 минут. Если ссылка истекла раньше, начните вход заново. Откройте ссылку в браузере на этом компьютере. Не передавайте её другим людям.</p>
+          <h2>{tr("Complete sign-in in your browser")}</h2>
+          <p role="status">{tr("Choose the ChatGPT account for “{0}”. Pult waits up to 10 minutes for confirmation. If the link expires sooner, sign in again. Open it in a browser on this computer and keep it private.", profile.name)}</p>
           {problem && <p className="warning" role="alert">{problem}</p>}
           <div className="setup-actions">
-            <button disabled={!login.canCopy} onClick={() => void login.copy()}>{login.copied ? <Check /> : <Copy />}Скопировать ссылку</button>
-            <button className="plain" onClick={login.stop}>Остановить вход</button>
+            <button disabled={!login.canCopy} onClick={() => void login.copy()}>{login.copied ? <Check /> : <Copy />}{tr("Copy link")}</button>
+            <button className="plain" onClick={login.stop}>{tr("Stop sign-in")}</button>
           </div>
-          {login.copied && <small role="status">Ссылка скопирована</small>}
+          {login.copied && <small role="status">{tr("Link copied")}</small>}
           <VerificationHelp />
         </> : !profile.enabled ? <>
-          <h2>Профиль выключен</h2>
-          <p>Включите «{profile.name}», чтобы Pult проверил вход. Профиль станет доступен во всех разрешённых проектах.</p>
-          <button className="primary" disabled={locked} onClick={enable}>Включить профиль</button>
+          <h2>{tr("Profile disabled")}</h2>
+          <p>{tr("Enable “{0}” to check sign-in. The profile will be available in all projects that allow it.", profile.name)}</p>
+          <button className="primary" disabled={locked} onClick={enable}>{tr("Enable profile")}</button>
         </> : !allowed ? <>
-          <h2>Профиль недоступен в этом проекте</h2>
-          <p>Разрешите «{profile.name}» в настройках доступа или выберите другой профиль.</p>
-          <button className="primary" disabled={locked} onClick={access}>Настроить доступ</button>
-        </> : !status ? <h2 role="status">Проверяем профиль…</h2>
+          <h2>{tr("Profile unavailable in this project")}</h2>
+          <p>{tr("Allow “{0}” in access settings or choose another profile.", profile.name)}</p>
+          <button className="primary" disabled={locked} onClick={access}>{tr("Manage access")}</button>
+        </> : !status ? <h2 role="status">{tr("Checking profile…")}</h2>
           : status.missingCli ? <>
-            <h2>Установите Codex CLI</h2>
-            <p>Codex CLI нужен для входа в ChatGPT и работы с чатами. Одной установки хватит для всех профилей.</p>
+            <h2>{tr("Set up Codex CLI")}</h2>
+            <p>{tr("Codex CLI is required for ChatGPT sign-in and chat. One installation works for all profiles.")}</p>
             {installer.progress ? <InstallStatus progress={installer.progress} /> : <>
-              <p>Pult скачает пакет OpenAI из реестра npm, проверит его и сохранит в своей папке. Node.js для этого не нужен.</p>
+              <p>{tr("Pult downloads the OpenAI package from npm, verifies it and saves it in its own folder. No Node.js required.")}</p>
               {installer.error ? <p className="warning" role="alert">{installer.error}</p> :
-                checked && <p role="status">Pult пока не видит Codex CLI. Если вы установили его вручную, перезапустите Pult.</p>}
+                checked && <p role="status">{tr("Pult can't find Codex CLI yet. If you installed it manually, restart Pult.")}</p>}
               <div className="setup-actions">
                 <button className="primary" disabled={locked || !!login.pending}
                   onClick={() => { setChecked(false); void installer.install(project, profile.id) }}>
-                  <Download />{installer.error ? 'Повторить установку' : 'Установить Codex CLI'}
+                  <Download />{installer.error ? tr("Retry installation") : tr("Install Codex CLI now")}
                 </button>
                 <button disabled={locked} onClick={() => { installer.clear(); setChecked(true); refresh() }}>
-                  <RefreshCw />Проверить установку
+                  <RefreshCw />{tr("Check installation")}
                 </button>
               </div>
               <ManualInstallation />
             </>}
           </> : status.login ? <>
-            <h2>Войдите через ChatGPT</h2>
-            <p>Выберите нужный аккаунт в браузере. Вводите пароль и код подтверждения только на сайте сервиса.</p>
-            {profile.id !== profile.provider && <p>Этот профиль использует отдельный вход. Если браузер выбрал другой аккаунт, смените его перед подтверждением.</p>}
+            <h2>{tr("Sign in to ChatGPT")}</h2>
+            <p>{tr("Choose the account in your browser. Enter your password and verification code only on the provider's website.")}</p>
+            {profile.id !== profile.provider && <p>{tr("This profile has its own sign-in. If the browser selected a different account, switch before confirming.")}</p>}
             {problem && <p className="warning" role="alert">{problem}</p>}
-            {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>Вернуться к текущему входу</button>}
+            {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>{tr("Return to current sign-in")}</button>}
             <div className="setup-actions">
-              <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />Войти через ChatGPT</button>
-              <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, true)}><Copy />Скопировать ссылку</button>
-              <button disabled={locked} onClick={() => { login.clear(); refresh() }}>Проверить вход</button>
+              <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />{tr("Sign in with ChatGPT")}</button>
+              <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, true)}><Copy />{tr("Copy link")}</button>
+              <button disabled={locked} onClick={() => { login.clear(); refresh() }}>{tr("Check sign-in")}</button>
             </div>
             <VerificationHelp />
             <details>
-              <summary>Войти через терминал</summary>
-              <p>Выполните всю команду в {/Win/i.test(navigator.platform) ? 'PowerShell' : 'терминале'}. Она относится к «{profile.name}». Завершите вход в браузере и нажмите «Проверить вход».</p>
+              <summary>{tr("Sign in via terminal")}</summary>
+              <p>{tr("Run the entire command in")} {/Win/i.test(navigator.platform) ? 'PowerShell' : tr("the terminal")}{tr(". It applies to “{0}”. Finish in your browser, then click Check sign-in.", profile.name)}</p>
               <Command text={status.login} />
             </details>
           </> : status.ready ? <>
-            <h2>Можно начать чат</h2>
+            <h2>{tr("Ready to chat")}</h2>
             <p>{recipient(status)}</p>
-            <p>Проверьте, что выбран нужный аккаунт. Дату подписки можно указать позже.</p>
-            <button className="primary" disabled={locked} onClick={chat}>Открыть чат <ArrowRight /></button>
+            <p>{tr("Check that the right account is selected. You can add the subscription date later.")}</p>
+            <button className="primary" disabled={locked} onClick={chat}>{tr("Open chat")} <ArrowRight /></button>
           </> : <>
-            <h2>{status.identity ? 'Вход выполнен, чат недоступен' : 'Не удалось проверить профиль'}</h2>
+            <h2>{status.identity ? tr("Signed in, chat unavailable") : tr("Could not verify profile")}</h2>
             {status.user && <p>{recipient(status)}</p>}
-            <p role="status">{status.reason || 'Проверьте интернет и версию клиента.'}</p>
-            {retry('Проверить снова')}
+            <p role="status">{statusText(status.reason) || tr("Check your connection and CLI version.")}</p>
+            {retry(tr("Check again"))}
           </>}
       </div>
     </div>
-    <p className="setup-foot"><SquareTerminal />Для другого аккаунта выберите «Все профили» → «Добавить профиль».</p>
+    <p className="setup-foot"><SquareTerminal />{tr("For another account, choose All profiles → Add profile.")}</p>
   </section>
 }

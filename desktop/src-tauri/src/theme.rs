@@ -30,9 +30,16 @@ pub async fn export_theme(json: String) -> Result<bool> {
         return Err(Failure("Не удалось прочитать тему."));
     }
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Сохранить тему Pult")
+        .set_title(crate::language::label(
+            "Save Pult theme",
+            "Сохранить тему Pult",
+            "保存 Pult 主题",
+        ))
         .set_file_name("pult-theme.json")
-        .add_filter("Тема Pult", &["json"])
+        .add_filter(
+            crate::language::label("Pult theme", "Тема Pult", "Pult 主题"),
+            &["json"],
+        )
         .save_file()
         .await
     else {

@@ -15,5 +15,5 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ['**/src-tauri/**'] },
   },
-  test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },
+  test: { setupFiles: ['./src/testLanguage.ts'], environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },
 })

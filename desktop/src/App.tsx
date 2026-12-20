@@ -1,3 +1,4 @@
+import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useState } from 'react'
 import { ContextMenus, useMenu } from './features/ContextMenu'
 import { useWorkspaceMenus } from './features/WorkspaceMenus'
@@ -22,10 +23,10 @@ import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
 
-const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('ru', {
+const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString(locale, {
   day: 'numeric', month: 'short', year: 'numeric',
 })
-const eventLabel = (p: Profile) => p.eventKind === 'end' ? 'Окончание' : 'Продление'
+const eventLabel = (p: Profile) => p.eventKind === 'end' ? tr("Expires") : tr("Renews")
 
 function Account({ p, project, open, now, status, remember, connect, signingIn }: {
   signingIn: boolean
@@ -36,41 +37,41 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   const menu = useMenu()
   const pin = project.pinned === p.id
   const allowed = canUse(project, p.id)
-  const pinLabel = pin ? 'Открепить' : 'Закрепить'
-  return <div className="account grid-row" onContextMenu={e => menu(e, 'Действия с аккаунтом', [
-    { text: 'Переименовать', icon: Pencil, run: () => open({ kind: 'renameProfile', profile: p }) },
-    { text: 'Срок подписки', icon: CalendarDays, run: () => open({ kind: 'subscription', profile: p }) },
+  const pinLabel = pin ? tr("Unpin") : tr("Pin")
+  return <div className="account grid-row" onContextMenu={e => menu(e, tr("Account actions"), [
+    { text: tr("Rename"), icon: Pencil, run: () => open({ kind: 'renameProfile', profile: p }) },
+    { text: tr("Subscription date"), icon: CalendarDays, run: () => open({ kind: 'subscription', profile: p }) },
     { text: pinLabel, icon: pin ? PinOff : Pin, disabled: busy || !allowed || (!pin && (!p.enabled || !status?.ready)),
       run: () => pin ? save({ type: 'pin', project: project.id, profile: null }) : remember() },
-    { text: p.enabled ? 'Выключить в пуле' : 'Включить в пуле', icon: Power, separate: true, disabled: busy || signingIn,
+    { text: p.enabled ? tr("Disable in pool") : tr("Enable in pool"), icon: Power, separate: true, disabled: busy || signingIn,
       run: () => p.enabled ? open({ kind: 'pool', profile: p }) : save({ type: 'pool', profile: p.id, enabled: true }) },
   ])}>
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
       <div className="min-w-0"><strong title={p.name} className="block truncate">{p.name}</strong>
-        <small className="block truncate">Codex CLI{p.id.startsWith('legacy:') && ' · Этап 0'}</small></div>
-      <button className="icon edit" title="Переименовать" aria-label={'Переименовать ' + p.name}
+        <small className="block truncate">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small></div>
+      <button className="icon edit" title={tr("Rename")} aria-label={tr("Rename ") + p.name}
         onClick={() => open({ kind: 'renameProfile', profile: p })}><Pencil /></button>
     </div>
-    <div className="limits">{!p.enabled ? <small>Выключен</small> :
+    <div className="limits">{!p.enabled ? <small>{tr("Disabled")}</small> :
       signingIn || status?.missingCli || status?.login ?
-        <button className="setup-link" onClick={connect}>{signingIn ? 'Продолжить вход' : status?.missingCli ? 'Установка Codex CLI' : 'Войти через ChatGPT'}</button>
+        <button className="setup-link" onClick={connect}>{signingIn ? tr("Continue sign-in") : status?.missingCli ? tr("Install Codex CLI") : tr("Sign in with ChatGPT")}</button>
         : <Usage status={status} />}</div>
-    <button className="plain cell date" aria-label={'Подписка ' + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
+    <button className="plain cell date" aria-label={tr("Subscription ") + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
       {p.eventDate ? <span><span className="block">{eventLabel(p)} · {until(p.eventDate, now).toLowerCase()}</span>
-        <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />Добавить дату</>}
+        <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />{tr("Add date")}</>}
     </button>
     <div>
-      {!allowed ? <button className="plain cell" onClick={() => open({ kind: 'access' })}><LockKeyhole />Нет доступа</button> :
+      {!allowed ? <button className="plain cell" onClick={() => open({ kind: 'access' })}><LockKeyhole />{tr("No access")}</button> :
         pin || p.enabled ? <button className={`plain cell ${pin ? 'pinned' : ''}`}
           aria-label={pinLabel + ' ' + p.name} aria-pressed={pin}
           disabled={busy || (!pin && !status?.ready)} onClick={() => pin ? void save({ type: 'pin', project: project.id, profile: null }) : remember()}>
           {pin ? <Pin /> : <PinOff />}
-          <span>{pin ? (p.enabled ? 'Закреплён' : 'Приостановлен') : 'Закрепить'}</span>
-        </button> : <small>Вне пула</small>}
+          <span>{pin ? (p.enabled ? tr("Pinned") : tr("Paused")) : tr("Pin")}</span>
+        </button> : <small>{tr("Outside pool")}</small>}
     </div>
     <div className="flex justify-center">
-      <button className="toggle" role="switch" aria-label={p.name + ' в пуле'} aria-checked={p.enabled} disabled={busy || signingIn}
+      <button className="toggle" role="switch" aria-label={p.name + tr(" in pool")} aria-checked={p.enabled} disabled={busy || signingIn}
         onClick={() => p.enabled ? open({ kind: 'pool', profile: p }) : void save({ type: 'pool', profile: p.id, enabled: true })}>
         <span />
       </button>
@@ -79,6 +80,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 }
 
 export default function App() {
+  useLanguage()
   return <ContextMenus><Workspace /></ContextMenus>
 }
 
@@ -169,7 +171,7 @@ function Workspace() {
         showSearch(false)
         setPool(e.code === 'Digit2')
         requestAnimationFrame(() => document.querySelector<HTMLElement>(
-          e.code === 'Digit2' ? '.account-actions button' : '.compose textarea[aria-label="Сообщение"]:enabled, .route select:enabled'
+          e.code === 'Digit2' ? '.account-actions button' : '.compose > textarea:enabled, .route select:enabled'
         )?.focus())
       }
       if (e.code === 'Comma') { e.preventDefault(); showPreferences(true) }
@@ -198,8 +200,8 @@ function Workspace() {
   }
   if (!data || !project) return <div className="empty h-screen">
     <img src={mark} width={44} alt="" /><h2>Pult</h2>
-    <p>{error || 'Открываю проекты…'}</p>
-    {error && <button onClick={() => void load()}>Повторить</button>}
+    <p>{error || tr("Opening projects…")}</p>
+    {error && <button onClick={() => void load()}>{tr("Retry")}</button>}
   </div>
 
   const dialogProject = dialog && 'project' in dialog && dialog.project
@@ -218,12 +220,12 @@ function Workspace() {
   const importReady = data.sourceAvailable && !data.imported
   return <div onContextMenu={e => {
     if (busy || (e.target as Element).closest('dialog, .popup')) return
-    menu(e, 'Действия Pult', [
-      { text: 'Новый чат', icon: SquarePen, run: () => create(project.id) },
-      { text: 'Новый проект', icon: Plus, run: () => open({ kind: 'newProject' }) },
-      { text: 'Поиск чатов', icon: Search, run: find },
-      { text: 'Аккаунты', icon: Users, separate: true, run: () => setPool(true) },
-      { text: 'Настройки', icon: Settings2, run: () => showPreferences(true) },
+    menu(e, tr("Pult actions"), [
+      { text: tr("New chat"), icon: SquarePen, run: () => create(project.id) },
+      { text: tr("New project"), icon: Plus, run: () => open({ kind: 'newProject' }) },
+      { text: tr("Search chats"), icon: Search, run: find },
+      { text: tr("Accounts"), icon: Users, separate: true, run: () => setPool(true) },
+      { text: tr("Settings"), icon: Settings2, run: () => showPreferences(true) },
     ])
   }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
@@ -232,21 +234,21 @@ function Workspace() {
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
-        {collapsed && <button className="icon" title="Открыть панель" aria-label="Открыть панель" onClick={() => collapse(false)}><PanelLeftOpen /></button>}
-        <button onContextMenu={e => projectMenu(e, project)} className="plain location" title="Переименовать проект" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}>
+        {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
+        <button onContextMenu={e => projectMenu(e, project)} className="plain location" title={tr("Rename project")} aria-label={tr("Rename project")} onClick={() => open({ kind: 'renameProject' })}>
           <span className="truncate">{project.name}</span><Pencil />
         </button>
         {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
         <div className="ml-auto flex items-center gap-1">
-          <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || 'Папка проекта на компьютере'} aria-label="Рабочая папка" onClick={() => open({ kind: 'files' })}>
-            <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : 'Папка'}</span>
+          <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
+            <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
           </button>
-          {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />Чат</button>}
-          {!pool && chat && <button className="icon" title="Карточка задачи" aria-label="Карточка задачи" onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
-          <button className="icon" title="Заметка проекта" aria-label="Заметка проекта" onClick={() => open({kind:'note'})}><FileText /></button>
-          <button className="icon" aria-label="Доступ" title="Доступ" onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
-          <button className="icon" aria-label="Обновить список" title="Обновить список" onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
-          {!pool && <button className="icon" aria-label="Создать чат" title="Новый чат" onClick={() => void create(project.id)}><SquarePen /></button>}
+          {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />{tr("Chat")}</button>}
+          {!pool && chat && <button className="icon" title={tr("Task card")} aria-label={tr("Task card")} onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
+          <button className="icon" title={tr("Project note")} aria-label={tr("Project note")} onClick={() => open({kind:'note'})}><FileText /></button>
+          <button className="icon" aria-label={tr("Access")} title={tr("Access")} onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
+          <button className="icon" aria-label={tr("Refresh list")} title={tr("Refresh list")} onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
+          {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
         </div>
       </header>
       {reminder}
@@ -269,29 +271,29 @@ function Workspace() {
           else setPool(false)
         }} /> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
-          <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>
+          <div><h2>{tr("Account pool")}</h2><small className={count ? '' : 'warning'}>{project.restricted && tr("Restricted access · ")}{tr("In project")} {count} {tr("of")} {profiles.length} {tr("· Ready to chat")} {ready}</small></div>
           <div className="account-actions">
-            <button disabled={busy} onClick={quickStart}><CircleHelp />Как подключить</button>
-            <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
+            <button disabled={busy} onClick={quickStart}><CircleHelp />{tr("How to connect")}</button>
+            <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />{tr("Add profile")}</button>
           </div>
         </div>
-        {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
-        <section aria-label="Профили">
-          <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>
+        {!count && <div className="notice">{tr("No accounts available. Enable a profile in the pool or check project access.")}</div>}
+        <section aria-label={tr("Profiles")}>
+          <div className="grid-row columns" aria-hidden="true"><span>{tr("Profile")}</span><span className="limits">{tr("Sign-in and limits")}</span><span>{tr("Subscription reminder")}</span><span>{tr("In project")}</span><span className="text-center">{tr("In pool")}</span></div>
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, p, true)} />)}
         </section>
-        <p className="hint">Для входа дата подписки не нужна. Она используется для напоминаний. Перед отправкой Pult проверяет получателя и лимиты.</p>
+        <p className="hint">{tr("The subscription date is only for reminders. You can sign in without it. Pult checks the recipient and limits before sending.")}</p>
         <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2"><FileText />Заметка проекта</h2>
-            <button className="plain" onClick={() => open({ kind: 'note' })}><Pencil />{project.note ? 'Изменить' : 'Добавить заметку'}</button>
+            <h2 className="flex items-center gap-2"><FileText />{tr("Project note")}</h2>
+            <button className="plain" onClick={() => open({ kind: 'note' })}><Pencil />{project.note ? tr("Edit") : tr("Add note")}</button>
           </div>
-          {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
+          {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
       </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
-        <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
+        <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}

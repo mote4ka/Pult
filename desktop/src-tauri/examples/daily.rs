@@ -1,6 +1,9 @@
 //! Run with --features tauri/custom-protocol after npm run build:web.
 //! This executable never opens the production database or starts Codex.
 #[cfg(any(windows, target_os = "macos"))]
+#[path = "../src/language.rs"]
+mod language;
+#[cfg(any(windows, target_os = "macos"))]
 #[path = "../src/tray.rs"]
 mod tray;
 
@@ -22,7 +25,7 @@ mod probe {
             "enabled":true, "eventKind":null, "eventDate":null})
         });
         json!({"revision":1,"imported":false,"sourceAvailable":false,"profiles":profiles,
-            "projects":[{"id":"atlas","name":"Atlas","allowed":[],"restricted":false,
+            "projects":[{"id":"atlas","name":crate::language::starter_project(),"allowed":[],"restricted":false,
                 "note":"","folder":null,"blocked":[],"policy":0,"pinned":null,"turns":0}],
             "chats":[{"id":"chat","project":"atlas","title":"","pinned":false,"archived":false,
                 "turns":0,"model":null,"effort":null,"task":{"goal":"","decisions":"","next":""}}]})
@@ -123,7 +126,8 @@ mod probe {
                 choose_profile,
                 action,
                 finish,
-                tray::connect_tray
+                tray::connect_tray,
+                crate::language::configure_language
             ])
             .on_page_load(|view, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {

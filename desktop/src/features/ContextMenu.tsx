@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -31,14 +32,14 @@ function editorItems(field: HTMLTextAreaElement | HTMLInputElement): Item[] {
     field.setRangeText(value, start, end, 'end')
     field.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  const items = [{ ...copyItem('Копировать', selected), disabled: !selected }]
+  const items = [{ ...copyItem(tr("Copy"), selected), disabled: !selected }]
   return [
     ...items,
     ...field.readOnly ? [] : [
-      { text: 'Вырезать', icon: Scissors, disabled: !selected, run: async () => { await navigator.clipboard.writeText(selected); insert('') } },
-      { text: 'Вставить', icon: ClipboardPaste, run: async () => { const value = await navigator.clipboard.readText(); if (value) insert(value) } },
+      { text: tr("Cut"), icon: Scissors, disabled: !selected, run: async () => { await navigator.clipboard.writeText(selected); insert('') } },
+      { text: tr("Paste"), icon: ClipboardPaste, run: async () => { const value = await navigator.clipboard.readText(); if (value) insert(value) } },
     ],
-    { text: 'Выделить всё', icon: TextSelect, separate: true, run: () => { field.focus(); field.select() } },
+    { text: tr("Select all"), icon: TextSelect, separate: true, run: () => { field.focus(); field.select() } },
   ]
 }
 
@@ -71,17 +72,17 @@ export function ContextMenus({ children }: { children: ReactNode }) {
       if (!(target instanceof HTMLElement) || target.closest('.context-menu')) return
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement && target.selectionStart !== null) {
         e.stopPropagation()
-        if (!target.disabled && target.type !== 'password') show(e, target, 'Редактирование', editorItems(target))
+        if (!target.disabled && target.type !== 'password') show(e, target, tr("Editing"), editorItems(target))
         return
       }
       const items: Item[] = []
       const selected = window.getSelection()
-      if (selected?.toString() && selected.containsNode(target, true)) items.push(copyItem('Копировать выделенное', selected.toString()))
-      if (target instanceof HTMLAnchorElement) items.push(copyItem('Скопировать ссылку', target.href, Link2))
-      if (target.tagName === 'PRE') items.push(copyItem('Копировать код', target.textContent ?? ''))
+      if (selected?.toString() && selected.containsNode(target, true)) items.push(copyItem(tr("Copy selection"), selected.toString()))
+      if (target instanceof HTMLAnchorElement) items.push(copyItem(tr("Copy link"), target.href, Link2))
+      if (target.tagName === 'PRE') items.push(copyItem(tr("Copy code"), target.textContent ?? ''))
       if (items.length) {
         e.stopPropagation()
-        show(e, target, 'Копирование', items)
+        show(e, target, tr("Copy options"), items)
       }
     }
     const hide = () => setPanel(undefined)
@@ -110,7 +111,7 @@ export function ContextMenus({ children }: { children: ReactNode }) {
             try { await run(); setPanel(current => current === panel ? undefined : current) }
             catch { fail(true) }
           }}><Icon />{text}</button>)}
-      {error && <small className="warning" role="alert">Действие недоступно. Проверьте разрешения.</small>}
+      {error && <small className="warning" role="alert">{tr("Action unavailable. Check permissions.")}</small>}
     </Popup>, panel.parent)}
   </MenuContext.Provider>
 }

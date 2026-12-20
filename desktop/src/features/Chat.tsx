@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowDownToLine, ArrowUp, Pencil, Plus, RotateCcw, Square, Undo2, X } from 'lucide-react'
@@ -131,59 +132,59 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}>
     <div className="route">
-      <select aria-label="Получатель" disabled={active || busy || loading || !choices.length}
+      <select aria-label={tr("Recipient")} disabled={active || busy || loading || !choices.length}
         value={!changed && profile ? profile.id : ''} onChange={e => review(choices.find(p => p.id === e.target.value))}>
-        {(!profile || changed) && <option value="" disabled>Выберите профиль</option>}
+        {(!profile || changed) && <option value="" disabled>{tr("Select profile")}</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
-          {p.name}{p.id === project.pinned && ' · закреплён'}{!accounts[p.id]?.ready && ' · недоступен'}
+          {p.name}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
         </option>)}
       </select>
       <div className="min-w-0 flex-1">
         {profile ? <>
           {account?.login || account?.missingCli
-            ? <button className="plain setup-link" onClick={() => guide(profile.id)}>Подключить профиль</button>
+            ? <button className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Connect profile")}</button>
             : <Usage compact status={account} />}
-          {changed ? <small className="warning">Вход изменился. Выберите получателя заново.</small>
-            : account?.ready && <small>{seen && !fresh ? 'Продолжение сессии' : 'Новая сессия'}</small>}
+          {changed ? <small className="warning">{tr("Sign-in changed. Select the recipient again.")}</small>
+            : account?.ready && <small>{seen && !fresh ? tr("Resuming session") : tr("New session")}</small>}
         </> : <small className="warning">
-          {choices.length ? 'Профиль недоступен. Выберите получателя.' : 'Включите профиль и разрешите ему доступ к проекту.'}
+          {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
       {back && <button className="plain return" disabled={active || busy || loading}
-        onClick={() => review(back)} title={'Вернуться в ' + back.name}><Undo2 />Вернуться</button>}
+        onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
-    {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label="История чата" onScroll={e => {
+    {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
       const area = e.currentTarget
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
     }}>
       <div className="feed">
-        {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
+        {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? tr("Archived profile")} />)}
         {pending && <article>
           <div className="question">{pending}</div>
-          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
+          {job.profile !== profile?.id && <small>{tr("Replying")} {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
             <Activity job={job} />
             {answer && <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
           </div>
         </article>}
       </div>
     </section> : <div className="greeting">
-      <h1>Чем могу помочь?</h1>
+      <h1>{tr("How can I help?")}</h1>
     </div>}
     <div className="dock">
       {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
-      {account?.ready && !selection.allowed && <p className="warning">Этот вариант недоступен. Выберите модель и уровень рассуждения.</p>}
+      {account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
       <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
           <div className="flex items-center justify-between">
-            <small>Вложение для {account && recipient(account)}</small>
-            <button className="icon ml-auto" aria-label="Изменить контекст" title="Изменить контекст" onClick={() => review(profile)}><Pencil /></button>
-            <button disabled={active} className="icon" aria-label="Убрать контекст" onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
+            <small>{tr("Attachment for")} {account && recipient(account)}</small>
+            <button className="icon ml-auto" aria-label={tr("Edit context")} title={tr("Edit context")} onClick={() => review(profile)}><Pencil /></button>
+            <button disabled={active} className="icon" aria-label={tr("Remove context")} onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
           </div>
-          <textarea readOnly aria-label="Контекст" value={attachment} />
+          <textarea readOnly aria-label={tr("Context")} value={attachment} />
         </div>}
-        <textarea ref={input} aria-label="Сообщение" maxLength={32000} value={!profile || changed ? '' : text}
-          placeholder={active ? 'Напишите следующее сообщение' : 'Спросите что-нибудь'} rows={1}
+        <textarea ref={input} aria-label={tr("Message")} maxLength={32000} value={!profile || changed ? '' : text}
+          placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1}
           disabled={!profile || !!changed || !account?.identity} onChange={e => type(e.target.value)}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.repeat && e.key === 'Escape') return
@@ -194,18 +195,18 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
           }} />
         <div className="editor-actions">
-          <button className="icon attach" title="Контекст чата" aria-label="Контекст" disabled={active || !!changed || !account?.ready || loading}
+          <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
-          {!!seen && <button className="icon reset-session" title={fresh ? 'Продолжить сессию' : 'Новая сессия в этом чате'}
-            aria-label="Новая сессия" aria-pressed={fresh} disabled={active}
+          {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
+            aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}
           <ModelPicker chat={chat} models={models} disabled={active} />
-          {active ? <button className="send" aria-label="Остановить" title="Остановить · Esc в поле сообщения" aria-keyshortcuts="Escape" onClick={stop}>
+          {active ? <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button> :
-            <button className="send" aria-label="Отправить" title="Отправить" disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
+            <button className="send" aria-label={tr("Send")} title={tr("Send")} disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
         </div>
       </div>
-      {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />Импортировать историю</button>}
+      {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
     {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}

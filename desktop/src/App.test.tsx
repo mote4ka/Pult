@@ -40,6 +40,35 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('switches the live workspace language without remounting chats or translating user data', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.projects[0]!.name = 'Новый проект'
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return { models: [], identity: 'test', ready: true, version: '1',
+        user: 'user', plan: 'Pro', windows: [], space: '', checkedAt: 0 }
+    }) as typeof invoke)
+    render(<App />)
+    const input = await screen.findByLabelText('Сообщение')
+    await waitFor(() => expect(input.hasAttribute('disabled')).toBe(false))
+    await user.type(input, '草稿 draft')
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.selectOptions(screen.getByLabelText('Язык'), 'en')
+    expect(screen.getByText('Keyboard shortcuts')).toBeDefined()
+    expect(document.documentElement.lang).toBe('en')
+    await user.selectOptions(screen.getByLabelText('Language'), 'zh-CN')
+    expect(screen.getByText('键盘快捷键')).toBeDefined()
+    await user.click(screen.getByText('完成'))
+    expect(screen.getByLabelText('消息')).toBe(input)
+    expect(screen.getByDisplayValue('草稿 draft')).toBe(input)
+    expect(screen.getAllByText('Новый проект').length).toBeGreaterThan(0)
+    expect(localStorage.getItem('pult.language')).toBe('zh-CN')
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'workspace')).toHaveLength(1)
+  })
+
   it('requires confirmation of the selected backup and keeps the dialog usable on failure', async () => {
     const user = userEvent.setup()
     const first = { id: 'one', created: 1710000000000, bytes: 4096 }

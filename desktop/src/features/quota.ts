@@ -1,15 +1,16 @@
+import { tr } from '../i18n'
 import type { Status } from './Usage'
 import { expired } from '../state/daily'
 
 // A deadline is a reason to poll, never evidence of renewed quota.
 export function currentStatus(status: Status, now: number): Status {
   if (status.stale) {
-    return { ...status, ready: false, windows: [], reason: 'Лимиты устарели. Нужна проверка CLI.' }
+    return { ...status, ready: false, windows: [], reason: tr("Quota data is out of date. Check with the CLI.") }
   }
   const time = Math.max(now, status.checkedAt || 0)
   if (!expired(status, time)) return status
   const windows = status.windows.filter(w => w.reset === null || w.reset > time)
-  return { ...status, ready: false, windows, stale: !windows.length, reason: 'Лимиты устарели. Нужна проверка CLI.' }
+  return { ...status, ready: false, windows, stale: !windows.length, reason: tr("Quota data is out of date. Check with the CLI.") }
 }
 
 export const known = (label: string) => /^(?:Неделя|Основной|Второй|[1-9]\d{0,8} (?:ч|мин))$/.test(label)

@@ -1,3 +1,4 @@
+import { locale, tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { describe } from '../ipc/workspace'
 import { currentBuild } from './Updates'
@@ -20,16 +21,16 @@ export type Dialog =
   | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
 
 const titles = {
-  deleteChat: 'Удалить чат?', deleteProject: 'Удалить проект?',
-  files: 'Рабочая папка', newGroup: 'Новая папка чатов', renameGroup: 'Изменить папку', moveChat: 'Переместить чат',
-  task: 'Карточка задачи',
-  renameChat: 'Название чата',
-  newProject: 'Новый проект', renameProject: 'Название проекта',
-  newProfile: 'Новый профиль', renameProfile: 'Название профиля',
-  pool: 'Выключить профиль?', access: 'Доступ к проекту',
-  subscription: 'Срок подписки', note: 'Заметка проекта',
-  import: 'Импорт истории', about: 'О Pult',
-}
+  deleteChat: "Delete chat?", deleteProject: "Delete project?",
+  files: "Working folder", newGroup: "New chat folder", renameGroup: "Edit folder", moveChat: "Move chat",
+  task: "Task card",
+  renameChat: "Chat name",
+  newProject: "New project", renameProject: "Project name",
+  newProfile: "New profile", renameProfile: "Profile name",
+  pool: "Disable profile?", access: "Project access",
+  subscription: "Subscription date", note: "Project note",
+  import: "Import chat history", about: "About Pult",
+} as const
 
 interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void, created: (profile: string) => void }
 
@@ -109,8 +110,8 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   const affected = profile ? data.projects.filter(p => canUse(p, profile.id)) : []
   const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
   const kind = model.kind
-  const confirm = deleting ? (kind === 'deleteChat' ? 'Удалить чат' : 'Удалить проект') : remove ? 'Удалить папку' : kind === 'moveChat' ? 'Переместить' : kind === 'files' ? 'Готово' : kind === 'pool' ? 'Выключить' : kind === 'import' ? 'Импортировать'
-    : kind === 'newProfile' ? 'Продолжить' : kind === 'about' ? 'Понятно' : kind.startsWith('new') ? 'Создать' : 'Сохранить'
+  const confirm = deleting ? (kind === 'deleteChat' ? tr("Delete chat") : tr("Delete project")) : remove ? tr("Delete folder") : kind === 'moveChat' ? tr("Move") : kind === 'files' ? tr("Done") : kind === 'pool' ? tr("Disable") : kind === 'import' ? tr("Import data")
+    : kind === 'newProfile' ? tr("Continue") : kind === 'about' ? tr("Got it") : kind.startsWith('new') ? tr("Create") : tr("Save")
 
   return <dialog ref={box} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <form onSubmit={e => {
@@ -120,106 +121,106 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       else close()
     }}>
       <div className="flex items-center justify-between gap-3">
-        <h2 id="modal-title">{remove ? 'Удалить папку?' : titles[kind]}</h2>
-        <button type="button" className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
+        <h2 id="modal-title">{remove ? tr("Delete folder?") : tr(titles[kind])}</h2>
+        <button type="button" className="icon" aria-label={tr("Close")} onClick={close} disabled={busy}><X /></button>
       </div>
       {kind === 'newProfile' && <>
-        <p>Дайте профилю имя, например «Учёба». На следующем шаге войдите в ChatGPT через браузер. Пароль здесь не нужен.</p>
+        <p>{tr("Name your profile, for example “Study”. Next, sign in to ChatGPT in your browser. You don't need a password here.")}</p>
 
       </>}
       {kind === 'files' && <WorkFolder project={project} />}
-      {model.kind === 'moveChat' && <label>Папка чатов
+      {model.kind === 'moveChat' && <label>{tr("Chat folder")}
         <select value={destination} onChange={e => move(e.target.value)}>
-          <option value="">Без папки</option>
+          <option value="">{tr("No folder")}</option>
           {data.projects.find(p => p.id === model.chat.project)?.groups?.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-          <option value="new">Новая папка…</option>
+          <option value="new">{tr("New folder…")}</option>
         </select>
       </label>}
-      {kind === 'renameGroup' && remove && <p>Папка «{model.kind === 'renameGroup' && model.group.name}» исчезнет из проекта. Все чаты останутся в проекте без папки.</p>}
+      {model.kind === 'renameGroup' && remove && <p>{tr("Folder “{0}” will be removed. Its chats will stay in the project outside any folder.", model.group.name)}</p>}
       {!remove && (destination === 'new' || kind === 'newGroup' || kind === 'renameGroup' || kind === 'renameChat' || kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
-        <label>Название<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
-          placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
+        <label>{tr("Name")}<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
+          placeholder={kind === 'newProfile' ? tr("Work") : tr("Name")} onChange={e => setName(e.target.value)} /></label>}
       {kind === 'newProject' && <div className="folder-picker">
-        <label>Рабочая папка <small>необязательно</small></label>
+        <label>{tr("Working folder")} <small>{tr("optional")}</small></label>
         <div className="flex items-center gap-2">
           <button type="button" className="folder-choice" disabled={busy} onClick={() => void pickFolder()}>
-            <FolderOpen />{choosing ? 'Выбор папки…' : picked ? 'Сменить папку' : 'Выбрать папку'}
+            <FolderOpen />{choosing ? tr("Choosing folder…") : picked ? tr("Change folder") : tr("Choose folder")}
           </button>
-          {picked && <button type="button" className="plain" disabled={busy} onClick={() => setPicked(undefined)}>Убрать</button>}
+          {picked && <button type="button" className="plain" disabled={busy} onClick={() => setPicked(undefined)}>{tr("Remove")}</button>}
         </div>
         {picked && <p className="file-path">{picked.path}</p>}
-        <p>После создания проекта все разрешённые профили смогут читать и изменять файлы выбранной папки. По умолчанию доступны все включённые профили.</p>
+        <p>{tr("Once you create the project, all allowed profiles can read and modify files in this folder. By default, all enabled profiles have access.")}</p>
       </div>}
-      {model.kind === 'deleteChat' && <p>Чат «{model.chat.title || 'Новый чат'}» и его история будут удалены из Pult. Отменить удаление нельзя.</p>}
+      {model.kind === 'deleteChat' && <p>{tr("Chat “{0}” and its history will be deleted from Pult. You can't undo this.", model.chat.title || tr("New chat"))}</p>}
       {kind === 'deleteProject' && <>
-        <p>Проект «{project.name}» и все его чаты, включая архивные, будут удалены из Pult. Отменить удаление нельзя.</p>
-        <p>Папка на компьютере, её файлы и аккаунты останутся на месте.</p>
-        {data.projects.length === 1 && <small>Взамен откроется пустой проект «Мой проект».</small>}
+        <p>{tr("Project “{0}” and all its chats, including archived chats, will be deleted from Pult. You can't undo this.", project.name)}</p>
+        <p>{tr("Your local folder, files and accounts will stay intact.")}</p>
+        {data.projects.length === 1 && <small>{tr("Pult will open an empty project called “My project”.")}</small>}
       </>}
       {kind === 'access' && <>
-        <p>Выберите, какие профили могут вести чаты в проекте «{project.name}».</p>
-        <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />Все профили, включая новые</label>
-        <label className="check"><input type="radio" name="mode" checked={restricted} onChange={() => restrict(true)} />Только выбранные</label>
+        <p>{tr("Choose which profiles can chat in “{0}”.", project.name)}</p>
+        <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />{tr("All profiles, including new ones")}</label>
+        <label className="check"><input type="radio" name="mode" checked={restricted} onChange={() => restrict(true)} />{tr("Selected profiles only")}</label>
         {restricted && <div className="checklist">{data.profiles.map(p => <label className="check" key={p.id}>
           <input type="checkbox" checked={allowed.includes(p.id)} onChange={e => allow(e.target.checked ? [...allowed, p.id] : allowed.filter(id => id !== p.id))} />
-          <span className="truncate">{p.name}</span><small>Codex CLI{!p.enabled && ' · выключен'}</small>
+          <span className="truncate">{p.name}</span><small>Codex CLI{!p.enabled && tr(" · disabled")}</small>
         </label>)}</div>}
-        {restricted && !allowed.length && <p className="warning">Доступ будет закрыт для всех профилей.</p>}
+        {restricted && !allowed.length && <p className="warning">{tr("No profiles will have access.")}</p>}
         <fieldset className="sharing">
-          <legend>Разрешить передачу контекста</legend>
-          <small>Для отмеченных профилей можно приложить заметку, карточку задачи или фрагмент чата. Каждый раз вы подтверждаете текст.</small>
+          <legend>{tr("Allow context sharing")}</legend>
+          <small>{tr("You can attach a note, task card or chat excerpt for the selected profiles. You review the text each time.")}</small>
           {data.profiles.filter(p => !restricted || allowed.includes(p.id)).map(p => <label key={p.id} className="check">
-            <input type="checkbox" checked={!blocked.includes(p.id)} aria-label={'Передача контекста для ' + p.name}
+            <input type="checkbox" checked={!blocked.includes(p.id)} aria-label={tr("Share context with ") + p.name}
               onChange={e => block(e.target.checked ? blocked.filter(id => id !== p.id) : [...blocked, p.id])} />
             <span className="truncate">{p.name}</span>
           </label>)}
         </fieldset>
-        {pinLost && <p className="warning">Текущее закрепление будет снято.</p>}
+        {pinLost && <p className="warning">{tr("The current pin will be removed.")}</p>}
       </>}
       {kind === 'pool' && <>
-        <p>«{name}» станет недоступен во всех проектах. История и настройки сохранятся. Другой профиль автоматически не выбирается.</p>
+        <p>{tr("“{0}” will be unavailable in all projects. History and settings will be kept. Pult won't select another profile automatically.", name)}</p>
         {affected.length > 0 && <div className="checklist">{affected.map(p =>
           <div className="check" key={p.id}><span className="truncate">{p.name}</span>
-            {p.pinned === profile?.id && <small className="warning">Закрепление приостановится</small>}</div>)}</div>}
+            {p.pinned === profile?.id && <small className="warning">{tr("Pinning will be paused")}</small>}</div>)}</div>}
       </>}
       {model.kind === 'task' && <div className="task-card">
-        <p>Для чата «{model.chat.title || 'Новый чат'}». Карточку можно приложить через «+» у поля ввода.</p>
-        {([['goal', 'Цель', 'Какой результат нужен?'], ['decisions', 'Решения и ограничения', 'Что уже выбрали и проверили?'],
-          ['next', 'Следующий шаг', 'С чего продолжить?']] as const).map(([field, label, placeholder]) =>
+        <p>{tr("For chat “{0}”. Attach the card with the + button next to the message field.", model.chat.title || tr("New chat"))}</p>
+        {([['goal', tr("Goal"), tr("What outcome do you need?")], ['decisions', tr("Decisions and constraints"), tr("What have you chosen and checked?")],
+          ['next', tr("Next step"), tr("Where should we pick up?")]] as const).map(([field, label, placeholder]) =>
           <label key={field}>{label}<textarea rows={3} maxLength={4000} value={task[field]} placeholder={placeholder}
             onChange={e => setTask({ ...task, [field]: e.target.value })} /></label>)}
       </div>}
       {kind === 'note' && <>
-        <p>Общая заметка для всех чатов проекта «{project.name}». Добавьте её в запрос через «+» у поля ввода.</p>
-        <textarea rows={9} aria-label="Текст заметки" maxLength={12000} value={text} placeholder="Цель, решения и следующий шаг" onChange={e => setText(e.target.value)} />
-        <small>{text.length.toLocaleString('ru')} / 12 000</small>
+        <p>{tr("Shared note for all chats in “{0}”. Attach it with the + button next to the message field.", project.name)}</p>
+        <textarea rows={9} aria-label={tr("Note text")} maxLength={12000} value={text} placeholder={tr("Goal, decisions and next step")} onChange={e => setText(e.target.value)} />
+        <small>{text.length.toLocaleString(locale)} / 12 000</small>
         <Repository project={project} />
       </>}
       {kind === 'subscription' && <>
-        <p>Укажите дату из раздела оплаты для «{name}». Сброс квоты учитывается отдельно.</p>
-        <label>Событие<select value={event} onChange={e => setEvent(e.target.value as EventKind)}>
-          <option value="renewal">Продление</option><option value="end">Окончание доступа</option>
+        <p>{tr("Enter the billing date for “{0}”. Quota resets are tracked separately.", name)}</p>
+        <label>{tr("Event")}<select value={event} onChange={e => setEvent(e.target.value as EventKind)}>
+          <option value="renewal">{tr("Renews")}</option><option value="end">{tr("Access ends")}</option>
         </select></label>
-        <label>Дата<input type="date" min="0001-01-01" max="9999-12-31" required value={date} onChange={e => setDate(e.target.value)} /></label>
+        <label>{tr("Date")}<input type="date" min="0001-01-01" max="9999-12-31" required value={date} onChange={e => setDate(e.target.value)} /></label>
       </>}
-      {kind === 'import' && !data.sourceAvailable && <p>Локальная база этапа 0 не найдена. Запустите прототип из корня проекта через npm start, затем обновите список в этом окне.</p>}
+      {kind === 'import' && !data.sourceAvailable && <p>{tr("Stage 0 database not found. Run npm start from the project root, then refresh this list.")}</p>}
       {kind === 'import' && data.sourceAvailable && <>
-        <p>Скопировать проекты, профили, заметки и переписку из локального чата этапа 0? Завершите текущий диалог в прототипе перед импортом.</p>
-        <p>{data.revision === 0 ? 'Исходные записи «Мой проект», Codex заменятся импортированными.' :
-          'Новые записи добавятся к существующим. Одноимённые профили останутся раздельными.'}</p>
-        <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
+        <p>{tr("Copy projects, profiles, notes and chats from the local Stage 0 chat? Finish the conversation in the prototype before importing.")}</p>
+        <p>{data.revision === 0 ? tr("Imported data will replace the initial “My project” and Codex entries.") :
+          tr("New entries will be added to existing ones. Profiles with the same name will stay separate.")}</p>
+        <p>{tr("You can import once. Imported projects stay closed until you grant access. CLI sign-ins aren't transferred.")}</p>
       </>}
       {kind === 'about' && <>
-        <p>Pult · {currentBuild}</p>
-        <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
-        <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
+        <p>Pult · {currentBuild()}</p>
+        <p>{tr("Manage projects, profiles and subscription dates. Data is stored locally in SQLite without encryption.")}</p>
+        <p>{tr("Chat uses the installed Codex CLI. The selected service receives your message and any attached context. Extra charges depend on your subscription settings with the provider.")}</p>
       </>}
       {error && <p role="alert" className="warning">{error}</p>}
       <div className="actions flex items-center justify-end gap-2">
         {model.kind === 'subscription' && model.profile.eventDate && <button className="plain mr-auto" type="button"
-          disabled={busy} onClick={() => void submit({ type: 'subscription', profile: model.profile.id, event: null })}>Убрать дату</button>}
-        {kind === 'renameGroup' && !remove && <button type="button" className="plain mr-auto" disabled={busy} onClick={() => setRemove(true)}>Удалить папку…</button>}
-        {kind !== 'files' && kind !== 'about' && <button type="button" className="plain cancel" onClick={close} disabled={busy}>Отмена</button>}
+          disabled={busy} onClick={() => void submit({ type: 'subscription', profile: model.profile.id, event: null })}>{tr("Clear date")}</button>}
+        {kind === 'renameGroup' && !remove && <button type="button" className="plain mr-auto" disabled={busy} onClick={() => setRemove(true)}>{tr("Delete folder…")}</button>}
+        {kind !== 'files' && kind !== 'about' && <button type="button" className="plain cancel" onClick={close} disabled={busy}>{tr("Cancel")}</button>}
         <button type="submit" className={deleting || remove ? 'confirm-delete' : 'primary'} disabled={busy || (model.kind === 'moveChat' && destination === (model.chat.group ?? '')) || (kind === 'import' && !data.sourceAvailable)}>
           {deleting || remove ? <Trash2 /> : kind === 'import' ? <ArrowDownToLine /> : kind !== 'pool' && <Check />}{confirm}
         </button>

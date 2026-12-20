@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { Status } from '../features/Usage'
@@ -43,8 +44,8 @@ export const expired = (a: Status, now: number) =>
 
 export function age(checkedAt: number, now: number) {
   const elapsed = Math.max(0, now - checkedAt)
-  if (elapsed < 60) return 'только что'
-  if (elapsed < 3600) return Math.floor(elapsed / 60) + ' мин назад'
-  if (elapsed < 86400) return Math.floor(elapsed / 3600) + ' ч назад'
-  return Math.floor(elapsed / 86400) + ' дн назад'
+  if (elapsed < 60) return tr("just now")
+  if (elapsed < 3600) return Math.floor(elapsed / 60) + tr(" min ago")
+  if (elapsed < 86400) return Math.floor(elapsed / 3600) + tr(" h ago")
+  return Math.floor(elapsed / 86400) + tr(" d ago")
 }

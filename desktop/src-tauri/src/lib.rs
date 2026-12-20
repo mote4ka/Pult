@@ -2,6 +2,7 @@ mod chat;
 mod context;
 mod domain;
 mod files;
+mod language;
 mod providers;
 mod recovery;
 mod repository;
@@ -144,6 +145,7 @@ pub fn run() {
             backup_workspace,
             restore_workspace,
             tray::connect_tray,
+            language::configure_language,
             link_repository,
             files::link_files,
             files::pick_project_folder,

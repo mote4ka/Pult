@@ -1,3 +1,4 @@
+import { tr, type MessageKey } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Conversation } from '../ipc/workspace'
@@ -5,12 +6,13 @@ import { Popup } from './Popup'
 import { useWorkspace } from '../state/workspace'
 import type { Model } from './Usage'
 
-const levels: Record<string, string> = {
-  none: 'Без рассуждения', minimal: 'Минимальный', low: 'Низкий', medium: 'Средний',
-  high: 'Высокий', xhigh: 'Очень высокий', max: 'Максимальный', ultra: 'Ультра',
+const levels: Record<string, MessageKey> = {
+  none: "None", minimal: "Minimal", low: "Low", medium: "Medium",
+  high: "High", xhigh: "Extra high", max: "Maximum", ultra: "Ultra",
 }
 export function effortName(value: string) {
-  return levels[value] ?? value
+  const label = Object.hasOwn(levels, value) && levels[value]
+  return label ? tr(label) : value
 }
 
 export function generation(chat: Conversation, models: Model[]) {
@@ -38,24 +40,24 @@ export function ModelPicker({ chat, models, disabled }: { chat: Conversation, mo
     }
   }
   return <div className="model-picker" ref={ref}>
-    <button ref={trigger} className="plain pick" aria-label="Выбрать модель" title="Модель и уровень рассуждения"
+    <button ref={trigger} className="plain pick" aria-label={tr("Select model")} title={tr("Model and reasoning effort")}
       disabled={!models.length || disabled || busy} aria-expanded={!!menu} onClick={() => open(menu ? undefined : 'models')}>
-      <strong className="truncate">{model?.label ?? chat.model ?? 'Модель'}</strong>
+      <strong className="truncate">{model?.label ?? chat.model ?? tr("Model")}</strong>
       {effort && <span className="effort">{effortName(effort)}</span>}<ChevronDown />
     </button>
     {menu && <Popup trigger={trigger} close={() => open(undefined)} className="model-list"
-      label={menu === 'models' ? 'Выбор модели' : 'Глубина рассуждения'}>
+      label={menu === 'models' ? tr("Model selection") : tr("Reasoning depth")}>
       {menu === 'models' || !model ? <>
         {model && model.efforts.length > 0 && <button className="plain reasoning" onClick={() => open('effort')}>
-          Рассуждение<small className="ml-auto">{effort && effortName(effort)}</small><ChevronRight />
+          {tr("Reasoning")}<small className="ml-auto">{effort && effortName(effort)}</small><ChevronRight />
         </button>}
-        <div className="popup-label">Модели аккаунта</div>
+        <div className="popup-label">{tr("Account models")}</div>
         {models.map(m => <button key={m.id} disabled={busy} className="plain" aria-pressed={model?.id === m.id}
           onClick={() => void pick(m, effort && m.efforts.includes(effort) ? effort : m.preferred)}>
           {m.label}{model?.id === m.id && <Check className="ml-auto" />}</button>)}
       </> : <>
         <button className="plain reasoning" onClick={() => open('models')}><ChevronLeft />{model.label}</button>
-        <div className="popup-label">Уровень рассуждения</div>
+        <div className="popup-label">{tr("Reasoning effort")}</div>
         {model.efforts.map(value => <button key={value} className="plain" disabled={busy} aria-pressed={value === effort}
           onClick={() => void pick(model, value)}>{effortName(value)}{value === effort && <Check className="ml-auto" />}</button>)}
       </>}

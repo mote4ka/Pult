@@ -1,3 +1,4 @@
+import { locale, tr } from '../i18n'
 import { create } from 'zustand'
 import { describe, update, workspace } from '../ipc/workspace'
 import type { Change, Profile, Project, Snapshot } from '../ipc/workspace'
@@ -12,11 +13,11 @@ export function daysLeft(date: string, now: Date) {
 
 export function until(date: string, now = new Date()): string {
   const days = daysLeft(date, now)
-  if (!Number.isFinite(days) || days < 0) return 'Уточнить дату'
-  if (days === 0) return 'Сегодня'
-  if (days === 1) return 'Завтра'
-  const unit = new Intl.PluralRules('ru').select(days)
-  return `Через ${days} ${unit === 'one' ? 'день' : unit === 'few' ? 'дня' : 'дней'}`
+  if (!Number.isFinite(days) || days < 0) return tr("Check date")
+  if (days === 0) return tr("Today")
+  if (days === 1) return tr("Tomorrow")
+  const time = new Intl.RelativeTimeFormat(locale).format(days, 'day')
+  return time.charAt(0).toUpperCase() + time.slice(1)
 }
 
 interface Workspace {

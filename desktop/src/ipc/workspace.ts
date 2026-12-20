@@ -1,3 +1,4 @@
+import { statusText, tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 
 export type Provider = 'codex'
@@ -100,4 +101,4 @@ export const update = (revision: number, change: Change) =>
 export const history = (chat: string) => invoke<Turn[]>('history', { chat })
 
 export const describe = (e: unknown) =>
-  typeof e === 'string' ? e : 'Не удалось открыть хранилище. Запустите приложение через Tauri.'
+  typeof e === 'string' ? statusText(e) : tr("Could not open storage. Start the app through Tauri.")

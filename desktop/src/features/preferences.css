@@ -1,3 +1,13 @@
+.prefs-language {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.prefs-language span { font-weight: 600; }
+.prefs-language select { width: auto; max-width: 100%; padding: 7px 10px; }
 dialog.preferences {
   width: min(846px, 100vw - 48px);
   height: min(694px, 100dvh - 48px);
@@ -136,7 +146,17 @@ dialog.preferences {
   .theme-presets { gap: 11px; }
 }
 @media (max-height: 650px) {
-  dialog.preferences { height: calc(100dvh - 24px); }
+  .prefs-language {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.prefs-language span { font-weight: 600; }
+.prefs-language select { width: auto; max-width: 100%; padding: 7px 10px; }
+dialog.preferences { height: calc(100dvh - 24px); }
   .theme-editor .theme-dimensions label { min-height: 30px; }
   .theme-sample > div:last-child > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .prefs-layout nav { padding-top: 16px; }

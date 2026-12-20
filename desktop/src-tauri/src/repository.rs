@@ -139,7 +139,11 @@ pub async fn link_repository(
     revision: i64,
 ) -> Result<Option<Snapshot>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title("Разрешить Pult локальную проверку папки Git")
+        .set_title(crate::language::label(
+            "Allow Pult to check the Git folder locally",
+            "Разрешить Pult локальную проверку папки Git",
+            "允许 Pult 在本地检查 Git 文件夹",
+        ))
         .pick_folder()
         .await
     else {

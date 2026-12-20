@@ -1,113 +1,115 @@
 # Pult
 
-Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
-**Desktop 0.13.0 · Бета** · [Скачать для Windows, Apple Silicon и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
+Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-![Pult в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
+**Desktop 0.14.0 · Beta** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
-## Установка на Windows, macOS и Fedora
+![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
-1. Откройте [последнюю сборку](https://github.com/mote4ka/Pult/releases/latest). Для macOS и Fedora в обычной бете перейдите по ссылке на последний общий выпуск. Для Windows x64 выберите **Установщик** (`Pult-Setup.exe`) или **EXE без установки** (`Pult.exe`). На Mac с Apple Silicon распакуйте `Pult-macOS.zip` и перенесите `Pult.app` в «Программы». Бета не прошла нотарификацию Apple. Для Fedora 44 x86_64 нажмите **Скачать RPM** и разверните «Установка на Fedora». В описании выпуска также есть ссылка на контрольные суммы.
-2. В Pult откройте **Аккаунты → Как подключить**. Если Pult не нашёл [Codex CLI](https://github.com/openai/codex#installation), нажмите **Установить Codex CLI**. Pult скачает и проверит клиент для всех профилей. Для входа нажмите **Войти через ChatGPT**. Чтобы выбрать другой браузер или профиль, нажмите **Скопировать ссылку** и откройте её на том же компьютере. Pult ждёт подтверждения до 10 минут.
-3. Откройте **Аккаунты** и проверьте адрес, рабочее пространство и остаток лимита. Первый профиль использует текущий вход Codex CLI.
-4. Нажмите **Новый чат**. Чтобы выбрать модель и уровень рассуждения, нажмите название модели рядом со стрелкой отправки.
+## Install on Windows, macOS or Fedora
 
-При обновлении с 0.4.0 Pult переносит переписку каждого проекта в его первый чат и сохраняет привязки сессий. Версия 0.6.0 обновляет схему базы данных. Для возможного отката перед первым запуском закройте приложение и сохраните копию [локальной базы](desktop/README.md#локальные-данные-и-импорт).
+1. Open the [latest build](https://github.com/mote4ka/Pult/releases/latest). For **Windows x64**, download the installer (`Pult-Setup.exe`) or the portable app (`Pult.exe`). For **macOS and Fedora**, follow the link in the release notes to the latest cross-platform build. On Apple Silicon, unzip `Pult-macOS.zip` and move `Pult.app` to Applications. The beta has not been notarized by Apple. On Fedora 44 x86_64, download the RPM and expand the Fedora installation instructions. Checksums are linked in the release notes.
+2. Open **Accounts → How to connect**. If Pult can't find [Codex CLI](https://github.com/openai/codex#installation), click **Install Codex CLI now**. Pult downloads and verifies the client for all profiles. Click **Sign in with ChatGPT**. To use another browser or browser profile, click **Copy link** and open the link on this computer. Pult waits up to 10 minutes for confirmation.
+3. Check the email address, workspace and available quota in **Accounts**. The first profile uses your existing Codex CLI sign-in.
+4. Click **New chat**. Click the model name next to the send arrow to choose a model and reasoning effort.
 
-### Как обновить Pult
+**Language** follows your operating system by default. In **Settings → General → Language**, choose English, Russian or Simplified Chinese, or restore **System default**. Unsupported system languages use English. The setting is saved on this device. Changing it keeps your chat, drafts and project names intact.
 
-С версии 0.11.0 откройте **Настройки → Обновления**. Pult сам проверяет GitHub при запуске и каждые шесть часов. Можно отключить фоновую проверку или нажать **Проверить** вручную. Нажмите **Установить**, чтобы скачать пакет. После проверки подписи Pult сделает резервную копию и перезапустится. Завершите активные запросы и сохраните черновики перед установкой.
+When upgrading from 0.4.0, Pult moves each project's conversation into its first chat and keeps the session links. Version 0.6.0 changes the database schema. Before opening the new version, quit Pult and copy the [local database](desktop/README.md#локальные-данные-и-импорт) if you might need to roll back.
 
-Для перехода с более старых версий один раз установите новый выпуск вручную.
+### Update Pult
 
-Начиная с версии 0.9.0 откройте **Настройки → Резервные копии → Создать копию**. В предыдущих версиях сначала закройте Pult и сохраните отдельно папку с базой. При удалении приложения оставьте данные на диске. [Инструкция по восстановлению](desktop/README.md#обновление-и-восстановление).
+Since 0.11.0, open **Settings → Updates**. Pult checks GitHub at startup and every six hours. You can turn off background checks or select **Check now**. Click **Install** to download the update. Pult verifies the signature, backs up your data and restarts. Finish running tasks and save your drafts first. For older versions, install a recent build manually once.
 
-## Чаты и модели
+Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, quit Pult and copy the database folder. Keep your local data if you uninstall the app. [Recovery instructions](desktop/README.md#обновление-и-восстановление).
 
-Пока один чат отвечает, можно переключиться на другой проект, открыть аккаунты или отправить вопрос в соседний чат. Вращающийся индикатор рядом с названием показывает активный запрос, точка сообщает о новом ответе. Каждый чат можно остановить отдельно. В текущем чате уже можно набрать следующий вопрос.
+## Chats and models
 
-- **Проекты** объединяют чаты, заметку и правила доступа к аккаунтам. Новый чат открывается в текущем проекте. Значок карандаша рядом с другой папкой создаёт чат сразу в ней. Если переключиться на другой разговор, пустой чат исчезнет из панели. Чаты с черновиками остаются до закрытия приложения.
-- **Правая кнопка мыши** открывает меню выбранного чата, проекта, папки или аккаунта. Для сообщений и выделенного текста доступны команды копирования. В поле ввода можно вырезать, копировать, вставлять и выделять весь текст.
-- **Удаление** доступно через меню чата или проекта. После подтверждения Pult удаляет локальную историю, включая архивные чаты удаляемого проекта. Файлы на компьютере и аккаунты сохраняются. Чтобы временно скрыть чат, отправьте его в архив.
-- **Папки чатов** создаются значком папки с плюсом рядом с проектом. В меню чата выберите **… → Переместить**. Можно выбрать существующую папку или создать новую. Удаление папки оставляет переписку в проекте.
-- **Рабочую папку** можно выбрать при создании проекта или позже кнопкой **Папка** над чатом. После выбора Codex сразу получает чтение и запись текстовых файлов. Выберите папку без секретов. Содержимое прочитанных файлов видит модель выбранного аккаунта. [Как ограничен доступ](desktop/README.md#рабочая-папка-на-компьютере).
-- **Недавние** показывают до 15 последних разговоров из всех проектов. Закреплённые чаты вынесены в отдельный список. В меню **…** можно переименовать, закрепить или архивировать чат. Архив доступен внизу панели.
-- **Модель и рассуждение** сохраняются в каждом чате отдельно. Новый разговор наследует последний ручной выбор. Открытие старого чата его не меняет. Список доступных вариантов Pult получает от Codex CLI.
-- **Ответы** появляются по мере генерации. Pult отображает формулы LaTeX, таблицы, списки задач и блоки кода. Можно скопировать весь ответ или отдельный блок.
-- **Ход работы** показывает таймер, комментарии Codex и операции с файлами. После ответа разверните **Шаги**. Рядом с моделью сохраняются время и число токенов, если клиент его сообщил. В сумму входит входной контекст.
+While a reply is in progress, you can switch projects, open Accounts, send a question in another chat or draft a follow-up. A spinner marks a running request and a dot marks a new reply. Stop each chat independently.
+
+- **Projects** group chats, notes and account access rules. New chats open in the current project. Use the pencil next to another project or folder to start a chat there. Empty chats disappear from the sidebar when you leave them. Chats with drafts stay until you quit Pult.
+- **Right-click** a chat, project, folder or account for its actions. Copy a message, code block or selection. In the message field you can cut, copy, paste and select all.
+- **Delete** a chat or project from its menu. After confirmation Pult removes the local history, including archived chats in a deleted project. Local files and accounts are preserved. Archive a chat to hide it temporarily.
+- **Chat folders** are created with the folder-plus icon next to a project. Use **… → Move** to choose an existing folder or create one. Deleting a folder keeps its chats in the project.
+- **Working folders** can be connected when you create a project or later with **Folder** above the chat. Codex immediately gains read and write access to text files. Choose a folder without secrets. The selected account's model receives the contents of files it reads. [Scope of file access](desktop/README.md#рабочая-папка-на-компьютере).
+- **Recent** shows up to 15 conversations across projects. Pinned chats have their own list. Use **…** to rename, pin or archive a chat. Find the archive at the bottom of the sidebar.
+- **Model and reasoning effort** are saved per chat. A new chat inherits the last manual choice. Opening an older chat preserves that default. Codex CLI supplies the available options.
+- **Replies** stream into the chat with LaTeX formulas, tables, task lists and code blocks. Copy the full reply or a single block.
+- **Progress** shows elapsed time, Codex updates and file operations. Expand **Steps** after completion. The duration and token count, when available, appear beside the model. The total includes input context.
 
 <details>
-<summary>Посмотреть меню выбора модели</summary>
+<summary>View the model picker</summary>
 
-![Меню моделей текущего аккаунта и настройка уровня рассуждения](test/previews/pult-models.png)
+![Available models and reasoning effort for the selected account](test/previews/pult-models.png)
 
 </details>
 
-| Действие | Windows и Linux | macOS |
+| Action | Windows and Linux | macOS |
 | --- | --- | --- |
-| Перейти к чату или аккаунтам | `Ctrl + 1` / `Ctrl + 2` | `⌘ + 1` / `⌘ + 2` |
-| Закрыть меню или остановить ответ в поле ввода | `Esc` | `Esc` |
-| Создать чат | `Ctrl + N` | `⌘ + N` |
-| Найти чат или проект | `Ctrl + K` | `⌘ + K` |
-| Отправить сообщение | `Enter` | `Return` |
-| Добавить строку | `Shift + Enter` | `Shift + Return` |
+| Open chat or accounts | `Ctrl + 1` / `Ctrl + 2` | `⌘ + 1` / `⌘ + 2` |
+| Close a menu or stop a reply in the message field | `Esc` | `Esc` |
+| New chat | `Ctrl + N` | `⌘ + N` |
+| Find a chat or project | `Ctrl + K` | `⌘ + K` |
+| Send | `Enter` | `Return` |
+| Insert a line break | `Shift + Enter` | `Shift + Return` |
 
-## Как продолжить разговор с другого аккаунта
+## Continue a conversation on another account
 
-Допустим, вы обсудили несколько вариантов названия и хотите передать второму аккаунту только итоговый список.
+Suppose you've discussed a range of names and want the second account to see only the shortlist.
 
-1. В разделе **Аккаунты** нажмите **Добавить профиль**. Задайте имя и нажмите **Продолжить → Войти через ChatGPT**. Проверьте, какой аккаунт выбран в браузере. Для дополнительного профиля Pult использует отдельный каталог `CODEX_HOME`.
-2. Нажмите **Открыть чат** в мастере или выберите получателя над перепиской. Pult предложит завершённые пары «вопрос — ответ», появившиеся после последнего ответа этого аккаунта в текущем чате.
-3. Оставьте нужные реплики или замените текст в предпросмотре итоговым списком. При желании добавьте заметку проекта. Размер вложения ограничен 24 000 знаков.
-4. Нажмите **Перейти с контекстом**. Проверьте вложение и отправьте следующий вопрос. До отправки текст остаётся в Pult.
+1. In **Accounts**, select **Add profile**. Name it, then choose **Continue → Sign in with ChatGPT**. Check the account in the browser. Pult gives each additional profile a separate `CODEX_HOME` directory.
+2. Click **Open chat** in the setup wizard or select the recipient above the conversation. Pult suggests completed exchanges since that account's last reply in the current chat.
+3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. The attachment limit is 24,000 characters.
+4. Choose **Switch with context**. Review the attachment and send your next message. The text stays in Pult until you send it.
 
-У каждого аккаунта своя сессия в каждом чате. **Вернуться** позволяет продолжить сессию предыдущего аккаунта. Кнопка **+** у поля ввода открывает выбор контекста в любой момент. Черновики разделены по чатам и аккаунтам и хранятся до закрытия приложения.
+Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Drafts are separate for each chat and account and last until you quit the app.
 
-## Контекст проекта
+## Project context
 
-**Карточка задачи** в шапке чата хранит цель, решения и следующий шаг. **Заметка проекта** доступна из всех его чатов. Через **+** выберите, что приложить к следующему сообщению. В разделе **Доступ** передачу контекста можно отключить для отдельных профилей.
+The **Task card** in the chat header stores the goal, decisions and next step. The **Project note** is available in all chats in the project. Use **+** to choose what to attach to your next message. Disable context sharing for individual profiles under **Access**.
 
-В заметке проекта можно подключить корневую папку Git для локальной сверки. Ветка, коммит и число правок добавляются в текст только по вашему выбору. Если состояние изменилось после подтверждения, Pult сохранит вопрос и попросит проверить вложение заново. [Подробности и ограничения](desktop/README.md#контекст-и-рабочая-копия).
+In the project note, connect a local Git repository root to check the working tree. Include the branch, commit and number of changes only when you choose to. If the working tree changes after approval, Pult keeps your question and asks you to review the attachment again. [Details and limitations](desktop/README.md#контекст-и-рабочая-копия).
 
-## Быстрый выбор и настройки
+## Quick access and settings
 
-- **Ctrl+K** на Windows или **⌘K** на macOS открывает поиск чатов и доступных профилей текущего проекта. Введите название, перемещайтесь стрелками и нажмите Enter. Перед сменой профиля Pult покажет получателя и предложит выбрать контекст.
-- В системном меню Pult можно скрыть окно, начать чат, открыть список аккаунтов или обновить лимиты. Запросы продолжаются и со скрытым окном.
-- **Настройки** внизу панели открываются также через **Ctrl+,** или **⌘,**. Здесь можно скрыть адреса аккаунтов и выбрать напоминания внутри приложения о лимитах и датах подписок.
+- **Ctrl+K** on Windows or **⌘K** on macOS searches chats and eligible profiles in the current project. Type a name, use the arrows and press Enter. Pult shows the recipient and context options before switching profiles.
+- Use the tray menu to hide the window, start a chat, open accounts or refresh limits. Requests continue while the window is hidden.
+- Open **Settings** at the bottom of the sidebar or press **Ctrl+,** or **⌘,**. Hide account email addresses and configure in-app reminders for quota and subscription dates.
 
-## Оформление
+## Appearance
 
-Откройте **Настройки → Кастомизация**. У Pult девять встроенных тем. Выберите **Omarchy** для пиксельной графики и моноширинного текста, **Lucid** для Liquid Glass и плавной фокусировки букв или **Text** для лаконичного терминала. Ещё три варианта с отдельными окнами — «Графит», «Песок» и «Гавань».
+Open **Settings → Customization**. Pult includes nine themes. Choose **Omarchy** for pixel art and monospace type, **Lucid** for Liquid Glass and a focus effect on incoming text, or **Text** for a minimal terminal. **Graphite**, **Sand** and **Harbor** use separate panels.
 
-Нажмите **Создать тему**, чтобы настроить цвета, шрифты, ширину чата, скругления, прозрачность, фон и эффекты ответа. Можно загрузить изображение, GIF или видео и [перенести настройки в JSON](desktop/README.md#свои-темы). Свои медиафайлы остаются на устройстве. **Экономный режим** останавливает движение фона и отключает шейдер и анимацию букв.
+Select **Create theme** to change colors, fonts, chat width, corner radii, opacity, backgrounds and reply animations. Use an image, GIF or video and [transfer settings as JSON](desktop/README.md#свои-темы). Your media stays on this device. **Power saver** pauses background motion and disables the shader and letter effects.
 
-| Omarchy | Lucid | Настройка ответов |
+| Omarchy | Lucid | Reply effects |
 | :---: | :---: | :---: |
-| [![Пиксельный экран нового чата](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![Чат с полупрозрачными панелями](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![Анимация в редакторе темы](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
+| [![Pixel art in a new chat](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![Translucent chat panels](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![Animation controls in the theme editor](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
 
-Потяните за правую границу боковой панели, чтобы изменить её ширину. Двойной щелчок вернёт исходный размер. Pult запомнит выбранную ширину после перезапуска.
+Drag the sidebar's right edge to resize it. Double-click to reset. Pult remembers the width after restart.
 
-[Все встроенные темы](test/previews/pult-themes.png). Выбор сохраняется на устройстве для всех проектов. По умолчанию включена графитовая тема с зелёным акцентом. Примеры для импорта — [Сумерки](desktop/themes/twilight.json) и [Бумага](desktop/themes/paper.json).
+[Browse all themes](test/previews/pult-themes.png). The selection applies to every project on this device. The default is dark graphite with a green accent. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
 
-| Стандартная | Codex | Claude Code |
+| Standard | Codex | Claude Code |
 | :---: | :---: | :---: |
-| [![Графитовая тема с зелёным акцентом](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Тёмная тема Codex](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Тёплая тёмная тема в стиле Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
+| [![Graphite with a green accent](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Dark Codex theme](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Warm dark theme inspired by Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
 
-Во всех темах за ответы отвечает Codex CLI. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
+Codex CLI handles replies in every theme. Claude Code is a visual theme only. Screenshots show the Russian interface with sample conversations and a demo address.
 
-## Аккаунты, лимиты и данные
+## Accounts, limits and data
 
-- Переключатель **В пуле** включает или приостанавливает профиль во всех проектах. Через **Доступ** можно ограничить список профилей для одного проекта. Закреплённый аккаунт сохраняется для проекта после перезапуска.
-- В **Аккаунты → Журнал лимитов** доступны последние 20 событий для каждого активного профиля. Pult отдельно отслеживает восстановление каждого периода. Отправка станет доступна, когда CLI подтвердит доступ по всем лимитам.
-- Pult показывает остаток квоты и время сброса по данным CLI. Дату продления или окончания подписки нужно указать вручную. По ней приложение считает оставшиеся дни.
-- Pult использует вход через ChatGPT. При исчерпании лимита он останавливает отправку. Автоматического перехода на API-ключ или другой аккаунт нет. Настройки платного перерасхода проверяйте у провайдера.
-- История, переданные фрагменты и заметки хранятся локально в SQLite без шифрования. При отправке Codex получает вопрос и выбранный контекст. Не публикуйте базу и каталоги профилей.
-- По умолчанию проект организует переписку. Доступ к файлам включается отдельно кнопкой **Папка**. Сверка Git в заметке проекта сама по себе права редактирования не даёт.
+- **In pool** enables or pauses a profile across projects. **Access** limits which profiles can use one project. A pinned account stays pinned after restart.
+- **Accounts → Quota history** lists up to 20 recent events for each active profile. Pult tracks each window separately. Sending resumes once the CLI confirms all limits allow it.
+- Pult shows remaining quota and reset times reported by the CLI. Enter the subscription renewal or end date manually to see the days remaining.
+- Pult uses ChatGPT sign-in. At the limit, sending stops. Pult never switches automatically to an API key or another account. Check paid overage settings with your provider.
+- Chat history, shared excerpts and notes are stored locally in unencrypted SQLite. Codex receives your message and selected context when you send. Keep the database and profile folders private.
+- Projects organize chats. File access requires a working folder. Connecting Git for local checks alone grants no editing permissions.
 
-## Запуск из исходников
+## Run from source
 
-Для разработки нужны Node.js 22.13+ из ветки 22, стабильный Rust и [системные зависимости Tauri 2](https://v2.tauri.app/start/prerequisites/). Codex CLI можно установить прямо в Pult при первом подключении аккаунта.
+Use Node.js 22.13 or later in the 22.x series, stable Rust and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/). You can install Codex CLI from Pult when connecting your first account.
 
 ```sh
 git clone https://github.com/mote4ka/Pult.git
@@ -116,7 +118,7 @@ npm ci
 npm run dev
 ```
 
-Интерфейс написан на React и TypeScript. Ядро на Rust управляет процессами CLI, проверяет доступ к профилям и хранит историю в SQLite. Следующие команды выполняются из `desktop/`.
+The interface uses React and TypeScript. The Rust core manages CLI processes, checks profile access and stores history in SQLite. Run these commands from `desktop/`.
 
 ```sh
 npm run check
@@ -125,18 +127,20 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает для **Windows x64** установщик и переносной EXE, проверяет их и публикует в [Latest](https://github.com/mote4ka/Pult/releases/latest). Для Fedora 44 и Mac на Apple Silicon открывайте последний общий выпуск по ссылке в описании беты.
+Each push to `main` runs [GitHub Actions](.github/workflows/desktop.yml) to build, verify and publish the Windows x64 installer and portable EXE to [Latest](https://github.com/mote4ka/Pult/releases/latest). For Fedora 44 and Apple Silicon, follow the link to the latest cross-platform release in the beta notes.
 
-**Beta Release** для трёх платформ запускается вручную через [Desktop → Run workflow](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) на `main` с вариантом **Beta Release** или при пуше тега `vX.Y.Z-beta.N`. Стабильный тег `vX.Y.Z` готовит черновик **Release** для всех платформ. [Версии, каналы обновлений и установка RPM](desktop/README.md#сборки).
+To build a three-platform **Beta Release**, select **Desktop → Run workflow → Beta Release** on [main](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) or push a `vX.Y.Z-beta.N` tag. A stable `vX.Y.Z` tag prepares a draft **Release** for all platforms. [Versions, update channels and RPM installation](desktop/README.md#сборки).
 
-## Документация
+## Documentation
 
-- [Руководство Desktop, хранение данных и импорт](desktop/README.md)
-- [Сценарии использования](docs/PRODUCT.md) и [дорожная карта](docs/ROADMAP.md)
-- [Архитектура](docs/ARCHITECTURE.md) и [стек](docs/STACK.md)
-- [Интеграции, подписки и конфиденциальность](docs/PROVIDERS.md)
-- [Проверки и выпуск](docs/TESTING.md)
+The detailed guides are in Russian.
 
-### Браузерный прототип 0.1.0
+- [Desktop guide, storage and import](desktop/README.md)
+- [Use cases](docs/PRODUCT.md) and [roadmap](docs/ROADMAP.md)
+- [Architecture](docs/ARCHITECTURE.md) and [technology stack](docs/STACK.md)
+- [Providers, subscriptions and privacy](docs/PROVIDERS.md)
+- [Testing and releases](docs/TESTING.md)
 
-Команда `npm start` из корня репозитория запускает ранний прототип с отдельной базой. Для него сохранены [инструкция по запуску и смене аккаунтов](docs/PROTOTYPE-GUIDE.md) и [описание локального API](docs/PROTOTYPE.md).
+### Browser prototype 0.1.0
+
+Run `npm start` at the repository root to launch the early prototype with a separate database. See the [startup and account switching guide](docs/PROTOTYPE-GUIDE.md) and [local API](docs/PROTOTYPE.md).

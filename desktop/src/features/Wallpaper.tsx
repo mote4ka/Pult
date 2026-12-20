@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '../i18n'
 import { memo, useEffect, useRef, useState } from 'react'
 import { defaults, wallpaperUrl } from '../state/appearance'
 import { readMedia } from '../state/themeMedia'
@@ -33,6 +34,7 @@ function Video({ url, play }: { url: string, play: boolean }) {
 }
 
 export const Wallpaper = memo(function Wallpaper({ theme, motion }: { theme: SavedTheme, motion: boolean }) {
+  useLanguage()
   const { media, file } = theme
   const [local, setLocal] = useState<{ id?: string, file?: Blob, type: string, url: string, moving: boolean }>()
   const [failed, setFailed] = useState(false)
@@ -67,7 +69,7 @@ export const Wallpaper = memo(function Wallpaper({ theme, motion }: { theme: Sav
   const a = { ...defaults, ...theme.look }
   const current = local?.id === media && local?.file === file ? local : undefined
   const url = current?.url ?? (media || file ? '' : wallpaperUrl(a.wallpaper))
-  if (failed) return <small role="status" className="wallpaper-error">Фон недоступен. Выберите файл заново в настройках темы.</small>
+  if (failed) return <small role="status" className="wallpaper-error">{tr("Background unavailable. Choose the file again in theme settings.")}</small>
   if (!url) return null
   const animate = visible && motion
   const dynamic = current?.moving

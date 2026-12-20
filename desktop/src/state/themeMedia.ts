@@ -1,10 +1,11 @@
+import { tr } from '../i18n'
 const types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/webm']
 export const mediaAccept = types.join(',')
-const unsupported = 'Не удалось прочитать фон. Выберите другое изображение или видео.'
+const unsupported = () => tr("Could not read the background. Choose a different image or video.")
 
 export async function inspectMedia(file: Blob) {
-  if (file.size > 64 * 1024 * 1024) throw Error('Размер фона не должен превышать 64 МиБ.')
-  if (!file.size || !types.includes(file.type)) throw Error(unsupported)
+  if (file.size > 64 * 1024 * 1024) throw Error(tr("Backgrounds cannot exceed 64 MiB."))
+  if (!file.size || !types.includes(file.type)) throw Error(unsupported())
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const tag = String.fromCharCode(...head)
   const valid = {
@@ -15,16 +16,16 @@ export async function inspectMedia(file: Blob) {
     'video/mp4': tag.slice(4, 8) === 'ftyp',
     'video/webm': tag.startsWith('\x1a\x45\xdf\xa3'),
   }
-  if (!valid[file.type as keyof typeof valid]) throw Error(unsupported)
+  if (!valid[file.type as keyof typeof valid]) throw Error(unsupported())
   const url = URL.createObjectURL(file)
   const source = file.type.startsWith('video/') ? document.createElement('video') : new Image()
   try {
     await new Promise<void>((resolve, reject) => {
-      const fail = () => reject(Error(unsupported))
+      const fail = () => reject(Error(unsupported()))
       const timer = setTimeout(fail, 12000)
       const done = (w: number, h: number) => {
         clearTimeout(timer)
-        if (!w || !h || w * h > 32_000_000) reject(Error('Выберите фон до 32 мегапикселей.'))
+        if (!w || !h || w * h > 32_000_000) reject(Error(tr("Choose a background up to 32 megapixels.")))
         else resolve()
       }
       source.onerror = () => { clearTimeout(timer); fail() }
@@ -65,12 +66,12 @@ export async function storeMedia(file: Blob) {
   try {
     await transaction('readwrite', store => store.put(file.slice(0, file.size, file.type), id))
     return id
-  } catch { throw Error('Не удалось сохранить фон. Проверьте свободное место.') }
+  } catch { throw Error(tr("Could not save the background. Check available disk space.")) }
 }
 
 export async function readMedia(id: string): Promise<Blob> {
   const file = await transaction('readonly', store => store.get(id))
-  if (!(file instanceof Blob) || !types.includes(file.type)) throw Error(unsupported)
+  if (!(file instanceof Blob) || !types.includes(file.type)) throw Error(unsupported())
   return file
 }
 

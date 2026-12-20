@@ -1,3 +1,4 @@
+import { locale, statusText, tr, useLanguage } from '../i18n'
 import { lazy, memo, Suspense, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
@@ -16,10 +17,10 @@ function CopyText({ value, label }: { value: string, label: string }) {
   return <button className="icon copy" title={status || label} aria-label={status || label} onClick={async () => {
     try {
       await navigator.clipboard.writeText(value)
-      set('Скопировано')
-    } catch { set('Не удалось скопировать') }
+      set(tr("Copied"))
+    } catch { set(tr("Could not copy")) }
     setTimeout(() => set(''), 1800)
-  }}>{status === 'Скопировано' ? <Check /> : <Copy />}</button>
+  }}>{status === tr("Copied") ? <Check /> : <Copy />}</button>
 }
 
 export function Answer({ text, animate = false }: { text: string, animate?: boolean }) {
@@ -33,8 +34,8 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
       const code = node?.children[0]
       const raw = code?.type === 'element' && code.children[0]?.type === 'text' ? code.children[0].value : ''
       const lang = code?.type === 'element' ? String(code.properties.className ?? '').replace('language-', '') : ''
-      return <div className="code-block"><div><span>{lang || 'Код'}</span>
-        <CopyText value={raw} label="Копировать код" /></div><pre>{children}</pre></div>
+      return <div className="code-block"><div><span>{lang || tr("Code")}</span>
+        <CopyText value={raw} label={tr("Copy code")} /></div><pre>{children}</pre></div>
     },
   }
   const plain = <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>
@@ -45,22 +46,23 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
 }
 
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
+  useLanguage()
   const menu = useMenu()
-  return <article onContextMenu={e => menu(e, 'Действия с сообщением', [
-    copyItem('Копировать вопрос', t.text),
-    ...(t.answer ? [copyItem('Копировать ответ', t.answer)] : []),
+  return <article onContextMenu={e => menu(e, tr("Message actions"), [
+    copyItem(tr("Copy question"), t.text),
+    ...(t.answer ? [copyItem(tr("Copy reply"), t.answer)] : []),
   ])}>
-    <div className="question" title={new Date(t.created).toLocaleString('ru')}>{t.text}</div>
-    {t.context && <details><summary>Переданный контекст</summary><p>{t.context}</p></details>}
+    <div className="question" title={new Date(t.created).toLocaleString(locale)}>{t.text}</div>
+    {t.context && <details><summary>{tr("Shared context")}</summary><p>{t.context}</p></details>}
     <div className="answer">
       <Steps steps={t.steps} />
       {t.answer && <Answer text={t.answer} />}
-      {t.state !== 'done' && <p className="warning">{t.error || 'Неполный ответ'}</p>}
+      {t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">
-        {t.answer && <CopyText value={t.answer} label="Копировать ответ" />}
+        {t.answer && <CopyText value={t.answer} label={tr("Copy reply")} />}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>
-        {t.elapsed != null && <small className="task-stats" title="Время выполнения и токены по данным Codex, включая входной контекст">
-          <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : ' · Токены недоступны'}
+        {t.elapsed != null && <small className="task-stats" title={tr("Duration and token count reported by Codex, including input context")}>
+          <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
         </small>}
       </div>
     </div>

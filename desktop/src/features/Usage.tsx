@@ -1,3 +1,4 @@
+import { locale, quotaText, statusText, tr } from '../i18n'
 import { age, clockChanged, localTime, maskAddress } from '../state/daily'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -129,24 +130,24 @@ export function recipient(a: Status) {
 }
 
 function clock(seconds: number) {
-  return new Date(seconds * 1000).toLocaleString('ru', {
+  return new Date(seconds * 1000).toLocaleString(locale, {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   })
 }
 
 export function Usage({ status: a, compact = false }: { status?: Status | undefined, compact?: boolean }) {
-  if (!a) return <small>Проверяю вход и лимиты…</small>
+  if (!a) return <small>{tr("Checking sign-in and limits…")}</small>
   return <div className="usage">
     {a.user && <small className="recipient">{recipient(a)}</small>}
-    {a.windows.map((w, i) => <div key={w.label + i} className="quota" title={w.reset ? 'Сброс ' + clock(w.reset) : 'Время сброса неизвестно'}>
-      <span>{w.label}</span>
-      <meter min={0} max={100} value={w.left} aria-label={'Осталось за период ' + w.label} />
+    {a.windows.map((w, i) => <div key={w.label + i} className="quota" title={w.reset ? tr("Resets ") + clock(w.reset) : tr("Reset time unknown")}>
+      <span>{quotaText(w.label)}</span>
+      <meter min={0} max={100} value={w.left} aria-label={tr("Remaining for ") + quotaText(w.label)} />
       <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
-      {!compact && <small>{w.reset ? 'до ' + clock(w.reset) : 'Без даты сброса'}</small>}
+      {!compact && <small>{w.reset ? tr("until ") + clock(w.reset) : tr("No reset date")}</small>}
     </div>)}
-    {a.ready && !a.windows.length && <small>Остаток неизвестен</small>}
-    {a.reason && <small className="warning">{a.reason}</small>}
-    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} · Проверено {age(a.checkedAt, Date.now() / 1000)}</small>}
+    {a.ready && !a.windows.length && <small>{tr("Remaining quota unknown")}</small>}
+    {a.reason && <small className="warning">{statusText(a.reason)}</small>}
+    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, Date.now() / 1000)}</small>}
   </div>
 }
 
@@ -161,20 +162,20 @@ export function QuotaHistory({ journal, accounts, profiles }: {
     return journal.history(p.id, identity).map(e => ({ ...e, id: p.id, name: p.name }))
   }).sort((a, b) => b.checkedAt - a.checkedAt) : []
   return <details className="quota-settings" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>Журнал лимитов</summary>
+    <summary>{tr("Quota history")}</summary>
     {open && <>
-      <small>До 20 последних событий для каждого профиля. Пороги и восстановление лимитов можно выбрать в настройках уведомлений.</small>
-      {!journal.persistent && <p className="warning">Не удалось сохранить журнал на устройстве.</p>}
+      <small>{tr("Up to 20 recent events per profile. Choose thresholds and recovery alerts in notification settings.")}</small>
+      {!journal.persistent && <p className="warning">{tr("Could not save history on this device.")}</p>}
       <div className="flex items-center justify-between gap-3">
-        <strong>История активных профилей</strong>
+        <strong>{tr("Active profile history")}</strong>
         {!!events.length && <button className="plain" onClick={() => {
           journal.clearHistory()
           redraw(n => n + 1)
-        }}>Очистить журнал</button>}
+        }}>{tr("Clear history")}</button>}
       </div>
       {events.length ? <ol>{events.map((e, i) => <li key={e.id + ':' + e.checkedAt + ':' + i}>
-        <small>{clock(e.checkedAt)}</small> <b>{e.name}</b> · {e.message}
-      </li>)}</ol> : <small>Для проверенных профилей событий пока нет.</small>}
+        <small>{clock(e.checkedAt)}</small> <b>{e.name}</b> · {quotaText(e.message)}
+      </li>)}</ol> : <small>{tr("No events yet for verified profiles.")}</small>}
     </>}
   </details>
 }

@@ -80,7 +80,11 @@ pub(crate) async fn pick_project_folder(
     pending: State<'_, std::sync::Arc<PendingFolder>>,
 ) -> Result<Option<PickedFolder>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title("Выберите рабочую папку нового проекта")
+        .set_title(crate::language::label(
+            "Choose a working folder for the new project",
+            "Выберите рабочую папку нового проекта",
+            "为新项目选择工作文件夹",
+        ))
         .pick_folder()
         .await
     else {
@@ -97,7 +101,11 @@ pub async fn link_files(
     revision: i64,
 ) -> Result<Option<Snapshot>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title("Подключить папку для чтения и записи Codex")
+        .set_title(crate::language::label(
+            "Connect a folder for Codex to read and write",
+            "Подключить папку для чтения и записи Codex",
+            "连接文件夹以供 Codex 读写",
+        ))
         .pick_folder()
         .await
     else {

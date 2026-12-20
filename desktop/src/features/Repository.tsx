@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FolderGit2, Unlink } from 'lucide-react'
@@ -22,15 +23,15 @@ export function Repository({ project }: { project: Project }) {
   return <section className="repository">
     <div className="flex items-center gap-2">
       <FolderGit2 />
-      <strong>Рабочая копия Git</strong>
+      <strong>{tr("Git working tree")}</strong>
       <button className="plain ml-auto" type="button" disabled={busy || choosing} onClick={() => void connect()}>
-        {choosing ? 'Выбор папки…' : project.folder ? 'Изменить' : 'Подключить папку'}
+        {choosing ? tr("Choosing folder…") : project.folder ? tr("Edit") : tr("Connect folder")}
       </button>
-      {project.folder && <button className="icon" type="button" aria-label="Отключить папку" title="Отключить папку"
+      {project.folder && <button className="icon" type="button" aria-label={tr("Disconnect folder")} title={tr("Disconnect folder")}
         disabled={busy || choosing} onClick={() => { setError(''); void save({ type: 'unlinkRepository', project: project.id }) }}><Unlink /></button>}
     </div>
     {project.folder && <div className="truncate path" title={project.folder}>{project.folder}</div>}
-    <small>Выберите корень репозитория для локальной сверки при передаче контекста. Привязка сохраняется сразу. Путь и файлы остаются на устройстве.</small>
+    <small>{tr("Choose the repository root for local checks during handoff. The link is saved immediately. The path and files stay on this device.")}</small>
     {error && <p role="alert" className="warning">{error}</p>}
   </section>
 }
@@ -52,14 +53,14 @@ export function WorkFolder({ project }: { project: Project }) {
   return <section className="work-folder">
     <strong>{project.name}</strong>
     {project.files && <p className="file-path">{project.files}</p>}
-    <p>После выбора папки Codex сможет читать и изменять текстовые файлы во всех чатах проекта. Для работы модели содержимое открытых файлов передаётся в выбранный аккаунт.</p>
-    <p>Выберите папку без секретов. При смене или отключении папки начнётся новая сессия. История чатов останется в Pult.</p>
+    <p>{tr("Choosing a folder lets Codex read and edit text files in every chat in the project. Opened file contents are sent to the selected account for processing.")}</p>
+    <p>{tr("Choose a folder without secrets. Changing or disconnecting the folder starts a new session. Chat history stays in Pult.")}</p>
     <div className="flex items-center gap-2">
       <button type="button" disabled={busy || choosing} onClick={() => void connect()}>
-        {choosing ? 'Выбор папки…' : project.files ? 'Сменить папку' : 'Выбрать папку'}
+        {choosing ? tr("Choosing folder…") : project.files ? tr("Change folder") : tr("Choose folder")}
       </button>
       {project.files && <button className="plain" type="button" disabled={busy || choosing}
-        onClick={() => { fail(''); void save({ type: 'unlinkFiles', project: project.id }) }}><Unlink />Отключить</button>}
+        onClick={() => { fail(''); void save({ type: 'unlinkFiles', project: project.id }) }}><Unlink />{tr("Disconnect")}</button>}
     </div>
     {error && <p role="alert" className="warning">{error}</p>}
   </section>

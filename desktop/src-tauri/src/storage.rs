@@ -161,7 +161,7 @@ fn delete_project(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM access WHERE project=?1", [id])?;
     require(db.execute("DELETE FROM projects WHERE id=?1", [id])?)?;
     if !db.prepare("SELECT 1 FROM projects")?.exists([])? {
-        create_project(db, "Мой проект")?;
+        create_project(db, crate::language::starter_project())?;
     }
     Ok(())
 }
@@ -375,6 +375,10 @@ impl Store {
             v @ 0..=1 => {
                 if v == 0 {
                     tx.execute_batch(include_str!("../migrations/001_workspace.sql"))?;
+                    tx.execute(
+                        "UPDATE projects SET name=?1 WHERE id='first'",
+                        [crate::language::starter_project()],
+                    )?;
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }

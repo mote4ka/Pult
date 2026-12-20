@@ -1,3 +1,4 @@
+import { locale, statusText, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { ArrowDownToLine, RefreshCw } from 'lucide-react'
@@ -7,8 +8,8 @@ import mark from '../../mark.svg'
 
 const interval = 6 * 60 * 60 * 1000
 type Progress = { stage: 'download', percent: number } | { stage: 'verify' | 'backup' | 'install' }
-const label = (version: string) => version.replace('-beta.', ' · Бета ')
-export const currentBuild = label(import.meta.env.VITE_PULT_VERSION)
+const label = (version: string) => version.replace('-beta.', tr(" · Beta "))
+export const currentBuild = () => label(import.meta.env.VITE_PULT_VERSION)
 
 export function useUpdates(automatic: boolean) {
   const [available, setAvailable] = useState<string | null>(null)
@@ -29,7 +30,7 @@ export function useUpdates(automatic: boolean) {
       setAvailable(version)
       setChecked(new Date())
     } catch (e) {
-      setError(typeof e === 'string' ? e : 'Не удалось проверить обновления. Попробуйте ещё раз.')
+      setError(typeof e === 'string' ? statusText(e) : tr("Could not check for updates. Try again."))
     } finally {
       active.current = false
       setChecking(false)
@@ -61,7 +62,7 @@ export function useUpdates(automatic: boolean) {
     try {
       await invoke('install_update', { expectedVersion: available, progress })
     } catch (e) {
-      setError(typeof e === 'string' ? e : 'Не удалось установить обновление. Повторите попытку.')
+      setError(typeof e === 'string' ? statusText(e) : tr("Could not install the update. Try again."))
     } finally {
       progress.onmessage = () => {}
       active.current = false
@@ -74,10 +75,10 @@ export type Updates = ReturnType<typeof useUpdates>
 
 function stageName(progress: Progress) {
   switch (progress.stage) {
-    case 'download': return progress.percent ? `Загружено ${progress.percent}%` : 'Загружаю обновление…'
-    case 'verify': return 'Проверяю подпись пакета…'
-    case 'backup': return 'Создаю резервную копию…'
-    case 'install': return 'Устанавливаю обновление…'
+    case 'download': return progress.percent ? tr("Downloaded {0}%", progress.percent) : tr("Downloading update…")
+    case 'verify': return tr("Verifying package signature…")
+    case 'backup': return tr("Creating backup…")
+    case 'install': return tr("Installing update…")
   }
 }
 
@@ -87,27 +88,27 @@ export function UpdatePanel({ updates, drafts, signingIn }: {
   const { available, checked, checking, progress, error, check, install } = updates
   const running = useStreams(s => Object.values(s.jobs).some(Boolean))
   const busy = useWorkspace(s => s.busy)
-  const blocked = running || signingIn || busy ? 'Дождитесь завершения активных операций.' :
-    drafts || document.querySelector('.compose .attachment') ? 'Сначала отправьте или уберите черновики и вложения во всех чатах.' : ''
+  const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
+    drafts || document.querySelector('.compose .attachment') ? tr("Send or clear drafts and attachments in all chats first.") : ''
   return <section className="update-panel">
     <div className="update-version">
       <img src={mark} width={42} height={42} alt="" />
-      <div><h4>Pult</h4><small>Версия {currentBuild}</small></div>
-      <button disabled={checking || !!progress} onClick={() => void check()}><RefreshCw />Проверить</button>
+      <div><h4>Pult</h4><small>{tr("Version")} {currentBuild()}</small></div>
+      <button disabled={checking || !!progress} onClick={() => void check()}><RefreshCw />{tr("Check now")}</button>
     </div>
     <div role="status">
-      <strong>{progress ? stageName(progress) : checking ? 'Проверяю обновления…' :
-        available ? 'Доступна версия ' + label(available) : error ? 'Проверка не завершена' :
-        checked ? 'У вас последняя версия' : 'Обновления ещё не проверялись'}</strong>
-      {progress ? <progress aria-label="Установка обновления" max={100}
+      <strong>{progress ? stageName(progress) : checking ? tr("Checking for updates…") :
+        available ? tr("Available version ") + label(available) : error ? tr("Check incomplete") :
+        checked ? tr("You're up to date") : tr("No checks yet")}</strong>
+      {progress ? <progress aria-label={tr("Installing an update")} max={100}
         value={progress.stage === 'download' && progress.percent ? progress.percent : undefined} /> :
-        checked && !checking && <small>Последняя проверка · {checked.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</small>}
+        checked && !checking && <small>{tr("Last checked ·")} {checked.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</small>}
     </div>
     {error && <p className="warning" role="alert">{error}</p>}
     {available && !checking && !progress && <>
-      <p>Pult проверит подпись, создаст резервную копию данных и перезапустится после установки.</p>
+      <p>{tr("Pult will verify the signature, back up your data and restart after installation.")}</p>
       {blocked && <p className="warning">{blocked}</p>}
-      <button className="primary" disabled={!!blocked} onClick={() => void install()}><ArrowDownToLine />Установить</button>
+      <button className="primary" disabled={!!blocked} onClick={() => void install()}><ArrowDownToLine />{tr("Install")}</button>
     </>}
   </section>
 }

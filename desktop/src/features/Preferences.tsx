@@ -1,3 +1,4 @@
+import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Backups } from './Backups'
 import { UpdatePanel, type Updates } from './Updates'
@@ -33,11 +34,11 @@ export function readSettings(): Settings {
 }
 
 const sections = [
-  { title: 'Общие', icon: Settings2 },
-  { title: 'Кастомизация', icon: Palette },
-  { title: 'Уведомления', icon: Bell },
-  { title: 'Обновления', icon: ArrowDownToLine },
-  { title: 'Резервные копии', icon: Database },
+  { title: "General", icon: Settings2 },
+  { title: "Customization", icon: Palette },
+  { title: "Notifications", icon: Bell },
+  { title: "Updates", icon: ArrowDownToLine },
+  { title: "Backups", icon: Database },
 ] as const
 type Section = typeof sections[number]['title']
 
@@ -46,7 +47,8 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
   themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
 }) {
-  const [section, setSection] = useState<Section>('Общие')
+  const { selection, system } = useLanguage()
+  const [section, setSection] = useState<Section>("General")
   const [working, setPending] = useState(false)
   const pending = working || !!updates.progress
   const [editing, setEditing] = useState(false)
@@ -75,7 +77,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
     else close()
   }} className="preferences">
     <div className="prefs-layout">
-      <nav aria-label="Разделы настроек" ref={nav} onKeyDown={e => {
+      <nav aria-label={tr("Settings sections")} ref={nav} onKeyDown={e => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
         const buttons = Array.from(nav.current!.querySelectorAll('button'))
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -84,51 +86,58 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
         e.preventDefault()
         buttons[dest]?.focus()
       }}>
-        <h2 id="prefs-title">Настройки</h2>
+        <h2 id="prefs-title">{tr("Settings")}</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}{title === 'Обновления' && updates.available && <span className="update-dot" aria-hidden="true" title="Доступно обновление" />}</button>)}
+            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{tr(title)}{title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">
-          <h3>{section}</h3>
-          <button className="icon" aria-label="Закрыть" disabled={pending} onClick={() => {
+          <h3>{tr(section)}</h3>
+          <button className="icon" aria-label={tr("Close")} disabled={pending} onClick={() => {
             themes.setPreview(null)
             close()
           }}><X /></button>
         </div>
         <div className="prefs-scroll" key={section}>
-          {section === 'Общие' && <>
-            <h4>Приватность</h4>
-            {option('masked','Скрывать адреса аккаунтов')}
-            <small>Адреса в переписке и заметках остаются видны.</small>
-            <h4>Горячие клавиши</h4>
+          {section === "General" && <>
+            <label className="prefs-language">
+              <span>{tr('Language')}</span>
+              <select value={selection} onChange={event => setLanguage(event.currentTarget.value)}>
+                <option value="system">{tr('System default')} · {languages[system]}</option>
+                {Object.entries(languages).map(([id, name]) => <option lang={id} key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            <h4>{tr("Privacy")}</h4>
+            {option('masked',tr("Hide account email addresses"))}
+            <small>{tr("Email addresses in chats and notes stay visible.")}</small>
+            <h4>{tr("Keyboard shortcuts")}</h4>
             <dl className="prefs-keys">
-              {[['Открыть чат', '1'], ['Открыть аккаунты', '2'], ['Поиск', 'K'], ['Новый чат', 'N'],
-                ['Настройки', ','], ['Закрыть меню или остановить ответ', 'Esc']].map(([label, code]) =>
+              {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'], [tr("Search"), 'K'], [tr("New chat"), 'N'],
+                [tr("Settings"), ','], [tr("Close menu or stop reply"), 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>
-            {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Pult в фоне. Закрытие окна завершает работу приложения.</p>}
+            {tray && <p>{tr("Choose “Hide window” in the tray menu to keep Pult running in the background. Closing the window quits the app.")}</p>}
           </>}
-          {section === 'Кастомизация' && <Suspense fallback={<p role="status">Загрузка тем…</p>}><Customization themes={themes} editing={editing} edit={setEditing}
+          {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}
-          {section === 'Уведомления' && <>
-            <h4>Лимиты аккаунтов</h4>
-            {option('warning','Осталось 20% лимита')}
-            {option('critical','Осталось 5% лимита')}
-            {option('recovery','Лимит снова доступен')}
-            <h4>Подписка</h4>
-            {option('subscription','За три дня до даты подписки')}
-            <p>Pult показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
+          {section === "Notifications" && <>
+            <h4>{tr("Account limits")}</h4>
+            {option('warning',tr("20% remaining"))}
+            {option('critical',tr("5% remaining"))}
+            {option('recovery',tr("Quota available again"))}
+            <h4>{tr("Subscription")}</h4>
+            {option('subscription',tr("Three days before the subscription date"))}
+            <p>{tr("Pult shows in-app notifications for enabled profiles only. Set subscription dates under Accounts.")}</p>
           </>}
-          {section === 'Обновления' && <>
+          {section === "Updates" && <>
             <UpdatePanel updates={updates} drafts={drafts} signingIn={signingIn} />
-            {option('autoCheck', 'Проверять обновления автоматически')}
-            <p>При запуске и каждые 6 часов Pult проверяет последний выпуск на GitHub. Загрузка и установка начнутся только после нажатия «Установить».</p>
+            {option('autoCheck', tr("Automatically check for updates"))}
+            <p>{tr("Pult checks GitHub at startup and every 6 hours. Download and installation start only when you click Install.")}</p>
           </>}
-          {section === 'Резервные копии' && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
+          {section === "Backups" && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
         </div>
-        {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>}
+        {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>{tr("Done")}</button></div>}
       </div>
     </div>
   </dialog>
@@ -145,7 +154,7 @@ export function checkReminders(p: Profile, a: Status | undefined, now: Date, opt
     const dateKey = 'date-notice:' + p.id
     const event = p.eventKind + '/' + p.eventDate
     if (days >= 0 && days <= 3 && localStorage.getItem(dateKey) !== event) {
-      const text = (p.eventKind === 'end' ? 'Окончание доступа' : 'Продление') + ' · ' + until(p.eventDate, now)
+      const text = (p.eventKind === 'end' ? tr("Access ends") : tr("Renews")) + ' · ' + until(p.eventDate, now)
       alerts.push({ id: p.id, kind: 'subscription', text })
       localStorage.setItem(dateKey, event)
     }
@@ -186,8 +195,8 @@ export function useReminders(profiles: Profile[] | undefined, accounts: Accounts
   }, [item, profile?.id, settings, visible, defer])
   const reminder = !defer && item && profile && settings[item.kind] ? <div className="reminder" role="status">
     <Bell />
-    <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.text}</small></div>
-    <button className="icon ml-auto" aria-label="Скрыть уведомление" onClick={dismiss}><X /></button>
+    <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.kind === 'subscription' ? item.text : quotaText(item.text)}</small></div>
+    <button className="icon ml-auto" aria-label={tr("Dismiss notification")} onClick={dismiss}><X /></button>
   </div> : null
   return { journal, reminder }
 }

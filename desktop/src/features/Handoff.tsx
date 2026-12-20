@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe, lastSeen } from '../ipc/workspace'
@@ -13,7 +14,7 @@ type Props = {
   accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number) => Promise<void>,
 }
 
-const pair = (row: Turn) => `Вы: ${row.text}\nОтвет: ${row.answer}`
+const pair = (row: Turn) => tr("You: {0}\nReply: {1}", row.text, row.answer)
 const max = 24000
 
 export function Handoff({ chat, initial, project, target, status, rows, switching, startFresh, close, accept }: Props) {
@@ -31,9 +32,9 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   const allowed = !project.blocked.includes(target.id)
   const busy = saving || confirming
   const seen = lastSeen(rows, target.id, status.identity)
-  const task = [['Цель', chat.task.goal], ['Решения и ограничения', chat.task.decisions], ['Следующий шаг', chat.task.next]]
+  const task = [[tr("Goal"), chat.task.goal], [tr("Decisions and constraints"), chat.task.decisions], [tr("Next step"), chat.task.next]]
     .filter(([, value]) => value?.trim()).map(([label, value]) => label + '\n' + value).join('\n\n')
-  const gitText = git && `Git · ${git.branch} · ${git.head} · Изменено файлов ${git.changes}`
+  const gitText = git && tr("Git · {0} · {1} · Changed files {2}", git.branch, git.head, git.changes)
   useEffect(() => {
     if (!project.folder || !allowed) return
     let cancelled = false
@@ -77,61 +78,61 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   return <dialog ref={box} className="handoff" aria-labelledby="handoff-title"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <div className="flex items-center justify-between gap-2">
-      <h2 className="truncate" id="handoff-title">{switching ? 'Перейти в ' : 'Контекст для '}{target.name}</h2>
-      <button className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
+      <h2 className="truncate" id="handoff-title">{switching ? tr("Switch to ") : tr("Context for ")}{target.name}</h2>
+      <button className="icon" aria-label={tr("Close")} onClick={close} disabled={busy}><X /></button>
     </div>
     <Usage compact status={status} />
-    {drift && <p className="warning" role="alert">Получатель изменился или недоступен. Закройте окно и проверьте аккаунт.</p>}
+    {drift && <p className="warning" role="alert">{tr("The recipient changed or is unavailable. Close this window and check the account.")}</p>}
     <fieldset disabled={busy || drift}>
       {seen > 0 ? <label className="check"><input type="checkbox" checked={fresh}
         onChange={e => { setFresh(e.target.checked); select(recent(e.target.checked)); edit(null) }} />
-        Начать новую сессию</label> : <p>Откроется новая сессия.</p>}
-      {seen > 0 && !fresh && <small>Продолжим с последнего ответа этого аккаунта.</small>}
+        {tr("Start a new session")}</label> : <p>{tr("A new session will start.")}</p>}
+      {seen > 0 && !fresh && <small>{tr("Resume from this account's last reply.")}</small>}
       {switching && project.pinned !== target.id && <label className="check">
-        <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />Закрепить в проекте
+        <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />{tr("Pin to project")}
       </label>}
-      {!allowed ? <p>Передача контекста этому профилю отключена в разделе «Доступ». Можно продолжить без вложения.</p> : <>
+      {!allowed ? <p>{tr("Context sharing for this profile is disabled under Access. You can continue without an attachment.")}</p> : <>
       {project.folder && <div className="git-state">
         <GitBranch />
-        {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} · Правок {git.changes}</span>
-          : <span className={problem ? 'warning' : ''}>{problem || 'Сверяю рабочую копию…'}</span>}
-        {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>Сверить</button>}
+        {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} {tr("· Changes")} {git.changes}</span>
+          : <span className={problem ? 'warning' : ''}>{problem || tr("Checking working tree…")}</span>}
+        {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
       {(project.note || task || git || completed.length > 0) && <>
         <div className="flex items-center justify-between">
-          <strong>Что передать</strong>
-          <button className="plain" onClick={() => { select([]); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>Снять выбор</button>
+          <strong>{tr("What to share")}</strong>
+          <button className="plain" onClick={() => { select([]); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
           {project.note && <label className="check">
-            <input type="checkbox" checked={note} onChange={e => { setNote(e.target.checked); edit(null) }} />Заметка проекта
+            <input type="checkbox" checked={note} onChange={e => { setNote(e.target.checked); edit(null) }} />{tr("Project note")}
           </label>}
           {task && <label className="check"><input type="checkbox" checked={includeTask}
-            onChange={e => { setTask(e.target.checked); edit(null) }} />Карточка задачи</label>}
+            onChange={e => { setTask(e.target.checked); edit(null) }} />{tr("Task card")}</label>}
           {git && <label className="check"><input type="checkbox" checked={includeGit}
-            onChange={e => { setGitIncluded(e.target.checked); edit(null) }} />Ветка, коммит и число правок</label>}
+            onChange={e => { setGitIncluded(e.target.checked); edit(null) }} />{tr("Branch, commit and number of changes")}</label>}
           {completed.slice().reverse().map(t => <label key={t.id} className="check">
             <input type="checkbox" checked={selected.includes(t.id)} onChange={e => {
               select(e.target.checked ? [...selected, t.id] : selected.filter(id => id !== t.id))
               edit(null)
             }} />
-            <span className="truncate">{t.text}</span>{t.id > seen && <small>Новое</small>}
+            <span className="truncate">{t.text}</span>{t.id > seen && <small>{tr("New")}</small>}
           </label>)}
         </div>
       </>}
-      <textarea aria-label="Предпросмотр контекста" rows={4} value={preview}
-        placeholder="Добавьте контекст или оставьте поле пустым" onChange={e => edit(e.target.value)} />
-      <small className={over ? 'warning' : ''}>{preview.length} / {max} · Текст уйдёт только со следующим сообщением.</small>
-      {edited !== null && !!(project.note || task || git || completed.length) && <small className="block">Изменение набора реплик заменит ваши правки.</small>}
+      <textarea aria-label={tr("Context preview")} rows={4} value={preview}
+        placeholder={tr("Add context or leave this blank")} onChange={e => edit(e.target.value)} />
+      <small className={over ? 'warning' : ''}>{preview.length} / {max} {tr("· Text will only be sent with your next message.")}</small>
+      {edited !== null && !!(project.note || task || git || completed.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
       </>}
     </fieldset>
     {error && <p role="alert" className="warning">{error}</p>}
     <div className="actions flex justify-end items-center gap-2 flex-wrap">
       {switching && preview && <button className="plain" disabled={busy || drift}
-        onClick={() => void confirm('')}>Без контекста</button>}
+        onClick={() => void confirm('')}>{tr("No context")}</button>}
       <button className="primary" disabled={busy || drift || over || (!!preview && !!project.folder && !git)}
         onClick={() => void confirm(preview)}>
-        {busy ? 'Проверяю…' : switching ? (preview ? 'Перейти с контекстом' : 'Перейти') : 'Применить'}<ArrowRight />
+        {busy ? tr("Checking…") : switching ? (preview ? tr("Switch with context") : tr("Switch")) : tr("Apply")}<ArrowRight />
       </button>
     </div>
   </dialog>
