@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { useState } from 'react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
-import { exportTheme, importTheme, loadThemes, parseTheme, presets, variables } from '../state/themes'
+import { exportTheme, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
 import { inspectMedia } from '../state/themeMedia'
 
 afterEach(() => {
@@ -11,6 +13,55 @@ afterEach(() => {
 })
 
 describe('advanced themes', () => {
+  it('stores accents separately from personal themes and resets only the selected preset', () => {
+    function Panel() {
+      const themes = useThemes()
+      const [editing, edit] = useState(false)
+      const [pending, setPending] = useState(false)
+      return <Customization {...{ themes, editing, edit, pending, setPending }} />
+    }
+    const first = render(<Panel />)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    const accent = () => document.documentElement.style.getPropertyValue('--accent')
+    const field = () => screen.getByLabelText<HTMLInputElement>('Акцентный цвет')
+    for (const t of presets.slice(0, 3)) {
+      click(t.name)
+      expect(screen.queryByLabelText('Акцентный цвет')).toBeNull()
+      expect(accent()).toBe('')
+    }
+    for (const t of presets.slice(3)) {
+      click(t.name)
+      expect(field().value).toBe(t.accent)
+      expect(accent()).toBe(t.accent)
+    }
+    click('Omarchy')
+    fireEvent.change(field(), { target: { value: 'bad' } })
+    expect(field().getAttribute('aria-invalid')).toBe('true')
+    fireEvent.blur(field())
+    expect(field().value).toBe('#a3cf71')
+    fireEvent.change(field(), { target: { value: 'B5A3FF' } })
+    expect(accent()).toBe('#b5a3ff')
+    click('Песок')
+    fireEvent.change(screen.getByLabelText('Выбрать цвет • Акцентный цвет'), { target: { value: '#752246' } })
+    expect(accent()).toBe('#752246')
+    expect(loadThemes().custom).toHaveLength(0)
+    click('Создать тему')
+    expect(screen.getByLabelText<HTMLInputElement>('Акцент').value).toBe('#752246')
+    click('Сохранить тему')
+    click('Omarchy')
+    first.unmount()
+
+    render(<Panel />)
+    expect(accent()).toBe('#b5a3ff')
+    click('Сбросить акцент')
+    expect(accent()).toBe('#a3cf71')
+    expect(loadThemes().accents).toEqual({ sand: '#752246' })
+    click('Песок')
+    expect(accent()).toBe('#752246')
+    click('Сбросить акцент')
+    expect(loadThemes().custom[0]?.accent).toBe('#752246')
+  })
+
   it('round-trips each preset without paths, blobs, local IDs or executable styles', () => {
     for (const t of presets) {
       const file = exportTheme({ ...t, look: { ...t.look, shader: 'glass', duration: 435 } })

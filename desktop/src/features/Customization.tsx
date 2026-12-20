@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { colors, exportTheme, fonts, foreground, hex, importTheme, parseTheme, presets, uniqueName } from '../state/themes'
+import { accentPresets, colors, exportTheme, fonts, foreground, hex, importTheme, parseTheme, presets, resolveTheme, uniqueName } from '../state/themes'
 import { Glass } from './Glass'
 import { Letters } from './Lettering'
 import { Wallpaper } from './Wallpaper'
@@ -9,7 +9,41 @@ import { tabs, ThemeControls } from './ThemeControls'
 import type { Tab } from './ThemeControls'
 import { discardMedia, inspectMedia, storeMedia } from '../state/themeMedia'
 import { defaults, wallpaperUrl } from '../state/appearance'
-import type { Color, SavedTheme, Theme, Themes } from '../state/themes'
+import type { Color, Library, SavedTheme, Theme, Themes } from '../state/themes'
+
+function hexValue(input: string) {
+  const next = input.startsWith('#') ? input : '#' + input
+  return hex.test(next) ? next.toLowerCase() : undefined
+}
+
+function ColorControl({ name, label, value, raw, update, blur }: {
+  name: Color, label: string, value: string, raw?: string, update: (input: string) => void, blur?: () => void,
+}) {
+  return <div className="color-control">
+    <label htmlFor={'hex-' + name}>{label}</label>
+    <div><input type="color" aria-label={'Выбрать цвет • ' + label} value={value}
+      onChange={e => update(e.target.value)} />
+    <input id={'hex-' + name} type="text" spellCheck={false} autoComplete="off" maxLength={7}
+      value={raw ?? value} aria-invalid={raw !== undefined && !hexValue(raw)}
+      onBlur={blur} onChange={e => update(e.target.value)} /></div>
+  </div>
+}
+
+function PresetAccent({ value, original, change, pending }: {
+  value: string, original: string, change: (accent: string) => void, pending: boolean,
+}) {
+  const [raw, setRaw] = useState<string>()
+  return <fieldset className="preset-accent" disabled={pending}>
+    <ColorControl name="accent" label="Акцентный цвет" value={value} raw={raw} blur={() => setRaw(undefined)}
+      update={input => {
+        const next = hexValue(input)
+        setRaw(next ? undefined : input)
+        if (next && next !== value) change(next)
+      }} />
+    <button className="icon" title="Сбросить акцент" aria-label="Сбросить акцент"
+      disabled={value === original} onClick={() => { setRaw(undefined); change(original) }}><RotateCcw /></button>
+  </fieldset>
+}
 
 function Thumbnail({ theme: t }: { theme: Theme }) {
   const a = { ...defaults, ...t.look }
@@ -60,6 +94,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   const create = useRef<HTMLButtonElement>(null)
   const returning = useRef(false)
   const isNew = !library.custom.some(t => t.id === draft.id)
+  const preset = accentPresets.find(t => t.id === active.id)
   const all = [...presets, ...library.custom]
   const duplicate = all.some(t => t.id !== draft.id && t.name.toLowerCase() === draft.name.trim().toLowerCase())
 
@@ -81,10 +116,10 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     edit(true)
   }
 
-  function apply(id: string, custom = library.custom) {
+  function apply(patch: Partial<Library>) {
     clear()
     try {
-      commit({ active: id, custom })
+      commit({ ...library, ...patch })
       edit(false)
     } catch (e) { setError((e as Error).message) }
   }
@@ -116,7 +151,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       const theme = parseTheme(draft)
       if (draft.file) added = await storeMedia(draft.file)
       const saved = { ...theme, id: draft.id, media: added ?? draft.media }
-      commit({ active: saved.id, custom: isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t) })
+      commit({ ...library, active: saved.id, custom: isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t) })
       clear()
       edit(false)
     } catch (e) {
@@ -147,11 +182,13 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     {themes.eco && <p>Фон остановлен, стекло и анимация текста выключены.</p>}
     <div className="theme-presets" role="group" aria-label="Встроенные темы">
       {presets.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
-        onClick={() => apply(t.id)}>
-        <Thumbnail theme={t} />
+        onClick={() => apply({ active: t.id })}>
+        <Thumbnail theme={resolveTheme(library, t.id)} />
         <span>{t.name}{t.id === active.id && <Check />}</span>
       </button>)}
     </div>
+    {preset && <PresetAccent key={preset.id} value={active.accent} original={preset.accent} pending={pending}
+      change={accent => apply({ accents: { ...library.accents, [preset.base]: accent === preset.accent ? undefined : accent } })} />}
     <div className="theme-tools">
       <h4>Мои темы</h4>
       <input hidden ref={picker} type="file" accept=".json,application/json" aria-label="Файл темы" onChange={e => {
@@ -167,9 +204,9 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       {remove === t.id ? <>
         <span className="min-w-0">Удалить «{t.name}»?</span>
         <button className="plain ml-auto" autoFocus onClick={clear}>Отмена</button>
-        <button onClick={() => apply(active.id === t.id ? t.base : active.id, library.custom.filter(item => item.id !== t.id))}>Удалить</button>
+        <button onClick={() => apply({ active: active.id === t.id ? t.base : active.id, custom: library.custom.filter(item => item.id !== t.id) })}>Удалить</button>
       </> : <>
-        <button className="plain theme-name" aria-pressed={active.id === t.id} disabled={pending} onClick={() => apply(t.id)}>
+        <button className="plain theme-name" aria-pressed={active.id === t.id} disabled={pending} onClick={() => apply({ active: t.id })}>
           <span className="theme-chips" aria-hidden="true">{[t.side, t.surface, t.bubble, t.accent].map((c, i) =>
             <i key={i} style={{ background: c }} />)}</span>
           <span className="truncate">{t.name}</span>{active.id === t.id && <Check />}</button>
@@ -202,11 +239,11 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
     change({ ...t, id: value.id, name: value.name })
   }
   function updateColor(key: Color, input: string) {
-    const next = input.startsWith('#') ? input : '#' + input
+    const next = hexValue(input)
     setRaw(previous => ({ ...previous, [key]: input }))
-    if (hex.test(next)) change({ ...value, [key]: next.toLowerCase() })
+    if (next) change({ ...value, [key]: next })
   }
-  const invalid = Object.values(raw).some(s => !/^#?[\da-f]{6}$/i.test(s))
+  const invalid = Object.values(raw).some(s => !hexValue(s))
   const message = error || (duplicate ? 'Это название уже занято.' : invalid ? 'Введите HEX-код цвета, например #70dfaf.' : '')
   return <form className="theme-editor" onSubmit={e => {
     e.preventDefault()
@@ -232,14 +269,8 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
         <button type="button" className="plain" title="Вернуть параметры исходной темы" aria-label="Сбросить" onClick={() => reset(presets.find(t => t.id === value.base)!)}>
           <RotateCcw /></button></div>
       {tab === 'Цвета' && <div className="theme-colors">
-        {(Object.keys(colors) as Color[]).map(k => <div className="color-control" key={k}>
-          <label htmlFor={'hex-' + k}>{colors[k]}</label>
-          <div><input type="color" aria-label={'Выбрать цвет • ' + colors[k]} value={value[k]}
-            onChange={e => updateColor(k, e.target.value)} />
-          <input id={'hex-' + k} type="text" spellCheck={false} autoComplete="off" maxLength={7}
-            value={raw[k] ?? value[k]} aria-invalid={raw[k] !== undefined && !/^#?[\da-f]{6}$/i.test(raw[k]!)}
-            onChange={e => updateColor(k, e.target.value)} /></div>
-        </div>)}
+        {(Object.keys(colors) as Color[]).map(k => <ColorControl key={k} name={k} label={colors[k]}
+          value={value[k]} raw={raw[k]} update={input => updateColor(k, input)} />)}
       </div>}
       {tab === 'Текст и размеры' && <div className="theme-dimensions">
         <label className="font-control">Шрифт чата

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { defaults, hex, parseAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { discardMedia } from './themeMedia'
@@ -17,12 +17,12 @@ export type Theme = Record<Color, string> & {
   look?: Partial<Appearance>, name: string, base: Base, font: keyof typeof fonts, size: number, width: number, radius: number, bubbleRadius: number,
 }
 export type SavedTheme = Theme & { id: string, media?: string, file?: Blob }
-export type Library = { active: string, custom: SavedTheme[] }
+export type Library = { active: string, custom: SavedTheme[], accents?: Partial<Record<Base, string>> }
 
 export const presets: SavedTheme[] = [
   { id: 'standard', name: 'Стандартная', base: 'standard', surface: '#18191b', side: '#111214', editor: '#25272a',
     bubble: '#2c3033', accent: '#70dfaf', font: 'system', size: 15, width: 780, radius: 26, bubbleRadius: 21 },
-  { id: 'codex', name: 'Codex', base: 'codex', surface: '#181819', side: '#151617', editor: '#343435',
+  { id: 'codex', name: 'Codex', base: 'codex', surface: '#181819', side: '#161617', editor: '#343435',
     bubble: '#303031', accent: '#ffffff', font: 'system', size: 14, width: 810, radius: 22, bubbleRadius: 15 },
   { id: 'claude', name: 'Claude Code', base: 'claude', surface: '#262624', side: '#222220', editor: '#30302e',
     bubble: '#191918', accent: '#d97757', font: 'serif', size: 17, width: 758, radius: 18, bubbleRadius: 13 },
@@ -51,6 +51,9 @@ export const presets: SavedTheme[] = [
     look: { wallpaper: 'peaks', uiFont: 'mono', frame: 'tiled', edge: 3, veil: 79, sidebarOpacity: 90, fieldOpacity: 73, rule: '#607c97',
       reply: '#daebf2', heading: '#8bbefa', links: '#8bbefa', effect: 'glow' } },
 ]
+
+// Standard, Codex and Claude Code keep their original palettes.
+export const accentPresets = presets.slice(3)
 
 export { hex }
 const key = 'pult-themes-v1'
@@ -83,8 +86,11 @@ export function exportTheme(theme: Theme) {
   return JSON.stringify({ version: clean.look || !['standard', 'codex', 'claude'].includes(clean.base) ? 2 : 1, theme: clean }, null, 2)
 }
 
-export function resolveTheme(library: Library) {
-  return [...presets, ...library.custom].find(t => t.id === library.active) ?? presets[0]!
+export function resolveTheme(library: Library, id = library.active) {
+  const preset = presets.find(t => t.id === id)
+  if (!preset) return library.custom.find(t => t.id === id) ?? presets[0]!
+  const accent = library.accents?.[preset.base]
+  return accent && accentPresets.includes(preset) ? { ...preset, accent } : preset
 }
 
 export function loadThemes(): Library {
@@ -94,6 +100,13 @@ export function loadThemes(): Library {
     if (presets.some(t => t.id === legacy)) library.active = legacy!
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (Array.isArray(data?.custom)) {
+      for (const preset of accentPresets) {
+        const accent = data.accents?.[preset.base]
+        if (typeof accent === 'string' && hex.test(accent)) {
+          library.accents ??= {}
+          library.accents[preset.base] = accent
+        }
+      }
       for (const item of data.custom) {
         try {
           if (typeof item?.id !== 'string' || !/^custom-[a-f0-9-]{36}$/.test(item.id) ||
@@ -102,7 +115,7 @@ export function loadThemes(): Library {
           library.custom.push({ ...parseTheme(item), id: item.id, ...(media && { media }) })
         } catch { /* A damaged entry must not hide valid themes. */ }
       }
-      library.active = resolveTheme({ ...library, active: data.active }).id
+      library.active = resolveTheme(library, data.active).id
     }
   } catch { /* Use the last built-in theme when storage is unavailable. */ }
   return library
@@ -188,7 +201,7 @@ export function variables(t: Theme): Record<string, string> {
 export function useThemes() {
   const [library, setLibrary] = useState(loadThemes)
   const [preview, setPreview] = useState<SavedTheme | null>(null)
-  const active = resolveTheme(library)
+  const active = useMemo(() => resolveTheme(library), [library])
   const [eco, setEco] = useState(() => {
     try { return localStorage.getItem('pult-eco') === 'true' } catch { return false }
   })

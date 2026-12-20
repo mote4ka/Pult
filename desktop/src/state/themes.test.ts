@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { exportTheme, foreground, importTheme, loadThemes, parseTheme, presets, readable, uniqueName, variables } from './themes'
+import { exportTheme, foreground, importTheme, loadThemes, parseTheme, presets, readable, resolveTheme, uniqueName, variables } from './themes'
 import paper from '../../themes/paper.json'
 import twilight from '../../themes/twilight.json'
 
@@ -35,6 +35,16 @@ describe('portable themes', () => {
     expect(loadThemes()).toEqual({ active: 'standard', custom: [valid] })
     expect(uniqueName(loadThemes(),'бумага')).toBe('бумага 2')
     expect(uniqueName(loadThemes(),'Codex')).toBe('Codex 2')
+  })
+  it('ignores malformed and unsupported preset accents without losing valid colors', () => {
+    localStorage.setItem('pult-themes-v1', JSON.stringify({ active: 'codex', custom: [], accents: {
+      standard: '#fea090', codex: '#fea090', claude: '#fea090', lucid: 'url(file)', text: ['#ffffff'],
+      sand: '#abcdef', unknown: '#123456',
+    } }))
+    const library = loadThemes()
+    expect(library.accents).toEqual({ sand: '#abcdef' })
+    expect(resolveTheme(library)).toMatchObject({ side: '#161617', accent: '#ffffff' })
+    expect(resolveTheme(library, 'sand').accent).toBe('#abcdef')
   })
   it('keeps foreground and accent text visible on opposite or identical backgrounds', () => {
     expect(foreground('#ffffff')).toBe('#000000')

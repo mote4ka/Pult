@@ -68,11 +68,15 @@ dialog.preferences {
 .theme-thumb > span:last-child > b { margin: 0 0 4% auto; width: 61%; height: 22%; border-radius: 9px; }
 .theme-thumb > span:last-child > span { margin-top: auto; padding: 4px; border-radius: 8px; }
 .theme-thumb span span b { display: block; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; }
+.preset-accent { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.preset-accent .color-control { flex: 1; }
+.preset-accent label { margin: 0; font-size: 14px; }
+.preset-accent + .theme-tools { margin-top: 16px; padding-top: 16px; }
 .theme-tools { margin-top: 26px; border-top: 1px solid var(--edge); padding-top: 20px; }
 .theme-tools h4 { margin: 0 auto 0 0; }
 .theme-tools button { padding: 7px 10px; }
 .theme-tools input[hidden] { display: none; }
-.theme-intro { max-width: 54ch; }
+.theme-intro { max-width: 54ch; margin: 8px 0 0; }
 .theme-row { padding-block: 8px; gap: 3px; flex-wrap: nowrap; overflow-wrap: anywhere; }
 .theme-row + .theme-row { border-top: 1px solid var(--edge); }
 .theme-row .theme-name { min-width: 0; flex: 1; justify-content: flex-start; font-size: 14px; gap: 10px; }
