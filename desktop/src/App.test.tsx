@@ -640,6 +640,29 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('copies a temporary login link and allows retry without launching a second login', async () => {
+    const user = userEvent.setup()
+    const url = 'https://auth.openai.com/test-login'
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('clipboard locked'))
+    mock(initial(), (cmd, args) => {
+      if (cmd === 'inspect_profile') return loggedOut
+      if (cmd === 'login_profile') {
+        args.link.onmessage(url)
+        return new Promise(() => {})
+      }
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Скопировать ссылку'))
+    expect(await screen.findByText(/Не удалось скопировать ссылку/)).toBeDefined()
+    await user.click(screen.getByText('Скопировать ссылку'))
+    expect(await screen.findByText('Ссылка скопирована')).toBeDefined()
+    expect(await navigator.clipboard.readText()).toBe(url)
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: true, link: expect.anything() })
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'login_profile')).toHaveLength(1)
+    expect(document.body.textContent).not.toContain(url)
+    copy.mockRestore()
+  })
+
   it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
     const user = userEvent.setup()
     const state = initial()
@@ -654,7 +677,7 @@ describe('Account setup', () => {
     expect(screen.queryByText('Пул аккаунтов')).toBeNull()
     await user.click(screen.getByText('Проверить установку'))
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one' })
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: false, link: expect.anything() })
     expect(await screen.findByText(/one@example.org/)).toBeDefined()
     await user.click(screen.getByText('Открыть чат'))
     expect(invoke).toHaveBeenCalledWith('choose_profile', {

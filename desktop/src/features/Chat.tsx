@@ -5,6 +5,7 @@ import { transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
 import type { Themes } from '../state/themes'
+import { Activity } from './Activity'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
 import type { Conversation, Profile, Project } from '../ipc/workspace'
@@ -23,18 +24,12 @@ type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
 
 const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null }
 
-function Waiting() {
-  return <div className="waiting" role="status" aria-label="Готовится ответ">
-    <i /><i /><i />
-  </div>
-}
-
 export function Chat({ theme, glass, effect, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
   const account = profile && accounts[profile.id]
-  const { rows, job, error: failure } = useConversation(chat)
+  const { rows, job, error: failure } = useConversation(chat, project.files)
   const active = !!job
   const pending = job?.text
   const answer = job?.answer
@@ -68,7 +63,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [rows, pending, answer])
+  }, [rows, pending, answer, job?.steps, job?.preview])
 
   useLayoutEffect(() => {
     const field = input.current
@@ -163,9 +158,12 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     }}>
       <div className="feed">
         {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
-        {pending && <article aria-live="polite">
+        {pending && <article>
           <div className="question">{pending}</div>
-          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">{answer ? <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} /> : <Waiting />}</div>
+          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
+            <Activity job={job} />
+            {answer && <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
+          </div>
         </article>}
       </div>
     </section> : <div className="greeting">

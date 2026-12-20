@@ -22,7 +22,7 @@ pub struct Revision {
     stamp: String,
 }
 
-fn identity(root: &Path) -> Result<String> {
+pub(crate) fn identity(root: &Path) -> Result<String> {
     let path = root.canonicalize().map_err(|_| MOVED)?;
     let meta = path.metadata().map_err(|_| MOVED)?;
     #[cfg(unix)]

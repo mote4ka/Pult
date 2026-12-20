@@ -1,7 +1,7 @@
 use crate::{
     context::{Approvals, Review},
     domain::{Failure, Result, Snapshot},
-    providers::{Account, Client, Config, Generation},
+    providers::{Account, Client, Config, Event, Generation, Progress},
     storage::{current_settings, permitted, Store},
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -19,7 +19,7 @@ const LOGIN_BUSY: Failure = Failure("Дождитесь завершения в�
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
-const STOP: Failure = Failure("Запрос остановлен.");
+pub(crate) const STOP: Failure = Failure("Запрос остановлен.");
 const EXPIRED: Failure = Failure("Время ожидания CLI истекло. Проверьте подключение.");
 const DRIFT: &str =
     "В этом профиле был другой вход. Верните прежний аккаунт или добавьте отдельный профиль.";
@@ -326,7 +326,27 @@ impl Store {
         Ok(id)
     }
 
+    #[cfg(test)]
     fn finish(&self, id: i64, outcome: &Result<(String, String)>, partial: &str) -> Result<()> {
+        self.complete(
+            id,
+            outcome,
+            &Progress {
+                partial: partial.into(),
+                ..Default::default()
+            },
+            0,
+        )
+    }
+
+    fn complete(
+        &self,
+        id: i64,
+        outcome: &Result<(String, String)>,
+        progress: &Progress,
+        elapsed: i64,
+    ) -> Result<()> {
+        let partial = progress.partial.as_str();
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (state, answer, error) = match outcome {
@@ -343,6 +363,15 @@ impl Store {
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
             params![id, state, answer, error],
+        )?;
+        tx.execute(
+            "INSERT INTO turn_details(turn,elapsed,tokens,steps) VALUES(?1,?2,?3,?4)",
+            params![
+                id,
+                elapsed,
+                progress.tokens,
+                serde_json::json!(&progress.steps).to_string()
+            ],
         )?;
         tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
         tx.execute(
@@ -476,6 +505,8 @@ pub async fn login_profile(
     runtime: State<'_, Runtime>,
     profile: String,
     project: String,
+    copy_only: bool,
+    link: Channel<String>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
     let cfg = state.login_config(&project, &profile)?;
@@ -496,7 +527,12 @@ pub async fn login_profile(
         if state.login_config(&project, &profile)?.dir != cfg.dir {
             return Err(STALE);
         }
-        cfg.sign_in().await
+        timeout(
+            Duration::from_secs(180),
+            crate::providers::sign_in(&cfg, &current.servers, copy_only, link),
+        )
+        .await
+        .map_err(|_| Failure("Срок действия ссылки истёк. Начните вход заново."))?
     };
     let result = tokio::select! {
         biased;
@@ -518,9 +554,10 @@ pub async fn send_message(
     runtime: State<'_, Runtime>,
     request: Request,
     approvals: State<'_, Approvals>,
-    stream: Channel<String>,
+    stream: Channel<Event>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
+    let started = std::time::Instant::now();
     let mut request = request;
     request.authorize_context(&approvals)?;
     let prompt = request.prompt()?;
@@ -558,19 +595,19 @@ pub async fn send_message(
             res=crate::worker(state.clone(),move |db| db.verify_repository(&project,&stamp))=>res?,
         }
     }
-    let id = state.begin(&request)?;
-    let mut partial = String::new();
-    let mut delta = |part: &str| {
-        partial.push_str(part);
-        stream.send(part.to_owned()).map_err(|_| STOP)
+    let mut progress = Progress {
+        files: state.file_area(&request.project)?,
+        ..Default::default()
     };
+    let id = state.begin(&request)?;
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
+        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut progress,&stream))=>res.unwrap_or(Err(EXPIRED)),
     };
+    let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
-    state.finish(id, &outcome, &partial)?;
+    state.complete(id, &outcome, &progress, elapsed)?;
     outcome.map(|_| ())
 }
 
@@ -666,6 +703,7 @@ mod tests {
             .apply(
                 0,
                 CreateChat {
+                    group: None,
                     project: "first".into(),
                 },
             )
@@ -680,6 +718,7 @@ mod tests {
             .apply(
                 snapshot.revision,
                 ReuseChat {
+                    group: None,
                     project: "first".into(),
                     id: a.chat.clone()
                 }
@@ -723,6 +762,42 @@ mod tests {
     }
 
     #[test]
+    fn changing_work_folder_invalidates_cursors_but_keeps_answer_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("absent"),
+        };
+        let r = request();
+        let id = db.begin(&r).unwrap();
+        let progress = Progress {
+            steps: vec!["First step".into()],
+            tokens: Some(851),
+            ..Default::default()
+        };
+        db.complete(id, &Ok(("Answer".into(), "thread".into())), &progress, 3100)
+            .unwrap();
+        assert!(db.cursor(&r).unwrap().is_some());
+        let revision = db.workspace().unwrap().revision;
+        db.apply(
+            revision,
+            crate::domain::Change::LinkFiles {
+                project: r.project.clone(),
+                root: "chosen".into(),
+                fingerprint: "test".into(),
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&r).unwrap().is_none());
+        let turn = db.history(&r.chat).unwrap().remove(0);
+        assert_eq!(turn.answer, "Answer");
+        assert_eq!(turn.elapsed, Some(3100));
+        assert_eq!(turn.tokens, Some(851));
+        assert_eq!(turn.steps, ["First step"]);
+        assert!(db.begin(&r).is_err());
+    }
+
+    #[test]
     fn old_sessions_migrate_and_new_chats_never_share_history_or_cursors() {
         use crate::domain::Change::*;
         let dir = tempfile::tempdir().unwrap();
@@ -762,6 +837,7 @@ mod tests {
             .apply(
                 3,
                 CreateChat {
+                    group: None,
                     project: "first".into(),
                 },
             )

@@ -1,6 +1,7 @@
 mod chat;
 mod context;
 mod domain;
+mod files;
 mod providers;
 mod recovery;
 mod repository;
@@ -61,7 +62,15 @@ async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) ->
     ) {
         return Err(Failure("Сначала подтвердите вход в профиль."));
     }
-    worker(state, move |db| db.apply(revision, change)).await
+    worker(state, move |db| {
+        let _idle = if matches!(change, Change::UnlinkFiles { .. }) {
+            Some(db.activity(true)?)
+        } else {
+            None
+        };
+        db.apply(revision, change)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -119,6 +128,7 @@ pub fn run() {
             restore_workspace,
             tray::connect_tray,
             link_repository,
+            files::link_files,
             repository_status,
             approve_context,
             apply_change,

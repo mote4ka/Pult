@@ -62,3 +62,29 @@ fn validate_model_and_effort_together() {
     account.models.clear();
     assert!(choice.check(&account).is_err());
 }
+
+#[tokio::test]
+#[ignore = "Starts a temporary signed-out CLI for link validation only"]
+async fn temporary_login_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = crate::domain::Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        provider: "codex".into(),
+        name: "test".into(),
+        enabled: true,
+        event_date: None,
+        event_kind: None,
+    };
+    let config = Config::new(&profile, dir.path()).unwrap();
+    let signal = std::sync::Arc::new(tokio::sync::Notify::new());
+    let sent = signal.clone();
+    let channel = tauri::ipc::Channel::new(move |_| {
+        sent.notify_one();
+        Ok(())
+    });
+    tokio::select! {
+        _=signal.notified()=>{},
+        result=sign_in(&config,&[],true,channel)=>panic!("No validated authorization URL: {result:?}"),
+        _=tokio::time::sleep(std::time::Duration::from_secs(25))=>panic!("No login link"),
+    }
+}

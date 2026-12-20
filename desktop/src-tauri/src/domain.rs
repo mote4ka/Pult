@@ -29,6 +29,8 @@ pub struct Project {
     pub name: String,
     pub note: String,
     pub folder: Option<String>,
+    pub files: Option<String>,
+    pub groups: Vec<ChatFolder>,
     pub blocked: Vec<String>,
     pub policy: i64,
     pub restricted: bool,
@@ -49,7 +51,14 @@ pub struct Snapshot {
 }
 
 #[derive(Serialize, Debug)]
+pub struct ChatFolder {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Debug)]
 pub struct Conversation {
+    pub group: Option<String>,
     pub task: Task,
     pub id: String,
     pub project: String,
@@ -71,6 +80,9 @@ pub struct Task {
 
 #[derive(Serialize)]
 pub struct Turn {
+    pub elapsed: Option<i64>,
+    pub tokens: Option<i64>,
+    pub steps: Vec<String>,
     pub cursor: Option<String>,
     pub id: i64,
     pub profile: String,
@@ -87,10 +99,37 @@ pub struct Turn {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
+    NewGroup {
+        chat: Option<String>,
+        project: String,
+        name: String,
+    },
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    RemoveGroup {
+        id: String,
+    },
+    MoveChat {
+        id: String,
+        group: Option<String>,
+    },
+    #[serde(skip)]
+    LinkFiles {
+        project: String,
+        root: String,
+        fingerprint: String,
+    },
+    UnlinkFiles {
+        project: String,
+    },
     CreateChat {
+        group: Option<String>,
         project: String,
     },
     ReuseChat {
+        group: Option<String>,
         id: String,
         project: String,
     },

@@ -34,3 +34,33 @@ export function Repository({ project }: { project: Project }) {
     {error && <p role="alert" className="warning">{error}</p>}
   </section>
 }
+
+export function WorkFolder({ project }: { project: Project }) {
+  const { busy, save, data } = useWorkspace()
+  const [choosing, choose] = useState(false)
+  const [error, fail] = useState('')
+  async function connect() {
+    if (!data || busy || choosing) return
+    choose(true)
+    fail('')
+    try {
+      const result = await invoke<Snapshot | null>('link_files', { project: project.id, revision: data.revision })
+      if (result) publish(result)
+    } catch (e) { fail(describe(e)) }
+    finally { choose(false) }
+  }
+  return <section className="work-folder">
+    <strong>{project.name}</strong>
+    {project.files && <p className="file-path">{project.files}</p>}
+    <p>После выбора папки Codex сможет читать и изменять текстовые файлы во всех чатах проекта. Для работы модели содержимое открытых файлов передаётся в выбранный аккаунт.</p>
+    <p>Выберите папку без секретов. При смене или отключении папки начнётся новая сессия. История чатов останется в Pult.</p>
+    <div className="flex items-center gap-2">
+      <button type="button" disabled={busy || choosing} onClick={() => void connect()}>
+        {choosing ? 'Выбор папки…' : project.files ? 'Сменить папку' : 'Выбрать папку'}
+      </button>
+      {project.files && <button className="plain" type="button" disabled={busy || choosing}
+        onClick={() => { fail(''); void save({ type: 'unlinkFiles', project: project.id }) }}><Unlink />Отключить</button>}
+    </div>
+    {error && <p role="alert" className="warning">{error}</p>}
+  </section>
+}

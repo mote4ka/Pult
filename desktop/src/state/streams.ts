@@ -11,7 +11,8 @@ interface Request {
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Running = { operation: string, text: string, answer: string, rows: Turn[], profile: string }
+type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'answer' } | { kind: 'tokens', value: number }
+export type Running = { started: number, preview?: string, steps: string[], tokens?: number, operation: string, text: string, answer: string, rows: Turn[], profile: string }
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
   jobs: Record<string, Running | undefined>
@@ -23,7 +24,7 @@ export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors:
 const empty: Turn[] = []
 
 // Only the visible conversation and in-flight requests retain a copy of the history.
-export function useConversation(chat: Conversation) {
+export function useConversation(chat: Conversation, files?: string | null) {
   const id = chat.id
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
@@ -34,7 +35,7 @@ export function useConversation(chat: Conversation) {
       status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
     }))
     return () => useStreams.setState({ view: undefined })
-  }, [id])
+  }, [id, files])
   useEffect(() => {
     if (job || rows.length === chat.turns) return
     let cancelled = false
@@ -64,11 +65,18 @@ function reveal(id: string, operation: string) {
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
-    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown) } } })
+    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown), preview: '' } } })
     if (shown < text.length) timer = setTimeout(tick, text.length > 4096 ? 65 : 28)
     else done?.()
   }
   return {
+    reset() {
+      clearTimeout(timer)
+      timer = undefined
+      text = ''
+      shown = 0
+      tick()
+    },
     add(chunk: string) {
       text += chunk
       if (!timer) timer = setTimeout(tick, text.length > 4096 ? 65 : 16)
@@ -97,7 +105,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   if (useStreams.getState().jobs[id]) return
   const operation = crypto.randomUUID()
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, profile, answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, profile, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))
@@ -105,8 +113,20 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   let failure = ''
   let result = rows
   try {
-    const stream = new Channel<string>()
-    stream.onmessage = buffer.add
+    const stream = new Channel<Progress | string>()
+    stream.onmessage = event => {
+      if (typeof event === 'string') { buffer.add(event); return }
+      if (event.kind === 'text') { buffer.add(event.value); return }
+      if (event.kind === 'answer') { buffer.reset(); return }
+      useStreams.setState(state => {
+        const job = state.jobs[id]
+        if (job?.operation !== operation) return state
+        const update = event.kind === 'tokens' ? { tokens: event.value }
+          : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
+          : { preview: '', steps: [...job.steps, event.value.slice(0, 4000)].slice(-100) }
+        return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
+      })
+    }
     await invoke('send_message', { stream, request: { ...request, operation } })
   } catch (e) {
     failure = describe(e)

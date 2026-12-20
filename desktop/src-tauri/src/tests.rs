@@ -265,6 +265,7 @@ fn newer_schema_is_never_downgraded() {
 fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
     let (_dir, store) = fixture();
     let reuse = || ReuseChat {
+        group: None,
         project: "first".into(),
         id: "first".into(),
     };
@@ -272,6 +273,7 @@ fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
         .apply(
             0,
             CreateChat {
+                group: None,
                 project: "first".into(),
             },
         )
@@ -513,4 +515,84 @@ fn restore_rolls_back_if_the_replacement_workspace_is_incomplete() {
     let current = store.workspace().unwrap();
     assert_eq!(current.projects[0].name, "Current");
     assert_eq!(current.revision, 10);
+}
+
+#[test]
+fn folders_belong_to_one_project_and_deleting_them_keeps_chats() {
+    let (_dir, s) = fixture();
+    let project = s.workspace().unwrap().projects[0].id.clone();
+    let grouped = s
+        .apply(
+            0,
+            NewGroup {
+                chat: None,
+                project: project.clone(),
+                name: "Геометрия".into(),
+            },
+        )
+        .unwrap();
+    assert!(s
+        .apply(
+            1,
+            NewGroup {
+                project: project.clone(),
+                chat: None,
+                name: "геометрия".into()
+            }
+        )
+        .is_err());
+    let group = grouped.projects[0].groups[0].id.clone();
+    let created = s
+        .apply(
+            1,
+            CreateChat {
+                project: project.clone(),
+                group: Some(group.clone()),
+            },
+        )
+        .unwrap();
+    let chat = created
+        .chats
+        .iter()
+        .find(|c| c.group.as_ref() == Some(&group))
+        .unwrap()
+        .id
+        .clone();
+    let next = s
+        .apply(
+            2,
+            CreateProject {
+                name: "Другой".into(),
+            },
+        )
+        .unwrap();
+    let other = next
+        .chats
+        .iter()
+        .find(|c| c.project != project)
+        .unwrap()
+        .id
+        .clone();
+    assert!(s
+        .apply(
+            3,
+            MoveChat {
+                id: other,
+                group: Some(group.clone())
+            }
+        )
+        .is_err());
+    let copy = s.backup().unwrap().remove(0);
+    let removed = s.apply(3, RemoveGroup { id: group.clone() }).unwrap();
+    assert!(removed
+        .chats
+        .iter()
+        .any(|c| c.id == chat && c.group.is_none()));
+    s.restore(&copy.id, removed.revision).unwrap();
+    assert!(s
+        .workspace()
+        .unwrap()
+        .chats
+        .iter()
+        .any(|c| c.id == chat && c.group.as_ref() == Some(&group)));
 }

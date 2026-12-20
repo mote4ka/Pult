@@ -132,36 +132,6 @@ impl Config {
         Ok(cmd)
     }
 
-    pub async fn sign_in(&self) -> Result<()> {
-        const LOGIN_FAILED: Failure =
-            Failure("Вход не завершён. Проверьте статус или используйте команду в терминале.");
-        // The CLI owns the browser flow. Its output can contain private login URLs.
-        let mut program = self.program()?;
-        #[cfg(target_os = "linux")]
-        for key in ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"] {
-            if let Some(value) = env::var_os(key) {
-                program.env(key, value);
-            }
-        }
-        let mut child = program
-            .arg("login")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| LOGIN_FAILED)?;
-        match tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await {
-            Ok(Ok(status)) if status.success() => Ok(()),
-            Ok(_) => Err(LOGIN_FAILED),
-            Err(_) => {
-                let _ = child.kill().await;
-                Err(Failure(
-                    "Время входа истекло. Обновите статус или войдите через терминал.",
-                ))
-            }
-        }
-    }
-
     pub async fn version(&self) -> Result<String> {
         let out = self
             .program()?
@@ -246,6 +216,10 @@ impl Pipe {
     }
 
     pub async fn read(&mut self) -> Result<Value> {
+        self.next(false).await
+    }
+
+    pub async fn next(&mut self, tools: bool) -> Result<Value> {
         loop {
             let line = self
                 .lines
@@ -258,6 +232,9 @@ impl Pipe {
             }
             let msg: Value = serde_json::from_str(&line).map_err(|_| BAD_JSON)?;
             if msg.get("method").is_some() && msg.get("id").is_some() {
+                if tools && msg["method"] == "item/tool/call" {
+                    return Ok(msg);
+                }
                 self.write(
                     json!({"id":msg["id"],"error":{"code":-32601,"message":"Unsupported in Pult"}}),
                 )

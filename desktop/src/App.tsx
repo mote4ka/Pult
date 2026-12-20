@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { useThemes } from './state/themes'
@@ -111,15 +111,15 @@ export default function App() {
     } else setSetupId(null)
   }, [data, project, setupId, accounts, busy, dialog, preferences, searching])
   const [composer, resetComposer] = useState(0)
-  async function create(id: string) {
+  async function create(id: string, group?: string) {
     const { jobs, status } = useStreams.getState()
-    const blank = data?.chats.find(c => c.project === id && !jobs[c.id] && !status[c.id] && emptyChat(c, routing.drafts))
+    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !jobs[c.id] && !status[c.id] && emptyChat(c, routing.drafts))
     if (blank) {
       for (const [key, text] of routing.drafts) {
         if (!text.trim() && JSON.parse(key)[0] === blank.id) routing.drafts.delete(key)
       }
     }
-    if (await save(blank ? { type: 'reuseChat', id: blank.id, project: id } : { type: 'createChat', project: id })) {
+    if (await save(blank ? { type: 'reuseChat', id: blank.id, project: id, group } : { type: 'createChat', project: id, group })) {
       if (blank?.id === chatId) resetComposer(n => n + 1)
       showSearch(false)
       setPool(false)
@@ -203,6 +203,9 @@ export default function App() {
         </button>
         {!pool && chat && <><ChevronRight /><span className="truncate chat-title">{titleOf(chat)}</span></>}
         <div className="ml-auto flex items-center gap-1">
+          <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || 'Папка проекта на компьютере'} aria-label="Рабочая папка" onClick={() => open({ kind: 'files' })}>
+            <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : 'Папка'}</span>
+          </button>
           {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />Чат</button>}
           {!pool && chat && <button className="icon" title="Карточка задачи" aria-label="Карточка задачи" onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
           <button className="icon" title="Заметка проекта" aria-label="Заметка проекта" onClick={() => open({kind:'note'})}><FileText /></button>

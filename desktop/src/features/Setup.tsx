@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { useRef, useState } from 'react'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
@@ -61,15 +61,38 @@ function VerificationHelp() {
 export function useLogin() {
   const [pending, setPending] = useState<string>()
   const [error, setError] = useState<{ id: string, text: string }>()
-  async function signIn(project: string, profile: string) {
-    if (pending) return
+  const current = useRef<Channel<string> | null>(null)
+  const [url, setUrl] = useState('')
+  const [copied, mark] = useState(false)
+  async function copy(attempt = current.current, address = url, id = pending) {
+    if (!attempt || !address || attempt !== current.current) return
+    try {
+      await navigator.clipboard.writeText(address)
+      if (attempt === current.current) { mark(true); setError(undefined) }
+    } catch {
+      if (attempt === current.current) setError({ id: id ?? '', text: 'Не удалось скопировать ссылку. Нажмите ещё раз.' })
+    }
+  }
+  async function signIn(project: string, profile: string, copyOnly = false) {
+    if (pending || current.current) return
+    const link = new Channel<string>()
+    current.current = link
+    mark(false)
+    link.onmessage = value => {
+      if (link !== current.current) return
+      setUrl(value)
+      if (copyOnly) void copy(link, value, profile)
+    }
     setPending(profile)
     setError(undefined)
     try {
-      await invoke('login_profile', { project, profile })
+      await invoke('login_profile', { project, profile, copyOnly, link })
     } catch (e) {
       setError({ id: profile, text: typeof e === 'string' ? e : 'Вход не завершён. Используйте команду для терминала.' })
     } finally {
+      current.current = null
+      setUrl('')
+      mark(false)
       setPending(undefined)
     }
   }
@@ -81,7 +104,7 @@ export function useLogin() {
       setError({ id: pending, text: 'Не удалось остановить вход. Дождитесь окончания попытки.' })
     }
   }
-  return { pending, error, signIn, stop, clear: () => setError(undefined) }
+  return { pending, error, signIn, stop, copied, canCopy: !!url, copy: () => copy(), clear: () => setError(undefined) }
 }
 
 interface Props {
@@ -130,9 +153,13 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
         <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
         {waiting ? <>
           <h2>Завершите вход в браузере</h2>
-          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Если браузер не открылся, остановите вход и используйте команду для терминала.</p>
+          <p role="status">Выберите аккаунт ChatGPT для «{profile.name}». Ожидаем подтверждения до трёх минут. Откройте ссылку в браузере на этом компьютере. Не передавайте её другим людям.</p>
           {problem && <p className="warning" role="alert">{problem}</p>}
-          <button onClick={login.stop}>Остановить вход</button>
+          <div className="setup-actions">
+            <button disabled={!login.canCopy} onClick={() => void login.copy()}>{login.copied ? <Check /> : <Copy />}Скопировать ссылку</button>
+            <button className="plain" onClick={login.stop}>Остановить вход</button>
+          </div>
+          {login.copied && <small role="status">Ссылка скопирована</small>}
           <VerificationHelp />
         </> : !profile.enabled ? <>
           <h2>Профиль выключен</h2>
@@ -155,6 +182,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>Вернуться к текущему входу</button>}
             <div className="setup-actions">
               <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />Войти через ChatGPT</button>
+              <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, true)}><Copy />Скопировать ссылку</button>
               <button disabled={locked} onClick={() => { login.clear(); refresh() }}>Проверить вход</button>
             </div>
             <VerificationHelp />

@@ -1,7 +1,7 @@
 {
   "name": "pult-desktop",
   "private": true,
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -18,12 +18,18 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
+    "katex": "^0.19.1",
     "lucide-react": "^0.555.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
     "zustand": "^5.0.8"
+  },
+  "overrides": {
+    "katex": "$katex"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

@@ -1,4 +1,42 @@
 mod codex;
+use crate::files::FileArea;
+pub use codex::sign_in;
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum Event {
+    Text(String),
+    Step(String),
+    Preview(String),
+    Commentary(String),
+    Answer,
+    Tokens(i64),
+}
+
+#[derive(Default)]
+pub struct Progress {
+    pub partial: String,
+    pub steps: Vec<String>,
+    pub tokens: Option<i64>,
+    pub files: Option<FileArea>,
+}
+
+impl Progress {
+    pub fn record(&mut self, event: &Event) {
+        match event {
+            Event::Preview(_) => (),
+            Event::Text(text) => self.partial.push_str(text),
+            Event::Answer => self.partial.clear(),
+            Event::Commentary(text) | Event::Step(text) => {
+                if self.steps.len() == 100 {
+                    self.steps.remove(0);
+                }
+                self.steps.push(text.chars().take(4000).collect());
+            }
+            Event::Tokens(n) => self.tokens = Some(*n),
+        }
+    }
+}
 mod process;
 use crate::domain::{Failure, Result};
 pub use process::Config;
@@ -189,7 +227,8 @@ impl Client {
         session: Option<&str>,
         prompt: &str,
         generation: &Generation,
-        delta: &mut (impl FnMut(&str) -> Result<()> + Send),
+        progress: &mut Progress,
+        stream: &tauri::ipc::Channel<Event>,
     ) -> Result<(String, String)> {
         let pipe = self.pipe.as_mut().ok_or(MISMATCH)?;
         codex::chat(
@@ -199,7 +238,8 @@ impl Client {
             prompt,
             generation,
             &mut self.interrupt,
-            delta,
+            progress,
+            stream,
         )
         .await
     }

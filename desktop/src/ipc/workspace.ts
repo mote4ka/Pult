@@ -10,7 +10,10 @@ export interface Profile {
   eventKind: EventKind | null
   eventDate: string | null
 }
+export interface ChatFolder { id: string, name: string }
 export interface Project {
+  groups?: ChatFolder[]
+  files?: string | null
   id: string
   name: string
   note: string
@@ -25,6 +28,7 @@ export interface Project {
 export interface Task { goal: string, decisions: string, next: string }
 export interface Revision { branch: string, head: string, changes: number, stamp: string }
 export interface Conversation {
+  group?: string | null
   task: Task
   id: string
   project: string
@@ -44,6 +48,9 @@ export interface Snapshot {
   projects: Project[]
 }
 export interface Turn {
+  elapsed?: number | null
+  tokens?: number | null
+  steps?: string[]
   cursor: string | null
   id: number
   profile: string
@@ -61,8 +68,13 @@ export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
   rows.find(t => t.profile === profile && t.state === 'done' && t.cursor === identity)?.id ?? 0
 
 export type Change =
-  | { type: 'createChat', project: string }
-  | { type: 'reuseChat', id: string, project: string }
+  | { type: 'newGroup', project: string, name: string, chat?: string }
+  | { type: 'renameGroup', id: string, name: string }
+  | { type: 'removeGroup', id: string }
+  | { type: 'moveChat', id: string, group: string | null }
+  | { type: 'unlinkFiles', project: string }
+  | { type: 'createChat', project: string, group?: string }
+  | { type: 'reuseChat', id: string, project: string, group?: string }
   | { type: 'renameChat', id: string, name: string }
   | { type: 'pinChat', id: string, pinned: boolean }
   | { type: 'archiveChat', id: string, archived: boolean }

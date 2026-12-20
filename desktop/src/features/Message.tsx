@@ -1,10 +1,14 @@
-import { memo, useState } from 'react'
+import { lazy, memo, Suspense, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import Markdown from 'react-markdown'
+import Markdown, { type Components } from 'react-markdown'
 import { letterBlocks, Lettering } from './Lettering'
 import gfm from 'remark-gfm'
 import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
+
+import { duration, Steps, tokenCount } from './Activity'
+
+const MathMarkdown = lazy(() => import('./MathMarkdown'))
 
 function CopyText({ value, label }: { value: string, label: string }) {
   const [status, set] = useState('')
@@ -18,7 +22,7 @@ function CopyText({ value, label }: { value: string, label: string }) {
 }
 
 export function Answer({ text, animate = false }: { text: string, animate?: boolean }) {
-  return <div className="prose"><Lettering end={animate ? text.length : 0}><Markdown skipHtml remarkPlugins={[gfm]} components={{
+  const components: Components = {
     ...(animate && letterBlocks),
     img: ({ alt }) => <span>{alt}</span>,
     a: ({ href, children }) => href && /^https?:\/\//i.test(href)
@@ -31,7 +35,12 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
       return <div className="code-block"><div><span>{lang || 'Код'}</span>
         <CopyText value={raw} label="Копировать код" /></div><pre>{children}</pre></div>
     },
-  }}>{text}</Markdown></Lettering></div>
+  }
+  const plain = <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>
+  const formulas = /\$[^$]+\$|\\[([]|```math/.test(text)
+  return <div className="prose"><Lettering end={animate ? text.length : 0}>
+    {formulas ? <Suspense fallback={plain}><MathMarkdown text={text} components={components} /></Suspense> : plain}
+  </Lettering></div>
 }
 
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
@@ -39,11 +48,15 @@ export const Message = memo(function Message({ turn: t, name }: { turn: Turn, na
     <div className="question" title={new Date(t.created).toLocaleString('ru')}>{t.text}</div>
     {t.context && <details><summary>Переданный контекст</summary><p>{t.context}</p></details>}
     <div className="answer">
+      <Steps steps={t.steps} />
       {t.answer && <Answer text={t.answer} />}
       {t.state !== 'done' && <p className="warning">{t.error || 'Неполный ответ'}</p>}
       <div className="answer-meta">
         {t.answer && <CopyText value={t.answer} label="Копировать ответ" />}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>
+        {t.elapsed != null && <small className="task-stats" title="Время выполнения и токены по данным Codex, включая входной контекст">
+          <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : ' · Токены недоступны'}
+        </small>}
       </div>
     </div>
   </article>

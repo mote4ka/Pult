@@ -28,6 +28,9 @@ const TABLES: &[&str] = &[
     "profile_logins",
     "archived_sessions",
     "operations",
+    "chat_folders",
+    "chat_locations",
+    "turn_details",
 ];
 
 #[derive(Serialize)]
@@ -70,7 +73,7 @@ fn verify(db: &Connection, schema: &str) -> Result<()> {
         r.get(0)
     })?;
     let version: i64 = db.query_row(&format!("PRAGMA {schema}.user_version"), [], |r| r.get(0))?;
-    if version != 5
+    if version != 6
         || check != "ok"
         || db
             .prepare(&format!("PRAGMA {schema}.foreign_key_check"))?
@@ -219,6 +222,14 @@ impl Store {
         {
             return Err(BUSY);
         }
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 5 {
+            // Upgrade only the in-memory copy, leaving the original backup intact.
+            db.execute_batch(
+                &include_str!("../migrations/006_folders.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -243,6 +254,8 @@ impl Store {
         )?)?;
         // A remote Codex session may contain messages newer than the snapshot.
         tx.execute("DELETE FROM main.chat_sessions", [])?;
+        // Never restore filesystem grants from a backup.
+        tx.execute("DELETE FROM main.project_files", [])?;
         for table in TABLES.iter().rev() {
             tx.execute(&format!("DELETE FROM main.{table}"), [])?;
         }
@@ -263,4 +276,39 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+#[test]
+fn restores_v5_without_modifying_the_saved_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "DROP TABLE chat_locations; DROP TABLE chat_folders;
+        DROP TABLE project_files; DROP TABLE turn_details; PRAGMA user_version=5;",
+    )
+    .unwrap();
+    let old = dir.path().join("old.sqlite");
+    db.execute("VACUUM INTO ?1", [old.to_str().unwrap()])
+        .unwrap();
+    drop(db);
+    let id = format!("{}-{}", "a".repeat(32), checksum(&old).unwrap());
+    let saved = store.copies_dir().unwrap().join(format!("{id}.sqlite"));
+    fs::rename(old, &saved).unwrap();
+    let original = store.workspace().unwrap();
+    store.restore(&id, original.revision).unwrap();
+    assert_eq!(
+        store.workspace().unwrap().projects[0].id,
+        original.projects[0].id
+    );
+    assert_eq!(checksum(&saved).unwrap(), &id[33..]);
+    let version: i64 = store
+        .open()
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 6);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
-  Folder, FolderOpen, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+  Folder, FolderOpen, FolderPlus, FolderInput, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { Popup } from './Popup'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
@@ -14,7 +14,7 @@ type Props = {
   drafts: Map<string, string>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
   collapse: () => void, open: (dialog: Dialog) => void,
-  showPool: () => void, showChat: () => void, create: (id: string) => void, locked: boolean,
+  showPool: () => void, showChat: () => void, create: (id: string, group?: string) => void, locked: boolean,
 }
 
 export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
@@ -28,6 +28,11 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
   const [archive, showArchive] = useState(false)
   const [menu, setMenu] = useState<{ chat: Conversation, top: number, left: number }>()
   const [expanded, expand] = useState<Record<string, boolean>>({})
+  const [folded, fold] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    const group = chat?.group
+    if (group) fold(prev => prev[group] ? { ...prev, [group]: false } : prev)
+  }, [chat?.id, chat?.group])
   const status = useStreams(s => s.status)
   const active = data.chats.filter(c => !c.archived && (
     (!pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
@@ -38,7 +43,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
   const dates = data.profiles.filter(p => p.enabled && p.eventDate && daysLeft(p.eventDate, now) >= 0)
     .sort((a, b) => a.eventDate!.localeCompare(b.eventDate!)).slice(0, 2)
   const term = query.trim().toLocaleLowerCase()
-  const matching = !searching ? [] : active.filter(c => [titleOf(c), data.projects.find(p => p.id === c.project)?.name].join(' ').toLocaleLowerCase().includes(term))
+  const matching = !searching ? [] : active.filter(c => [titleOf(c), data.projects.find(p => p.id === c.project)?.name, data.projects.find(p => p.id === c.project)?.groups?.find(g => g.id === c.group)?.name].join(' ').toLocaleLowerCase().includes(term))
   const candidates = searching && chat && status[chat.id] !== 'running' ? data.profiles.filter(p =>
     available(project,p) && accounts[p.id]?.ready && p.name.toLocaleLowerCase().includes(term)) : []
   function navigate(e: React.KeyboardEvent) {
@@ -78,6 +83,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
   function go(c: Conversation) {
     reset()
     expand(prev => ({ ...prev, [c.project]: true }))
+    if (c.group) fold(prev => ({ ...prev, [c.group!]: false }))
     select(c.project, c.id)
     showChat()
   }
@@ -98,7 +104,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
         onClick={e => {
           trigger.current = e.currentTarget
           const bounds = e.currentTarget.getBoundingClientRect()
-          setMenu({ chat: c, top: Math.min(bounds.bottom, window.innerHeight - 162), left: bounds.right - 194 })
+          setMenu({ chat: c, top: Math.min(bounds.bottom, window.innerHeight - 198), left: bounds.right - 194 })
         }}><Ellipsis /></button>
     </div>
   }
@@ -113,10 +119,32 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
           expand(prev => ({ ...prev, [p.id]: !same || !expandedNow }))
           if (!pool) showChat()
         }}>{expandedNow ? <FolderOpen /> : <Folder />}<span className="truncate">{p.name}</span></button>
+        <button className="icon reveal second" aria-label={'Новая папка чатов в проекте ' + p.name} title="Новая папка чатов" onClick={() => {
+          expand(prev => ({ ...prev, [p.id]: true }))
+          open({ kind: 'newGroup', project: p.id })
+        }}><FolderPlus /></button>
         <button className="icon reveal" aria-label={'Новый чат в проекте ' + p.name} title="Новый чат"
           onClick={() => { expand(prev => ({ ...prev, [p.id]: true })); create(p.id) }}><SquarePen /></button>
       </div>
-      {expandedNow && <div className="nested">{items.map(c => row(c, true))}</div>}
+      {expandedNow && <div className="nested">
+        {p.groups?.map(group => {
+          const children = items.filter(c => c.group === group.id)
+          return <div key={group.id} className="chat-folder">
+            <div className="nav-row">
+              <button className="plain entry" aria-expanded={!folded[group.id]} title={group.name}
+                onClick={() => fold(prev => ({ ...prev, [group.id]: !prev[group.id] }))}>
+                {folded[group.id] ? <Folder /> : <FolderOpen />}<span className="truncate">{group.name}</span><small>{children.length}</small>
+              </button>
+              <button className="icon reveal second" title="Изменить папку" aria-label={'Изменить папку ' + group.name}
+                onClick={() => open({ kind: 'renameGroup', group })}><Ellipsis /></button>
+              <button className="icon reveal" title="Новый чат в папке" aria-label={'Новый чат в папке ' + group.name}
+                onClick={() => { fold(prev => ({ ...prev, [group.id]: false })); create(p.id, group.id) }}><SquarePen /></button>
+            </div>
+            {!folded[group.id] && children.map(c => row(c, true))}
+          </div>
+        })}
+        {items.filter(c => !c.group).map(c => row(c, true))}
+      </div>}
     </div>
   }
   return <aside inert={locked}>
@@ -186,6 +214,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="plain" onClick={() => { trigger.current?.focus(); void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>
         {menu.chat.pinned ? <PinOff /> : <Pin />}{menu.chat.pinned ? 'Открепить' : 'Закрепить'}
       </button>
+      <button className="plain" onClick={() => { trigger.current?.focus(); open({ kind: 'moveChat', chat: menu.chat }); setMenu(undefined) }}><FolderInput />Переместить</button>
       <button className="plain" disabled={status[menu.chat.id] === 'running'} onClick={() => { void save({ type: 'archiveChat', id: menu.chat.id, archived: true }); setMenu(undefined) }}><Archive />В архив</button>
     </Popup>}
   </aside>

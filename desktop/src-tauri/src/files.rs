@@ -1,0 +1,407 @@
+//! Project files are an explicit capability, independent of the Git context preview.
+use crate::{
+    domain::{Change, Failure, Result, Snapshot},
+    providers::digest,
+    repository::identity,
+    storage::Store,
+};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
+use rusqlite::OptionalExtension;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    path::Path,
+};
+use tauri::State;
+
+const MOVED: Failure = Failure("Нет доступа к рабочей папке. Подключите её заново.");
+const ACCESS: Failure = Failure("Откройте отдельную папку проекта с доступом на чтение и запись.");
+const FILE: Failure =
+    Failure("Путь или файл недоступен. Используйте обычный текстовый файл в папке проекта.");
+const CHANGED: Failure =
+    Failure("Файл изменился или ещё не прочитан. Прочитайте его перед заменой.");
+const LIMIT: u64 = 512 * 1024;
+
+#[tauri::command]
+pub async fn link_files(
+    state: State<'_, Store>,
+    project: String,
+    revision: i64,
+) -> Result<Option<Snapshot>> {
+    let Some(choice) = rfd::AsyncFileDialog::new()
+        .set_title("Подключить папку для чтения и записи Codex")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let root = choice.path().to_path_buf();
+    crate::worker(state, move |db| {
+        db.link_files(project, revision, &root).map(Some)
+    })
+    .await
+}
+
+impl Store {
+    fn link_files(&self, project: String, revision: i64, root: &Path) -> Result<Snapshot> {
+        let path = root.canonicalize().map_err(|_| ACCESS)?;
+        let home = std::env::home_dir()
+            .ok_or(ACCESS)?
+            .canonicalize()
+            .map_err(|_| ACCESS)?;
+        let data = self
+            .file
+            .parent()
+            .ok_or(ACCESS)?
+            .canonicalize()
+            .map_err(|_| ACCESS)?;
+        if path.parent().is_none()
+            || !path.is_dir()
+            || home.starts_with(&path)
+            || path.starts_with(home.join(".codex"))
+            || data.starts_with(&path)
+            || path.starts_with(data)
+        {
+            return Err(ACCESS);
+        }
+        let _idle = self.activity(true)?;
+        self.apply(
+            revision,
+            Change::LinkFiles {
+                project,
+                root: root.to_str().ok_or(ACCESS)?.to_owned(),
+                fingerprint: identity(root)?,
+            },
+        )
+    }
+
+    pub(crate) fn file_area(&self, project: &str) -> Result<Option<FileArea>> {
+        let grant = self
+            .open()?
+            .query_row(
+                "SELECT root,fingerprint FROM project_files WHERE project=?1",
+                [project],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        grant
+            .map(|(root, expected)| {
+                let path = Path::new(&root);
+                if identity(path)? != expected {
+                    return Err(MOVED);
+                }
+                let dir = Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| MOVED)?;
+                if identity(path)? != expected {
+                    return Err(MOVED);
+                }
+                Ok(FileArea {
+                    dir,
+                    seen: HashMap::new(),
+                })
+            })
+            .transpose()
+    }
+}
+
+pub struct FileArea {
+    dir: Dir,
+    seen: HashMap<String, String>,
+}
+
+fn allowed(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['\\', ':', '/'])
+        && !name.chars().any(char::is_control)
+        && !matches!(
+            name.split('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_uppercase()
+                .as_str(),
+            "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+        )
+        && !["COM", "LPT"].iter().any(|prefix| {
+            name.to_ascii_uppercase().starts_with(prefix)
+                && name.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
+        })
+}
+
+impl FileArea {
+    pub fn specs() -> Value {
+        let tool = |name: &str, description: &str, write: bool| {
+            let mut props = json!({"path":{"type":"string","description":"Relative path using / separators. Use . for the project root."}});
+            let mut required = vec!["path"];
+            if write {
+                props["content"] =
+                    json!({"type":"string","description":"Complete new UTF-8 content."});
+                required.push("content");
+            }
+            json!({"type":"function","name":name,"description":description,
+                "inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
+        };
+        json!([
+            tool("project_list","List files and directories in the linked project folder.",false),
+            tool("project_read","Read a UTF-8 project file. Read first before replacing an existing file.",false),
+            tool("project_write","Create or replace a UTF-8 file in the project folder. Use only for requested edits. Read existing files first in this turn.",true)
+        ])
+    }
+
+    fn location(&self, path: &str) -> Result<(Dir, String)> {
+        if path.len() > 1024 || !path.split('/').all(allowed) {
+            return Err(FILE);
+        }
+        let mut dir = self.dir.try_clone().map_err(|_| FILE)?;
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                return Ok((dir, part.to_owned()));
+            }
+            if !dir.symlink_metadata(part).is_ok_and(|m| m.is_dir()) {
+                return Err(FILE);
+            }
+            dir = dir.open_dir(part).map_err(|_| FILE)?;
+        }
+        Err(FILE)
+    }
+
+    fn read(dir: &Dir, name: &str) -> Result<String> {
+        if !dir
+            .symlink_metadata(name)
+            .is_ok_and(|m| m.is_file() && m.len() <= LIMIT)
+        {
+            return Err(FILE);
+        }
+        let mut data = String::new();
+        dir.open(name)
+            .map_err(|_| FILE)?
+            .take(LIMIT + 1)
+            .read_to_string(&mut data)
+            .map_err(|_| FILE)?;
+        if data.len() as u64 > LIMIT || data.contains('\0') {
+            return Err(FILE);
+        }
+        Ok(data)
+    }
+
+    fn run(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
+        if tool == "project_list" {
+            let dir = if path == "." {
+                self.dir.try_clone().map_err(|_| FILE)?
+            } else {
+                let (parent, name) = self.location(path)?;
+                if !parent.symlink_metadata(&name).is_ok_and(|m| m.is_dir()) {
+                    return Err(FILE);
+                }
+                parent.open_dir(name).map_err(|_| FILE)?
+            };
+            let mut names = vec![];
+            for entry in dir.entries().map_err(|_| FILE)?.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if !allowed(&name) || !(kind.is_dir() || kind.is_file()) {
+                    continue;
+                }
+                names.push(if kind.is_dir() {
+                    format!("{name}/")
+                } else {
+                    name
+                });
+                if names.len() == 300 {
+                    names.push("… (limit 300)".into());
+                    break;
+                }
+            }
+            names.sort();
+            return Ok(json!(names).to_string());
+        }
+        let (dir, name) = self.location(path)?;
+        match tool {
+            "project_read" => {
+                let data = Self::read(&dir, &name)?;
+                self.seen.insert(path.to_owned(), digest(&data));
+                Ok(data)
+            }
+            "project_write" => {
+                let content = args["content"]
+                    .as_str()
+                    .filter(|v| v.len() as u64 <= LIMIT && !v.contains('\0'))
+                    .ok_or(FILE)?;
+                let exists = match dir.symlink_metadata(&name) {
+                    Ok(m) if m.is_file() => Some(m.permissions()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    _ => return Err(FILE),
+                };
+                let tmp = format!(".pult-{}.tmp", uuid::Uuid::new_v4());
+                let mut file = dir
+                    .open_with(&tmp, OpenOptions::new().create_new(true).write(true))
+                    .map_err(|_| FILE)?;
+                let result: Result<()> = (|| {
+                    file.write_all(content.as_bytes()).map_err(|_| FILE)?;
+                    file.sync_all().map_err(|_| FILE)?;
+                    drop(file);
+                    if let Some(permissions) = exists {
+                        if self.seen.get(path) != Some(&digest(&Self::read(&dir, &name)?)) {
+                            return Err(CHANGED);
+                        }
+                        dir.set_permissions(&tmp, permissions).map_err(|_| FILE)?;
+                        dir.rename(&tmp, &dir, &name).map_err(|_| FILE)?;
+                    } else {
+                        if self.seen.contains_key(path) {
+                            return Err(CHANGED);
+                        }
+                        dir.hard_link(&tmp, &dir, &name).map_err(|_| FILE)?;
+                    }
+                    Ok(())
+                })();
+                let _ = dir.remove_file(&tmp);
+                result?;
+                self.seen.insert(path.to_owned(), digest(content));
+                Ok(format!("Saved {path} ({} bytes)", content.len()))
+            }
+            _ => Err(FILE),
+        }
+    }
+
+    pub fn call(&mut self, params: &Value) -> (Value, String) {
+        let tool = params["tool"].as_str().unwrap_or_default();
+        let args = &params["arguments"];
+        let path = args["path"].as_str().unwrap_or_default();
+        let result = self.run(tool, path, args);
+        let action = match tool {
+            "project_read" => "Чтение",
+            "project_list" => "Обзор",
+            "project_write" => "Запись",
+            _ => "Файл",
+        };
+        let label = if result.is_ok() {
+            format!("{action} · {path}")
+        } else {
+            format!("{action} · не выполнено")
+        };
+        let success = result.is_ok();
+        let text = result.unwrap_or_else(|e| e.0.into());
+        (
+            json!({"contentItems":[{"type":"inputText","text":text}],"success":success}),
+            label,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{Client, Config, Generation, Progress};
+
+    fn fixture() -> (tempfile::TempDir, Store, std::path::PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        let db = Store {
+            file: data.join("test.sqlite"),
+            source: data.join("unused"),
+        };
+        let id = db.workspace().unwrap().projects[0].id.clone();
+        db.link_files(id.clone(), 0, &project).unwrap();
+        (dir, db, project, id)
+    }
+
+    #[test]
+    fn only_selected_files_and_reviewed_replacements() {
+        let (_dir, db, root, id) = fixture();
+        let mut area = db.file_area(&id).unwrap().unwrap();
+        let write = json!({"content":"new"});
+        for name in [
+            "../secret",
+            "/outside",
+            "C:/Users",
+            "a\\b",
+            "x:y",
+            ".git/config",
+            ".env",
+            "CON.txt",
+            "../data/test.sqlite",
+        ] {
+            assert!(area.run("project_write", name, &write).is_err());
+        }
+        area.run("project_write", "first.txt", &write).unwrap();
+        let mut next = db.file_area(&id).unwrap().unwrap();
+        assert!(next.run("project_write", "first.txt", &write).is_err());
+        assert_eq!(
+            next.run("project_read", "first.txt", &Value::Null).unwrap(),
+            "new"
+        );
+        std::fs::write(root.join("first.txt"), "edited").unwrap();
+        assert!(next.run("project_write", "first.txt", &write).is_err());
+        assert_eq!(
+            next.run("project_read", "first.txt", &Value::Null).unwrap(),
+            "edited"
+        );
+        next.run("project_write", "first.txt", &write).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("first.txt")).unwrap(),
+            "new"
+        );
+        let copy = db.backup().unwrap().remove(0);
+        db.restore(&copy.id, 1).unwrap();
+        assert!(db.file_area(&id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "Uses a real ChatGPT subscription and a disposable project"]
+    async fn subscription_workspace_roundtrip() {
+        let (_dir, db, root, id) = fixture();
+        let marker = uuid::Uuid::new_v4().simple().to_string();
+        std::fs::write(root.join("source.txt"), &marker).unwrap();
+        let profile = db.workspace().unwrap().profiles.remove(0);
+        let config = Config::new(&profile, db.file.parent().unwrap()).unwrap();
+        let mut first = Client::connect(&config, &[], false, None).await.unwrap();
+        first.close(false).await;
+        assert!(first.status.ready, "{}", first.status.reason);
+        let model = first
+            .status
+            .models
+            .iter()
+            .find(|m| m.default)
+            .unwrap_or(&first.status.models[0]);
+        let generation = Generation {
+            model: model.id.clone(),
+            effort: model
+                .efforts
+                .iter()
+                .find(|e| e.as_str() == "low")
+                .cloned()
+                .or_else(|| model.preferred.clone()),
+        };
+        generation.check(&first.status).unwrap();
+        let mut session: Option<String> = None;
+        for (i,prompt) in [
+            "Use the project tools to read source.txt, create result.txt with exactly the same contents, then read result.txt to verify it. Send one progress update before writing. Final answer only OK.",
+            "With project tools, read result.txt, append a single ! to its existing content, write it and verify by reading again. Final answer only OK."
+        ].iter().enumerate() {
+            let mut client=Client::connect(&config,&first.status.servers,true,session.as_deref()).await.unwrap();
+            client.status.authorize(&first.status.identity).unwrap();
+            let mut progress=Progress{files:db.file_area(&id).unwrap(),..Default::default()};
+            let stream=tauri::ipc::Channel::new(|_|Ok(()));
+            let started=std::time::Instant::now();
+            let result=tokio::time::timeout(std::time::Duration::from_secs(120),
+                client.chat(&config,session.as_deref(),prompt,&generation,&mut progress,&stream)).await.unwrap();
+            client.close(result.is_err()).await;
+            let (answer,thread)=result.unwrap();
+            session=Some(thread);
+            println!("turn {} model={} elapsed={:?} tokens={:?} steps={} answer={}",i+1,model.id,started.elapsed(),progress.tokens,progress.steps.len(),answer.chars().take(180).collect::<String>());
+            assert_eq!(std::fs::read_to_string(root.join("result.txt")).unwrap().trim(),format!("{marker}{}","!".repeat(i)));
+            assert!(!progress.steps.is_empty());
+            assert!(progress.tokens.is_some_and(|tokens|tokens>0));
+        }
+    }
+}

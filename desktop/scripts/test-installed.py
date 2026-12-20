@@ -11,7 +11,7 @@ def verify(database, existing):
     if not database.is_file():
         return False
     with sqlite3.connect(database, timeout=1) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != 5:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 6:
             return False
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
