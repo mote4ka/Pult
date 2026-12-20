@@ -1,7 +1,8 @@
 import { CodexReview } from './local/CodexReview'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
-import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
+import { useThemes } from './state/themes'
+import { Sidebar, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
@@ -100,11 +101,7 @@ export default function App() {
   }
   const [collapsed, collapse] = useState(false)
   const [searching, showSearch] = useState(false)
-  const [theme, setTheme] = useState(savedTheme)
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
+  const themes = useThemes()
   useEffect(() => { void load() }, [load])
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
@@ -201,7 +198,7 @@ export default function App() {
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
+    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -271,7 +268,7 @@ export default function App() {
       </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
-    {preferences && <Preferences drafts={local || routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences themes={themes} drafts={local || routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

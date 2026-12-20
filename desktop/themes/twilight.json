@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "theme": {
+    "name": "Сумерки",
+    "base": "codex",
+    "font": "system",
+    "size": 16,
+    "width": 840,
+    "radius": 20,
+    "bubbleRadius": 14,
+    "accent": "#b5a0fe",
+    "surface": "#1a1725",
+    "side": "#13111d",
+    "editor": "#322d44",
+    "bubble": "#44375c"
+  }
+}

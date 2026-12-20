@@ -10,6 +10,7 @@ mod repository;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod transfer;
 mod tray;
 
@@ -86,6 +87,7 @@ pub fn run() {
     let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
         workspace,
         list_backups,
+        theme::export_theme,
         backup_workspace,
         restore_workspace,
         codex_web::open_codex_web,

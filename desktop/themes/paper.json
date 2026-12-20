@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "theme": {
+    "name": "Бумага",
+    "base": "standard",
+    "font": "serif",
+    "size": 17,
+    "width": 760,
+    "radius": 16,
+    "bubbleRadius": 12,
+    "accent": "#126957",
+    "surface": "#faf9f5",
+    "side": "#eeeee8",
+    "editor": "#e9ebe5",
+    "bubble": "#d8e9df"
+  }
+}
