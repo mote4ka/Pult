@@ -107,6 +107,16 @@ describe('advanced themes', () => {
     expect(color('Акцентный цвет').value).toBe('#ff4455')
   })
 
+  it('keeps existing custom themes editable when a new variant has the same name', () => {
+    const saved = { ...presets[0], name: 'Закат', id: 'custom-51000000-2222-4444-8111-333333333333' }
+    localStorage.setItem('pult-themes-v1', JSON.stringify({ custom: [saved], active: saved.id }))
+    render(<Panel />)
+    click('Изменить Закат')
+    fireEvent.change(screen.getByLabelText('Акцент'), { target: { value: '#123456' } })
+    click('Сохранить')
+    expect(loadThemes().custom[0]).toMatchObject({ name: 'Закат', accent: '#123456' })
+  })
+
   it('round-trips each preset without paths, blobs, local IDs or executable styles', () => {
     for (const t of presets) {
       const file = exportTheme({ ...t, look: { ...t.look, shader: 'glass', duration: 435 } })

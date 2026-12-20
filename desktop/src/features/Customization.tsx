@@ -101,14 +101,16 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   const picker = useRef<HTMLInputElement>(null)
   const create = useRef<HTMLButtonElement>(null)
   const returning = useRef(false)
-  const isNew = !library.custom.some(t => t.id === draft.id)
+  const savedTheme = library.custom.find(t => t.id === draft.id)
+  const isNew = !savedTheme
   const preset = accentPresets.find(t => t.id === active.id)
   const family = familyOf(active.id)
   const [folded, setFolded] = useState(false)
   const background = preset && library.backgrounds?.[preset.id]
   const linked = background?.linked ?? true
   const all = [...presets, ...library.custom]
-  const duplicate = all.some(t => t.id !== draft.id && t.name.toLowerCase() === draft.name.trim().toLowerCase())
+  const duplicate = draft.name.trim() !== savedTheme?.name &&
+    all.some(t => t.id !== draft.id && t.name.toLowerCase() === draft.name.trim().toLowerCase())
 
   useLayoutEffect(() => {
     if (!editing && returning.current) {

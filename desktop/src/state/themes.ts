@@ -183,10 +183,10 @@ export function loadThemes(): Library {
         } catch { /* A damaged entry must not hide valid themes. */ }
       }
       library.active = resolveTheme(library, data.active).id
-      const current = familyOf(library.active)
-      if (current) library.variants = { ...library.variants, [current.id]: library.active as Base }
     }
   } catch { /* Use the last built-in theme when storage is unavailable. */ }
+  const current = familyOf(library.active)
+  if (current) library.variants = { ...library.variants, [current.id]: library.active as Base }
   return library
 }
 
