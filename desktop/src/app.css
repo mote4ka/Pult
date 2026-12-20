@@ -453,3 +453,6 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
   .setup-bar label, .setup-command { width: 100%; }
   .setup-bar select { flex: 1; }
 }
+.popup button.plain:focus-visible { background: var(--hover); outline-offset: -2px; }
+.shortcuts summary { color: var(--mint); cursor: pointer; }
+.shortcuts p { font-size: 13px; margin-block: 6px; }

@@ -103,7 +103,8 @@ describe('Workspace', () => {
     await screen.findByText('One')
     await user.type(screen.getByLabelText('Сообщение'), 'черновик')
     await user.click(screen.getByLabelText('Выбрать модель'))
-    await user.click(screen.getByRole('button', { name: 'Two' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One' }))
+    await user.keyboard('{ArrowDown}{Enter}')
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
       revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
     })
@@ -242,7 +243,10 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
     request: expect.objectContaining({ profile: 'b', identity: 'b', context: '', text: 'hello', project: 'atlas' }),
   }))
-  await user.click(screen.getByRole('button', { name: 'Остановить' }))
+  await user.keyboard('{Control>}k{/Control}{Escape}')
+  expect(invoke).not.toHaveBeenCalledWith('cancel_turn', expect.anything())
+  expect(document.activeElement).toBe(screen.getByLabelText('Сообщение'))
+  await user.keyboard('{Escape}')
   await screen.findByRole('button', { name: 'Отправить' })
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
 })
@@ -729,4 +733,52 @@ describe('Account setup', () => {
     await screen.findByText(/two@example.org/)
     expect(screen.queryByText(/5 ч · осталось 12%/)).toBeNull()
   })
+})
+
+it('supports Command shortcuts and restores keyboard focus after closing a popup', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await screen.findByText('Чем могу помочь?')
+  const theme = screen.getByRole('button', { name: 'Оформление' })
+  theme.focus()
+  await user.keyboard('{Enter}{End}')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Claude Code' }))
+  await user.keyboard('{Home}{ArrowUp}{Escape}')
+  expect(document.activeElement).toBe(theme)
+  await user.keyboard('{Meta>}2{/Meta}')
+  await screen.findByText('Пул аккаунтов')
+  await user.keyboard('{Meta>}1{/Meta}')
+  await screen.findByText('Чем могу помочь?')
+  await user.keyboard('{Meta>}k{/Meta}')
+  expect(document.activeElement).toBe(screen.getByLabelText('Поиск чатов'))
+  await user.keyboard('{Escape}')
+  expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+})
+
+it('invalidates cached quotas on a short resume and coalesces pageshow and focus', async () => {
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  let probes = 0
+  let done!: () => void
+  const pause = new Promise<void>(resolve => { done = resolve })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd !== 'inspect_profile') return false
+    if (++probes > 1) await pause
+    return { user: 'A', identity: 'A', plan: 'Pro', ready: true, models: [], checkedAt: Math.floor(Date.now() / 1000),
+      windows: [{ label: '5 ч', reset: null, left: probes === 1 ? 34 : 50 }] }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('34%')
+  await act(async () => {
+    document.dispatchEvent(new Event('resume'))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    window.dispatchEvent(new Event('focus'))
+  })
+  expect(screen.queryByText('34%')).toBeNull()
+  expect(screen.getByText(/Лимиты устарели/)).toBeDefined()
+  await act(async () => done())
+  await screen.findByText('50%')
+  expect(probes).toBe(2)
 })

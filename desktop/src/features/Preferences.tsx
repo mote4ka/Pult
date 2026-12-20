@@ -57,6 +57,12 @@ export function Preferences({ settings, save, close, tray }: {
       {option('subscription','За три дня до даты подписки')}
     </fieldset>
     <small>Уведомления приходят только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</small>
+    <details className="shortcuts">
+      <summary>Горячие клавиши</summary>
+      <p>Ctrl на Windows и Linux, ⌘ на macOS</p>
+      <p>1 / 2 — чат и аккаунты · K — поиск · N — новый чат · запятая — настройки</p>
+      <p>В меню используйте стрелки и Enter. Esc закрывает меню, а в поле сообщения останавливает ответ в текущем чате.</p>
+    </details>
     {tray && <p>В системном меню Пульта выберите «Скрыть окно», чтобы оставить чаты в фоне. Закрытие окна завершает работу приложения.</p>}
     <div className="actions flex justify-end"><button className="primary" onClick={close}>Готово</button></div>
   </dialog>

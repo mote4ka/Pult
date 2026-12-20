@@ -113,6 +113,10 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
     review()
   }
 
+  function stop() {
+    if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
+  }
+
   function send() {
     if (!selection.model || !canSend || useStreams.getState().jobs[chat.id] || !data || !account || !profile) return
     follow.current = true
@@ -181,7 +185,12 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
           placeholder={active ? 'Напишите следующее сообщение' : 'Спросите что-нибудь'} rows={1}
           disabled={!profile || !!changed || !account?.identity} onChange={e => type(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+            if (e.nativeEvent.isComposing || e.repeat && e.key === 'Escape') return
+            if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
+              e.preventDefault()
+              stop()
+            }
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
           }} />
         <div className="editor-actions">
           <button className="icon attach" title="Контекст чата" aria-label="Контекст" disabled={active || !!changed || !account?.ready || loading}
@@ -190,7 +199,7 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
             aria-label="Новая сессия" aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}
           <ModelPicker chat={chat} models={models} disabled={active} />
-          {active ? <button className="send" aria-label="Остановить" title="Остановить" onClick={() => void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))}>
+          {active ? <button className="send" aria-label="Остановить" title="Остановить · Esc в поле сообщения" aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button> :
             <button className="send" aria-label="Отправить" title="Отправить" disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
         </div>

@@ -31,7 +31,7 @@ pub fn connect_tray(tray: State<'_, Tray>, channel: Channel<String>) -> bool {
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, Manager};
+    use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
     let menu = MenuBuilder::new(app)
         .text("show", "Показать Пульт")
         .text("hide", "Скрыть окно")
@@ -47,33 +47,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip("Пульт")
         .on_menu_event(|app, event| {
-            let action = event.id().as_ref();
-            let Some(main) = app.get_webview_window("main") else {
-                return;
-            };
-            match action {
-                "quit" => {
-                    let _ = main.close();
-                    return;
-                }
-                "hide" => {
-                    let _ = main.hide();
-                    return;
-                }
-                "show" | "new" | "search" | "accounts" | "refresh" => {}
-                _ => return,
-            }
-            if action != "refresh" {
-                let _ = main.show();
-                let _ = main.unminimize();
-                let _ = main.set_focus();
-            }
-            let tray = app.state::<Tray>();
-            if let Ok(slot) = tray.channel.lock() {
-                if let Some(channel) = slot.as_ref() {
-                    let _ = channel.send(action.to_owned());
-                }
-            };
+            dispatch(app, event.id().as_ref());
         });
     if let Some(image) = app.default_window_icon() {
         icon = icon.icon(image.clone());
@@ -92,14 +66,43 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
                         ..
                     }
                 ) {
-                    if let Some(main) = icon.app_handle().get_webview_window("main") {
-                        let _ = main.show();
-                        let _ = main.unminimize();
-                        let _ = main.set_focus();
-                    }
+                    dispatch(icon.app_handle(), "show");
                 }
             });
     }
     icon.build(app)?;
     Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn dispatch(app: &tauri::AppHandle, action: &str) {
+    use tauri::Manager;
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    match action {
+        "quit" => {
+            let _ = main.close();
+            return;
+        }
+        "hide" => {
+            let _ = main.hide();
+            return;
+        }
+        "show" | "new" | "search" | "accounts" | "refresh" => {}
+        _ => return,
+    }
+    if action != "refresh" {
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    let tray = app.state::<Tray>();
+    if let Ok(slot) = tray.channel.lock() {
+        if let Some(channel) = slot.as_ref() {
+            let _ = channel.send(action.to_owned());
+        }
+    };
 }

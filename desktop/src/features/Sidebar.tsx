@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Check, ChevronDown, CircleHelp, Ellipsis,
   Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+import { Popup } from './Popup'
 import mark from '../../mark.svg'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
@@ -31,6 +32,7 @@ export const titleOf = (chat: Conversation) => chat.title || 'Новый чат'
 
 export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, theme, setTheme, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
+  const trigger = useRef<HTMLButtonElement>(null)
   const results = useRef<HTMLElement>(null)
   const mod = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'
   const [query, search] = useState('')
@@ -75,7 +77,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     }
     const keys = (e: KeyboardEvent) => {
       if (locked || busy || document.querySelector('dialog[open]')) return
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
         reset()
         if (searching) document.querySelector<HTMLTextAreaElement>('.compose textarea[aria-label="Сообщение"]')?.focus()
       }
@@ -106,6 +108,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       </button>
       <button className="icon reveal" data-menu aria-label={'Действия с чатом ' + name}
         onClick={e => {
+          trigger.current = e.currentTarget
           const bounds = e.currentTarget.getBoundingClientRect()
           showPalette(false)
           setMenu({ chat: c, top: Math.min(bounds.bottom, window.innerHeight - 162), left: bounds.right - 194 })
@@ -185,21 +188,21 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="icon" title="Импорт истории" aria-label="Импорт истории" disabled={data.imported} onClick={() => open({ kind: 'import' })}><ArrowDownToLine /></button>
       <button className="icon" title="О приложении" aria-label="О приложении" onClick={() => open({ kind: 'about' })}><CircleHelp /></button>
       <button className="icon" title="Настройки" aria-label="Настройки" onClick={() => {reset(); preferences()}}><Settings2 /></button>
-      <button className="plain theme-toggle" data-menu aria-expanded={palette} onClick={() => {setMenu(undefined); showPalette(!palette)}}>
+      <button className="plain theme-toggle" data-menu aria-expanded={palette} onClick={e => {trigger.current = e.currentTarget; setMenu(undefined); showPalette(!palette)}}>
         <Palette />Оформление<ChevronDown className="ml-auto" /></button>
     </div>
-    {palette && <div className="popup theme-options" aria-label="Оформление">
+    {palette && <Popup trigger={trigger} close={() => showPalette(false)} className="theme-options" label="Оформление">
       {themes.map(t => <button key={t.id} className="plain" aria-pressed={theme === t.id}
-        onClick={() => { setTheme(t.id); showPalette(false) }}>
+        onClick={() => { setTheme(t.id); showPalette(false); trigger.current?.focus() }}>
         <span className={'swatch ' + t.id} />{t.title}{theme === t.id && <Check className="ml-auto" />}
       </button>)}
-    </div>}
-    {menu && <div className="popup chat-options" style={{ top: menu.top, left: menu.left }}>
-      <button className="plain" onClick={() => { open({ kind: 'renameChat', chat: menu.chat }); setMenu(undefined) }}><Pencil />Переименовать</button>
-      <button className="plain" onClick={() => { void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>
+    </Popup>}
+    {menu && <Popup trigger={trigger} close={() => setMenu(undefined)} label="Действия с чатом" className="chat-options" style={{ top: menu.top, left: menu.left }}>
+      <button className="plain" onClick={() => { trigger.current?.focus(); open({ kind: 'renameChat', chat: menu.chat }); setMenu(undefined) }}><Pencil />Переименовать</button>
+      <button className="plain" onClick={() => { trigger.current?.focus(); void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>
         {menu.chat.pinned ? <PinOff /> : <Pin />}{menu.chat.pinned ? 'Открепить' : 'Закрепить'}
       </button>
       <button className="plain" disabled={status[menu.chat.id] === 'running'} onClick={() => { void save({ type: 'archiveChat', id: menu.chat.id, archived: true }); setMenu(undefined) }}><Archive />В архив</button>
-    </div>}
+    </Popup>}
   </aside>
 }

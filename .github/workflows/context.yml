@@ -1,6 +1,6 @@
 name: Context tests
 
-# Exercise the Rust library only. Application packages still follow desktop.yml.
+# Rust tests and isolated native UI checks. Application packages still follow desktop.yml.
 on:
   workflow_dispatch:
   push:
@@ -9,15 +9,23 @@ on:
       - 'desktop/src-tauri/src/repository.rs'
       - 'desktop/src-tauri/src/context.rs'
       - 'desktop/src-tauri/src/tray.rs'
+      - 'desktop/src-tauri/examples/**'
+      - 'desktop/src/features/Usage.tsx'
+      - 'desktop/src/state/daily.ts'
+      - 'desktop/src/App.tsx'
       - '.github/workflows/context.yml'
 
 permissions:
   contents: read
 
 jobs:
-  macos:
-    name: Context / macOS
-    runs-on: macos-latest
+  daily:
+    name: Daily / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -25,6 +33,16 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked --lib --manifest-path desktop/src-tauri/Cargo.toml
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run build:web
+        working-directory: desktop
+      - name: Check tray actions and record 30 samples
+        run: cargo +stable run --locked --example daily --features tauri/custom-protocol --manifest-path desktop/src-tauri/Cargo.toml
 
   fedora:
     name: Context / Fedora 44

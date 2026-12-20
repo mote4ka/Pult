@@ -139,7 +139,15 @@ export default function App() {
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.code === 'Digit1' || e.code === 'Digit2') {
+        e.preventDefault()
+        showSearch(false)
+        setPool(e.code === 'Digit2')
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(
+          e.code === 'Digit2' ? '.account-actions button' : '.compose textarea[aria-label="Сообщение"]:enabled, .route select:enabled'
+        )?.focus())
+      }
       if (e.code === 'Comma') { e.preventDefault(); showPreferences(true) }
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
       if (e.code === 'KeyK') {
