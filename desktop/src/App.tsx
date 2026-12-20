@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
-import { Usage, useAccounts } from './features/Usage'
+import { Setup, useLogin } from './features/Setup'
+import { QuotaHistory, Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
 import { maskProfile, useTray } from './state/daily'
-import { Preferences, readSettings, Reminders } from './features/Preferences'
+import { Preferences, readSettings, useReminders } from './features/Preferences'
 import { useStreams } from './state/streams'
 import { emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
@@ -21,7 +22,9 @@ const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateStrin
 })
 const eventLabel = (p: Profile) => p.eventKind === 'end' ? 'Окончание' : 'Продление'
 
-function Account({ p, project, open, now, status, remember }: {
+function Account({ p, project, open, now, status, remember, connect, signingIn }: {
+  signingIn: boolean
+  connect: () => void
   p: Profile, project: Project, open: (model: Dialog) => void, now: Date, status: Status | undefined, remember: () => void,
 }) {
   const { save, busy } = useWorkspace()
@@ -36,10 +39,13 @@ function Account({ p, project, open, now, status, remember }: {
       <button className="icon edit" title="Переименовать" aria-label={'Переименовать ' + p.name}
         onClick={() => open({ kind: 'renameProfile', profile: p })}><Pencil /></button>
     </div>
-    <div className="limits">{p.enabled ? <Usage status={status} /> : <small>Проверка приостановлена</small>}</div>
+    <div className="limits">{!p.enabled ? <small>Выключен</small> :
+      signingIn || status?.missingCli || status?.login ?
+        <button className="setup-link" onClick={connect}>{signingIn ? 'Продолжить вход' : status?.missingCli ? 'Как установить Codex' : 'Войти через ChatGPT'}</button>
+        : <Usage status={status} />}</div>
     <button className="plain cell date" aria-label={'Подписка ' + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
       {p.eventDate ? <span><span className="block">{eventLabel(p)} · {until(p.eventDate, now).toLowerCase()}</span>
-        <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />Указать дату</>}
+        <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />Добавить дату</>}
     </button>
     <div>
       {!allowed ? <button className="plain cell" onClick={() => open({ kind: 'access' })}><LockKeyhole />Нет доступа</button> :
@@ -51,7 +57,7 @@ function Account({ p, project, open, now, status, remember }: {
         </button> : <small>Вне пула</small>}
     </div>
     <div className="flex justify-center">
-      <button className="toggle" role="switch" aria-label={p.name + ' в пуле'} aria-checked={p.enabled} disabled={busy}
+      <button className="toggle" role="switch" aria-label={p.name + ' в пуле'} aria-checked={p.enabled} disabled={busy || signingIn}
         onClick={() => p.enabled ? open({ kind: 'pool', profile: p }) : void save({ type: 'pool', profile: p.id, enabled: true })}>
         <span />
       </button>
@@ -65,10 +71,23 @@ export default function App() {
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
-  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked)
+  const login = useLogin()
+  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
-  const [pool, setPool] = useState(false)
+  const [pool, showPool] = useState(false)
+  const [setupId, setSetupId] = useState<string | null>()
+  const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
+  function setPool(value: boolean) {
+    setSetupId(null)
+    showPool(value)
+  }
+  function guide(id: string) {
+    clearError()
+    showSearch(false)
+    setSetupId(id)
+    showPool(true)
+  }
   const [collapsed, collapse] = useState(false)
   const [searching, showSearch] = useState(false)
   const [theme, setTheme] = useState(savedTheme)
@@ -79,6 +98,18 @@ export default function App() {
   useEffect(() => { void load() }, [load])
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
+  useEffect(() => {
+    if (!data || !project || setupId !== undefined || busy || dialog || preferences || searching) return
+    if (data.chats.some(c => c.turns > 0) || routing.drafts.size) {
+      setSetupId(null)
+      return
+    }
+    const eligible = data.profiles.filter(p => available(project, p))
+    if (!eligible.length || !eligible.every(p => accounts[p.id])) return
+    if (eligible.every(p => accounts[p.id]?.missingCli || accounts[p.id]?.login)) {
+      guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
+    } else setSetupId(null)
+  }, [data, project, setupId, accounts, busy, dialog, preferences, searching])
   const [composer, resetComposer] = useState(0)
   async function create(id: string) {
     const { jobs, status } = useStreams.getState()
@@ -140,6 +171,14 @@ export default function App() {
   </div>
 
   const profiles = data.profiles
+  const setup = profiles.find(p => p.id === setupId)
+  function quickStart() {
+    const active = profiles.filter(p => project && available(project, p))
+    const target = profiles.find(p => p.id === login.pending) ?? active.find(p => accounts[p.id]?.login) ?? active.find(p => accounts[p.id]?.missingCli)
+      ?? active[0] ?? profiles[0]
+    if (target) guide(target.id)
+    else open({ kind: 'newProfile' })
+  }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
@@ -163,18 +202,39 @@ export default function App() {
           {!pool && <button className="icon" aria-label="Создать чат" title="Новый чат" onClick={() => void create(project.id)}><SquarePen /></button>}
         </div>
       </header>
+      {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {pool ? <>
+      {pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
+        allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
+        choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
+        enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
+        access={() => open({ kind: 'access' })}
+        chat={async () => {
+          const route = routing.resolve(project, profiles)
+          const switching = route.current.id !== setup.id || route.changed
+          if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+            setPool(false)
+            chooseRecipient(setup)
+            return
+          }
+          if (!await routing.choose(project, setup, false)) return
+          if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
+          else setPool(false)
+        }} /> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>Пул аккаунтов</h2><small className={count ? '' : 'warning'}>{project.restricted && 'Доступ ограничен · '}В проекте {count} из {profiles.length} · Готово к чату {ready}</small></div>
-          <button className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
+          <div className="account-actions">
+            <button disabled={busy} onClick={quickStart}><CircleHelp />Как подключить</button>
+            <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
+          </div>
         </div>
         {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
         <section aria-label="Профили">
-          <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Остаток лимита</span><span>Подписка</span><span>В проекте</span><span className="text-center">В пуле</span></div>
-          {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} remember={() => void routing.choose(project, p, true)} />)}
+          <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>
+          {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, p, true)} />)}
         </section>
-        <p className="hint">Лимиты сообщает CLI. Дата подписки задаётся вручную. Перед отправкой Пульт повторно проверяет вход и остаток.</p>
+        <p className="hint">Для входа дата подписки не нужна. Она используется для напоминаний. Перед отправкой Пульт проверяет получателя и лимиты.</p>
+        <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2"><FileText />Заметка проекта</h2>
@@ -183,11 +243,10 @@ export default function App() {
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {preferences && <Preferences settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
-    <Reminders {...{ settings, profiles, accounts, now }} />
-    {dialog && <Dialogs model={dialog} data={data} project={project} close={() => open(null)} />}
+    {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

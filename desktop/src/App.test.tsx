@@ -535,3 +535,198 @@ it('expires known limits on wake until a fresh CLI response, skipping paused pro
     expect(screen.queryByText(/Лимиты устарели/)).toBeNull()
   } finally { vi.useRealTimers() }
 })
+
+describe('Account setup', () => {
+  const loggedOut = { user: '', login: "CODEX_HOME='/example/one' codex login", identity: '', ready: false,
+    checkedAt: 1, windows: [], models: [], version: '1', reason: 'Требуется вход' }
+  const missing = { ...loggedOut, login: null, version: '', missingCli: true }
+  const signedIn = { ...loggedOut, login: null, identity: 'demo', user: 'one@example.org',
+    models: [{ id: 'm', label: 'Test Model', default: true, efforts: ['low'], preferred: 'low' }],
+    space: '', plan: 'plus', ready: true, reason: '' }
+  const initial = () => {
+    const data = seed()
+    data.profiles[0]!.enabled = false
+    data.profiles[1]!.enabled = false
+    data.profiles.push({ ...data.profiles[0]!, id: 'one', name: '1', enabled: true })
+    return data
+  }
+  function mock(state: Snapshot, respond: (cmd: string, args: any) => unknown) {
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) =>
+      cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
+  }
+
+  it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    const checks = [missing, loggedOut, signedIn]
+    mock(state, cmd => {
+      if (cmd === 'inspect_profile') return checks.shift()
+      if (cmd === 'choose_profile') return [state, signedIn]
+    })
+    render(<App />)
+    await screen.findByText('Установите Codex CLI')
+    expect(screen.getByText('ChatGPT · 1')).toBeDefined()
+    expect(screen.queryByText('Пул аккаунтов')).toBeNull()
+    await user.click(screen.getByText('Проверить установку'))
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one' })
+    expect(await screen.findByText(/one@example.org/)).toBeDefined()
+    await user.click(screen.getByText('Открыть чат'))
+    expect(invoke).toHaveBeenCalledWith('choose_profile', {
+      choice: { project: 'atlas', profile: 'one', revision: 3, identity: 'demo', version: '1', remember: false },
+    })
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
+    expect(screen.getByText('Test Model')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
+  it('requires a fresh read before retrying login and leaves unrelated profiles alone', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    const calls: string[] = []
+    let finish!: () => void
+    const next = new Promise(resolve => { finish = () => resolve(loggedOut) })
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        calls.push(args.profile)
+        if (args.profile === 'b') return signedIn
+        return calls.filter(id => id === 'a').length === 1 ? loggedOut : next
+      }
+      if (cmd === 'login_profile') throw 'Вход остановлен'
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Подключить профиль'))
+    await user.click(screen.getByText('Войти через ChatGPT'))
+    await screen.findByText('Проверяем профиль…')
+    expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
+    await act(async () => finish())
+    await screen.findByText('Вход остановлен')
+    expect(calls).toEqual(['a', 'b', 'a'])
+  })
+
+  it('keeps the existing chat and opens the new profile with the correct terminal command', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.profiles[1]!.enabled = false
+    mock(state, (cmd, args) => {
+      if (cmd === 'apply_change') return { ...state, profiles: [...state.profiles, initial().profiles[2]] }
+      if (cmd === 'inspect_profile') return args.profile === 'one' ? loggedOut : signedIn
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Добавить профиль'))
+    await user.type(screen.getByPlaceholderText('Рабочий'), '1')
+    await user.click(screen.getByText('Продолжить'))
+    await screen.findByText('Войти через ChatGPT')
+    await user.click(screen.getByText('Войти через терминал'))
+    expect(screen.getByText(loggedOut.login)).toBeDefined()
+    await user.click(screen.getByText('Все профили'))
+    await user.click(screen.getByText('Как подключить'))
+    expect(screen.getByText('ChatGPT · 1')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('login_profile', expect.anything())
+  })
+
+  it('does not replace an authenticated profile with an exhausted quota', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false, reason: 'Лимит исчерпан' } : undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await screen.findByText('Вход выполнен, чат недоступен')
+    expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
+    expect(screen.queryByText('Открыть чат')).toBeNull()
+  })
+
+  it('cancels a phone verification wait for just this profile and allows a new attempt', async () => {
+    const user = userEvent.setup()
+    let cancel: () => void = () => {}
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return loggedOut
+      if (cmd === 'login_profile') return new Promise((_, reject) => { cancel = () => reject('Вход остановлен') })
+      if (cmd === 'cancel_turn') cancel()
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    await user.click(screen.getByText('OpenAI просит номер телефона'))
+    expect(screen.getByText(/Это отдельная проверка/)).toBeDefined()
+    expect(document.querySelector('input[type=password],input[type=tel]')).toBeNull()
+    await user.click(screen.getByText('Все профили'))
+    await user.click(screen.getByText('Чат'))
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.click(screen.getByText('Готово'))
+    await user.click(screen.getByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Продолжить вход'))
+    await user.click(screen.getByText('Остановить вход'))
+    expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation: 'login:one' })
+    await screen.findByText('Вход остановлен')
+    expect(screen.getByText('Войти через ChatGPT')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
+  it('keeps the guide visible when the account changes before selecting the chat', async () => {
+    const user = userEvent.setup()
+    let authorized = false
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return authorized ? signedIn : loggedOut
+      if (cmd === 'login_profile') authorized = true
+      if (cmd === 'choose_profile') throw 'Получатель изменился'
+    })
+    render(<App />)
+    await user.click(await screen.findByText('Войти через ChatGPT'))
+    await user.click(await screen.findByText('Открыть чат'))
+    await screen.findByText('Получатель изменился')
+    expect(screen.getByText('Можно начать чат')).toBeDefined()
+    expect(screen.queryByLabelText('Сообщение')).toBeNull()
+  })
+
+  it('keeps names and addresses masked in the guide, including the selector', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('daily-settings', JSON.stringify({ masked: true }))
+    const state = initial()
+    state.profiles[2]!.name = 'private@example.org'
+    mock(state, cmd => cmd === 'inspect_profile' ? signedIn : undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await screen.findByText('Можно начать чат')
+    expect(document.body.textContent).not.toContain('example.org')
+  })
+
+  it('prevents login outside a restricted project even for an enabled profile', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    state.projects[0]!.restricted = true
+    mock(state, cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Войти через ChatGPT'))
+    expect(screen.getByText('Профиль недоступен в этом проекте')).toBeDefined()
+    expect(invoke).not.toHaveBeenCalledWith('login_profile', expect.anything())
+  })
+
+  it('preserves the history of the same identity across restarts without showing stale data for another login', async () => {
+    const user = userEvent.setup()
+    let status = { ...signedIn, windows: [{ label: '5 ч', left: 12, reset: null }] }
+    mock(initial(), cmd => cmd === 'inspect_profile' ? status : undefined)
+    const first = render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Журнал лимитов'))
+    await screen.findByText(/5 ч · осталось 12%/, { selector: 'li' })
+    expect(screen.getByLabelText('Скрыть уведомление')).toBeDefined()
+    await user.click(screen.getByText('Как подключить'))
+    expect(screen.queryByLabelText('Скрыть уведомление')).toBeNull()
+    await user.click(screen.getByText('Все профили'))
+    expect(screen.getByLabelText('Скрыть уведомление')).toBeDefined()
+    first.unmount()
+    status = { ...status, checkedAt: 2, windows: [{ label: '5 ч', left: 80, reset: null }] }
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Журнал лимитов'))
+    await screen.findByText(/5 ч · осталось 12%/, { selector: 'li' })
+    status = { ...status, identity: 'different', checkedAt: 3, user: 'two@example.org' }
+    await user.click(screen.getByLabelText('Обновить список'))
+    await screen.findByText(/two@example.org/)
+    expect(screen.queryByText(/5 ч · осталось 12%/)).toBeNull()
+  })
+})

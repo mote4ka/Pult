@@ -6,11 +6,16 @@ use crate::{
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tauri::{ipc::Channel, State};
 use tokio::{sync::oneshot, time::timeout};
 
 const BUSY: Failure = Failure("В этом чате уже готовится ответ.");
+const LOGIN_BUSY: Failure = Failure("Дождитесь завершения входа или отправки в этом профиле.");
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
@@ -22,41 +27,72 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
-    active: Mutex<HashMap<String, Running>>,
+    active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
+    inspections: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+// One browser login at a time. Chats in other profiles remain independent.
+#[derive(Clone, Eq, Hash, PartialEq)]
+enum Slot {
+    Login,
+    Chat(String),
 }
 
 struct Running {
+    profile: String,
     operation: String,
     stop: Option<oneshot::Sender<()>>,
 }
 
 struct Registration<'a> {
     runtime: &'a Runtime,
-    chat: String,
+    slot: Slot,
 }
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.runtime.active.lock() {
-            active.remove(&self.chat);
+            active.remove(&self.slot);
         }
     }
 }
 
 impl Runtime {
+    // Serialize CLI reads for one CODEX_HOME, including the final check before login.
+    fn inspection(&self, profile: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        Ok(self
+            .inspections
+            .lock()
+            .map_err(|_| STALE)?
+            .entry(profile.into())
+            .or_default()
+            .clone())
+    }
+
     fn register(
         &self,
-        chat: &str,
+        slot: Slot,
+        profile: &str,
         operation: &str,
     ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
         let mut active = self.active.lock().map_err(|_| BUSY)?;
-        if active.contains_key(chat) || active.values().any(|r| r.operation == operation) {
+        if active
+            .get(&Slot::Login)
+            .is_some_and(|r| r.profile == profile)
+            || (slot == Slot::Login
+                && (active.contains_key(&Slot::Login)
+                    || active.values().any(|r| r.profile == profile)))
+        {
+            return Err(LOGIN_BUSY);
+        }
+        if active.contains_key(&slot) || active.values().any(|r| r.operation == operation) {
             return Err(BUSY);
         }
         let (stop, receiver) = oneshot::channel();
         active.insert(
-            chat.into(),
+            slot.clone(),
             Running {
+                profile: profile.into(),
                 operation: operation.into(),
                 stop: Some(stop),
             },
@@ -64,10 +100,23 @@ impl Runtime {
         Ok((
             Registration {
                 runtime: self,
-                chat: chat.into(),
+                slot,
             },
             receiver,
         ))
+    }
+
+    fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Login, profile, &format!("login:{profile}"))
+    }
+
+    fn register_chat(
+        &self,
+        chat: &str,
+        profile: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Chat(chat.into()), profile, operation)
     }
 
     fn cancel(&self, operation: &str) -> Result<()> {
@@ -153,6 +202,13 @@ impl Store {
             .find(|p| p.id == id && p.enabled)
             .ok_or(UNAVAILABLE)?;
         Config::new(&p, self.file.parent().ok_or(STALE)?)
+    }
+
+    fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
+        if !permitted(&self.open()?, project, profile, true)? {
+            return Err(UNAVAILABLE);
+        }
+        self.config(profile)
     }
 
     fn bind_status(&self, id: &str, status: &mut Account) -> Result<()> {
@@ -371,6 +427,21 @@ pub async fn choose_profile(
     Ok((snapshot, status))
 }
 
+async fn inspect(cfg: &Config) -> Result<Account> {
+    if !cfg.installed() {
+        return Ok(Account::missing_cli());
+    }
+    timeout(Duration::from_secs(40), async {
+        let version = cfg.version().await?;
+        let mut client = Client::connect(cfg, &[], false, None).await?;
+        client.close(false).await;
+        client.status.version = version;
+        Ok::<_, Failure>(client.status)
+    })
+    .await
+    .map_err(|_| EXPIRED)?
+}
+
 #[tauri::command]
 pub async fn inspect_profile(
     state: State<'_, Store>,
@@ -378,15 +449,8 @@ pub async fn inspect_profile(
     profile: String,
 ) -> Result<Account> {
     let cfg = state.config(&profile)?;
-    let mut status = timeout(Duration::from_secs(40), async {
-        let version = cfg.version().await?;
-        let mut client = Client::connect(&cfg, &[], false, None).await?;
-        client.close(false).await;
-        client.status.version = version;
-        Ok::<_, Failure>(client.status)
-    })
-    .await
-    .map_err(|_| EXPIRED)??;
+    let _guard = runtime.inspection(&profile)?.lock_owned().await;
+    let mut status = inspect(&cfg).await?;
     state.bind_status(&profile, &mut status)?;
     runtime
         .cache
@@ -394,6 +458,52 @@ pub async fn inspect_profile(
         .map_err(|_| STALE)?
         .insert(profile, status.clone());
     Ok(status)
+}
+
+fn validate_login(cached: &Account, current: &Account) -> Result<()> {
+    if !cached.requires_login() || !current.requires_login() || cached.login != current.login {
+        return Err(STALE);
+    }
+    if cached.version.is_empty() || current.version != cached.version {
+        return Err(VERSION);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn login_profile(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    profile: String,
+    project: String,
+) -> Result<()> {
+    let cfg = state.login_config(&project, &profile)?;
+    let (_registration, stop) = runtime.register_login(&profile)?;
+    let cached = runtime
+        .cache
+        .lock()
+        .map_err(|_| STALE)?
+        .get(&profile)
+        .filter(|s| s.requires_login())
+        .cloned()
+        .ok_or(STALE)?;
+    let attempt = async {
+        // The user may have signed in externally or disabled this profile since inspection.
+        let _guard = runtime.inspection(&profile)?.lock_owned().await;
+        let current = inspect(&cfg).await?;
+        validate_login(&cached, &current)?;
+        if state.login_config(&project, &profile)?.dir != cfg.dir {
+            return Err(STALE);
+        }
+        cfg.sign_in().await
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stop => Err(Failure("Вход остановлен. Можно повторить попытку или войти через терминал.")),
+        result = attempt => result,
+    };
+    runtime.cache.lock().map_err(|_| STALE)?.remove(&profile);
+    result
 }
 
 #[tauri::command]
@@ -412,7 +522,8 @@ pub async fn send_message(
     let mut request = request;
     request.authorize_context(&approvals)?;
     let prompt = request.prompt()?;
-    let (_registration, mut stop) = runtime.register(&request.chat, &request.operation)?;
+    let (_registration, mut stop) =
+        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let cached = runtime
         .cache
         .lock()
@@ -529,15 +640,15 @@ mod tests {
     #[tokio::test]
     async fn cancellation_is_scoped_and_registration_lives_until_cleanup() {
         let runtime = Runtime::default();
-        let (a, stop_a) = runtime.register("atlas", "a").unwrap();
-        let (_b, mut stop_b) = runtime.register("forma", "b").unwrap();
-        assert!(runtime.register("atlas", "c").is_err());
+        let (a, stop_a) = runtime.register_chat("atlas", "codex", "a").unwrap();
+        let (_b, mut stop_b) = runtime.register_chat("forma", "codex", "b").unwrap();
+        assert!(runtime.register_chat("atlas", "codex", "c").is_err());
         runtime.cancel("a").unwrap();
         stop_a.await.unwrap();
         assert!(stop_b.try_recv().is_err());
-        assert!(runtime.register("atlas", "c").is_err());
+        assert!(runtime.register_chat("atlas", "codex", "c").is_err());
         drop(a);
-        assert!(runtime.register("atlas", "c").is_ok());
+        assert!(runtime.register_chat("atlas", "codex", "c").is_ok());
     }
 
     #[test]
@@ -877,6 +988,112 @@ mod tests {
             db.workspace().unwrap().projects[0].pinned.as_deref(),
             Some("codex")
         );
+    }
+
+    #[test]
+    fn login_respects_project_permissions_before_launching_the_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let initial = db.workspace().unwrap();
+        let project = &initial.projects[0].id;
+        let profile = &initial.profiles[0].id;
+        assert!(db.login_config("missing", profile).is_err());
+        db.open()
+            .unwrap()
+            .execute("UPDATE projects SET restricted=1", [])
+            .unwrap();
+        assert!(db.login_config(project, profile).is_err());
+    }
+
+    #[test]
+    fn disabled_profile_cannot_start_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let profile = db
+            .workspace()
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|p| p.enabled)
+            .unwrap()
+            .id;
+        db.apply(
+            0,
+            crate::domain::Change::Pool {
+                profile: profile.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(db.login_config("first", &profile).is_err());
+        assert!(db.config(&profile).is_err());
+        assert!(db.config("absent").is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelling_login_never_cancels_a_chat_or_releases_its_slot_early() {
+        let runtime = Runtime::default();
+        let (_chat, mut chat_stop) = runtime.register_chat("login:b", "a", "turn-1").unwrap();
+        assert!(runtime.register_login("a").is_err());
+        let (login, stop) = runtime.register_login("b").unwrap();
+        assert!(runtime.register_login("c").is_err());
+        assert!(runtime.register_login("b").is_err());
+        assert!(runtime.register_chat("other", "b", "turn-2").is_err());
+        let (_another, mut other_stop) = runtime.register_chat("other", "a", "turn-3").unwrap();
+        runtime.cancel("login:b").unwrap();
+        stop.await.unwrap();
+        assert!(runtime.register_login("b").is_err());
+        drop(login);
+        assert!(runtime.register_login("b").is_ok());
+        assert!(matches!(
+            chat_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            other_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn cancelling_chat_preserves_the_pending_login() {
+        let runtime = Runtime::default();
+        let (_login, mut login_stop) = runtime.register_login("a").unwrap();
+        let (_chat, chat_stop) = runtime.register_chat("first", "b", "turn-1").unwrap();
+        runtime.cancel("turn-1").unwrap();
+        chat_stop.await.unwrap();
+        assert!(matches!(
+            login_stop.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(runtime.register_login("c").is_err());
+    }
+
+    #[test]
+    fn login_checks_both_snapshots_and_refuses_identity_or_cli_changes() {
+        let cached = Account {
+            login: Some("CODEX_HOME=example codex login".into()),
+            version: "1".into(),
+            ..Account::default()
+        };
+        assert!(validate_login(&cached, &cached).is_ok());
+        let mut signed_in = cached.clone();
+        signed_in.identity = "existing".into();
+        assert!(validate_login(&cached, &signed_in).is_err());
+        assert!(validate_login(&signed_in, &cached).is_err());
+        assert!(validate_login(&cached, &Account::missing_cli()).is_err());
+        let mut changed = cached.clone();
+        changed.version = "2".into();
+        assert!(validate_login(&cached, &changed).is_err());
+        changed.version = "1".into();
+        changed.login = Some("different profile".into());
+        assert!(validate_login(&cached, &changed).is_err());
     }
 
     #[test]

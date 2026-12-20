@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac_demo:
+        description: Build only the Apple Silicon demo
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
     defaults:
       run:
         working-directory: desktop
@@ -59,17 +64,41 @@ jobs:
           if-no-files-found: error
       - name: Build macOS application
         if: runner.os == 'macOS'
+        run: npm run tauri -- build --bundles app
+      - name: Verify Apple Silicon application and packaged ZIP
+        if: runner.os == 'macOS'
         run: |
-          npm run tauri -- build --bundles app
-          ditto -c -k --sequesterRsrc --keepParent src-tauri/target/release/bundle/macos/Pult.app Pult-macOS.zip
+          set -euo pipefail
+          app=src-tauri/target/release/bundle/macos/Pult.app
+          verify_app() {
+            local exe
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")
+            test -x "$1/Contents/MacOS/$exe"
+            lipo "$1/Contents/MacOS/$exe" -verify_arch arm64
+            codesign --verify --deep --strict "$1"
+          }
+          # Seal an unsigned bundle or a linker-only ad hoc signature. Keep Developer ID intact.
+          signature=$(codesign -dv "$app" 2>&1 || true)
+          if [[ "$signature" == *"not signed at all"* || "$signature" == *"Signature=adhoc"* ]]; then
+            codesign --force --sign - "$app"
+          fi
+          verify_app "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" Pult-macOS.zip
+          shasum -a 256 Pult-macOS.zip | tee Pult-macOS.zip.sha256
+          shasum -a 256 -c Pult-macOS.zip.sha256
+          ditto -x -k Pult-macOS.zip "$RUNNER_TEMP/verify-pult"
+          verify_app "$RUNNER_TEMP/verify-pult/Pult.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
           name: Pult-macOS
-          path: desktop/Pult-macOS.zip
+          path: |
+            desktop/Pult-macOS.zip
+            desktop/Pult-macOS.zip.sha256
           if-no-files-found: error
 
   fedora:
+    if: ${{ !inputs.mac_demo || startsWith(github.ref, 'refs/tags/v') }}
     name: Pult / Fedora 44 x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 40

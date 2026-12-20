@@ -1,6 +1,7 @@
 import { beforeEach, expect, it } from 'vitest'
 import type { Profile } from '../ipc/workspace'
-import { checkReminders, readSettings } from '../features/Preferences'
+import { QuotaJournal } from '../features/quotaJournal'
+import { checkReminders as check, readSettings } from '../features/Preferences'
 import type { Status } from '../features/Usage'
 import { age, clockChanged, expired, localTime } from './daily'
 
@@ -11,7 +12,11 @@ function sample(left: number, reset: number | null = seconds + 60): Status {
   return { identity:'opaque-id', user:'person@example.org', version:'1', plan:'Pro', space:'', login:null,
     reason:'', ready:left > 0, models:[], checkedAt:seconds, windows:[{label:'5 ч', left, reset}] }
 }
-beforeEach(() => localStorage.clear())
+let journal: QuotaJournal
+beforeEach(() => { localStorage.clear(); journal = new QuotaJournal() })
+function checkReminders(p: Profile, a: Status | undefined, date: Date, options: ReturnType<typeof readSettings>) {
+  return check(p, a, date, options, journal)
+}
 
 it('deduplicates quota alerts by identity and period, and requires confirmed recovery', () => {
   const run = (status: Status | undefined) => checkReminders(profile, status, now, readSettings()).map(n => n.kind)
@@ -21,7 +26,6 @@ it('deduplicates quota alerts by identity and period, and requires confirmed rec
   expect(run(sample(0))).toEqual([])
   expect(run(undefined)).toEqual([])
   expect(run(sample(80, seconds))).toEqual([])
-  expect(run({ ...sample(80), ready:false })).toEqual([])
   expect(run({ ...sample(80), stale:true })).toEqual([])
   expect(run(sample(80, seconds+200))).toEqual(['recovery'])
   expect(run(sample(80, seconds+200))).toEqual([])

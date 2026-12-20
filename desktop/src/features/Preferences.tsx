@@ -3,6 +3,7 @@ import { Bell, X } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
 import type { Accounts, Status } from './Usage'
+import { QuotaJournal } from './quotaJournal'
 
 const defaults = { masked: false, warning: true, critical: true, recovery: true, subscription: true }
 type Settings = typeof defaults
@@ -61,50 +62,33 @@ export function Preferences({ settings, save, close, tray }: {
   </dialog>
 }
 
-type Alert = { id: string, text: string, kind: Exclude<keyof Settings,'masked'> }
-type Period = { reset: number | null, level: number, depleted: boolean }
+type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked'> }
 
 // Persist only period markers and the CLI's opaque account identifier, never message text or email.
-export function checkReminders(p: Profile, a: Status | undefined, now: Date, options: Settings) {
+export function checkReminders(p: Profile, a: Status | undefined, now: Date, options: Settings, journal: QuotaJournal) {
   const alerts: Alert[] = []
   if (!p.enabled) return alerts
-  function notify(kind: Alert['kind'], text: string) {
-    if (options[kind]) alerts.push({ id: p.id, kind, text })
-  }
   if (p.eventDate && options.subscription) {
     const days = daysLeft(p.eventDate, now)
     const dateKey = 'date-notice:' + p.id
     const event = p.eventKind + '/' + p.eventDate
     if (days >= 0 && days <= 3 && localStorage.getItem(dateKey) !== event) {
-      notify('subscription', (p.eventKind === 'end' ? 'Окончание доступа' : 'Продление') + ' · ' + until(p.eventDate, now))
+      const text = (p.eventKind === 'end' ? 'Окончание доступа' : 'Продление') + ' · ' + until(p.eventDate, now)
+      alerts.push({ id: p.id, kind: 'subscription', text })
       localStorage.setItem(dateKey, event)
     }
   }
-  if (!a?.identity || a.stale || !a.checkedAt) return alerts
-  for (const w of a.windows) {
-    if (w.reset !== null && w.reset <= +now / 1000) continue
-    const periodKey = JSON.stringify(['quota-notice',p.id,a.identity,w.label])
-    const previous = saved<Period>(periodKey, {reset: null, level: 0, depleted: false})
-    const depleted = w.left === 0
-    const restored = previous.depleted && a.ready && w.left > 0
-    const newPeriod = w.reset !== previous.reset || (w.reset === null && a.ready && w.left > 20)
-    let level = newPeriod ? 0 : previous.level
-    if (restored) notify('recovery', w.label + ' · Лимит снова доступен')
-    const reached = w.left <= 5 && options.critical ? 2 : w.left <= 20 && options.warning ? 1 : 0
-    if (reached > level) {
-      const percent = w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)
-      notify(reached === 2 ? 'critical' : 'warning', w.label + ' · Осталось ' + percent + '%')
-      level = reached
+  if (a && !a.stale) {
+    const windows = a.windows.filter(w => w.reset === null || w.reset > +now / 1000)
+    for (const event of journal.observe(p.id, { ...a, windows }, options)) {
+      alerts.push({ ...event, id: p.id, identity: a.identity })
     }
-    const next = JSON.stringify({ reset:w.reset, level, depleted: depleted || (previous.depleted && !restored) })
-    if (localStorage.getItem(periodKey) !== next) localStorage.setItem(periodKey, next)
   }
   return alerts
 }
 
-export function Reminders({ profiles, accounts, settings, now }: {
-  profiles: Profile[], accounts: Accounts, settings: Settings, now: Date,
-}) {
+export function useReminders(profiles: Profile[] | undefined, accounts: Accounts, settings: Settings, now: Date, defer: boolean) {
+  const [journal] = useState(() => new QuotaJournal())
   const [queue, enqueue] = useState<Alert[]>([])
   const [visible, setVisible] = useState(() => !document.hidden)
   useEffect(() => {
@@ -113,23 +97,25 @@ export function Reminders({ profiles, accounts, settings, now }: {
     return () => document.removeEventListener('visibilitychange', change)
   }, [])
   useEffect(() => {
-    if (!visible) return
-    const current = profiles.flatMap(p => checkReminders(p, accounts[p.id], now, settings))
+    if (!profiles) return
+    journal.retain(profiles.map(p => p.id))
+    const current = profiles.flatMap(p => checkReminders(p, accounts[p.id], now, settings, journal))
     if (current.length) enqueue(q => [...q, ...current])
-  }, [profiles, accounts, settings, now, visible])
+  }, [profiles, accounts, settings, now, journal])
   const item = queue[0]
-  const profile = profiles.find(p => p.id === item?.id && p.enabled)
+  const profile = profiles?.find(p => p.id === item?.id && p.enabled &&
+    (!item.identity || item.identity === accounts[p.id]?.identity))
   function dismiss() { enqueue(q => q.slice(1)) }
   useEffect(() => {
-    if (!item || !visible) return
+    if (!item || !visible || defer) return
     if (!profile || !settings[item.kind]) { dismiss(); return }
     const timer = setTimeout(dismiss, 8500)
     return () => clearTimeout(timer)
-  }, [item, profile?.id, settings, visible])
-  if (!item || !profile || !settings[item.kind]) return null
-  return <div className="reminder" role="status">
+  }, [item, profile?.id, settings, visible, defer])
+  const reminder = !defer && item && profile && settings[item.kind] ? <div className="reminder" role="status">
     <Bell />
     <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.text}</small></div>
     <button className="icon ml-auto" aria-label="Скрыть уведомление" onClick={dismiss}><X /></button>
-  </div>
+  </div> : null
+  return { journal, reminder }
 }

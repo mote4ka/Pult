@@ -19,6 +19,30 @@ fn codex_requires_included_usage_and_checks_all_windows() {
 }
 
 #[test]
+fn missing_cli_is_a_serializable_status_without_sign_in() {
+    let account = Account::missing_cli();
+    let wire = serde_json::to_value(&account).unwrap();
+    assert_eq!(wire["missingCli"].as_bool(), Some(true));
+    assert_eq!(wire["ready"].as_bool(), Some(false));
+    assert!(wire["login"].is_null());
+    assert!(!account.reason.is_empty());
+    assert!(!account.requires_login());
+    assert!(account.authorize("").is_err());
+}
+
+#[test]
+fn sign_in_is_not_a_repair_for_an_existing_account() {
+    let mut account = Account::blocked(NO_USAGE);
+    assert!(!account.requires_login());
+    account.login = Some("codex login".into());
+    assert!(account.requires_login());
+    account.identity = "existing".into();
+    assert!(!account.requires_login());
+    account.ready = true;
+    assert!(!account.requires_login());
+}
+
+#[test]
 fn validate_model_and_effort_together() {
     let mut account = Account {
         models: codex::model_list(&json!({"data":[

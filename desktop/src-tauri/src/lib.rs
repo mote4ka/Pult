@@ -9,7 +9,7 @@ mod tests;
 mod transfer;
 mod tray;
 
-use chat::{cancel_turn, choose_profile, inspect_profile, send_message, Runtime};
+use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
 use domain::{Change, Failure, Result, Snapshot, Turn};
 use repository::{link_repository, repository_status};
@@ -91,6 +91,7 @@ pub fn run() {
             apply_change,
             history,
             inspect_profile,
+            login_profile,
             choose_profile,
             send_message,
             cancel_turn

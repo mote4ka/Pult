@@ -14,7 +14,7 @@ import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = {
-  chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: () => void, routing: Routing,
+  chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,
 }
@@ -27,7 +27,7 @@ function Waiting() {
   </div>
 }
 
-export function Chat({ target, review, chat, project, profiles, accounts, routing, refresh, openImport }: Props) {
+export function Chat({ target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
@@ -123,7 +123,7 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort },
       revision: data.revision, profile: profile.id, project: project.id, version: account.version,
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
-    }, rows, refresh, () => {
+    }, rows, () => refresh(profile.id), () => {
       if (!routing.drafts.has(key)) type(text)
     })
   }
@@ -139,7 +139,9 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
       </select>
       <div className="min-w-0 flex-1">
         {profile ? <>
-          <Usage compact status={account} />
+          {account?.login || account?.missingCli
+            ? <button className="plain setup-link" onClick={() => guide(profile.id)}>Подключить профиль</button>
+            : <Usage compact status={account} />}
           {changed ? <small className="warning">Вход изменился. Выберите получателя заново.</small>
             : account?.ready && <small>{seen && !fresh ? 'Продолжение сессии' : 'Новая сессия'}</small>}
         </> : <small className="warning">
