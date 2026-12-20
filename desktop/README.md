@@ -57,14 +57,16 @@
 
 ## Сборки
 
-Обычный push, pull request и ручной запуск на main собирают `Pult-Windows-x86_64` с `Pult.exe`. Push тега `v*` включает сборку macOS и Fedora. Когда все проверки проходят, GitHub Actions создаёт черновик релиза с EXE, ZIP приложения macOS, RPM и контрольными суммами. Публикация черновика выполняется отдельно.
+[GitHub Actions](../.github/workflows/desktop.yml) собирает `Pult-Windows-x86_64` и `Pult-Fedora-x86_64`. При пуше в `main` после тестов и установки RPM в чистом контейнере Fedora 44 скрипт [release.sh](scripts/release.sh) публикует `Pult.exe`, пакет `.rpm` и `SHA256SUMS` на странице [Releases](https://github.com/mote4ka/Pult/releases) с пометкой **Pre-release**. Тег `v<версия>-beta.<номер запуска>` указывает на проверенный коммит. Номер запуска входит также в поле Release пакета RPM. Повторный запуск публикации той же беты не заменяет скачанные файлы.
+
+Pull request и ручной запуск оставляют артефакты только в Actions. Пуш релизного тега `v*` включает сборку macOS и готовит черновик со всеми тремя платформами. Такой черновик выпускается отдельно.
 
 ## Fedora x86_64
 
-В [сборках Desktop](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) скачайте артефакт `Pult-Fedora-x86_64` успешного запуска и распакуйте в отдельную папку. Выполните в ней
+На [странице релизов](https://github.com/mote4ka/Pult/releases) разверните Assets и скачайте RPM и `SHA256SUMS` одной беты в отдельную папку. Выполните в ней
 
 ```sh
-sha256sum -c SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
 sudo dnf install ./*.rpm
 ```
 
@@ -126,7 +128,7 @@ npm run dev
 - [Команды Rust](src-tauri/src/lib.rs) выполняют работу с диском вне потока интерфейса. `workspace` возвращает состояние, `history` читает сообщения выбранного чата, `apply_change` применяет типизированное изменение с проверкой ревизии.
 - [Хранилище](src-tauri/src/storage.rs) проверяет разрешение и участие в пуле до закрепления. [Миграция 001](src-tauri/migrations/001_workspace.sql) задаёт схему, [перенос](src-tauri/src/transfer.rs) работает с копией.
 - [Типы IPC](src/ipc/workspace.ts) связывают команды с React. [Zustand](src/state/workspace.ts) хранит снимок и выбор, который можно обновить после конфликта.
-- [Тестовые данные](src-tauri/tests/fixtures/stage0.sql) воспроизводят структуру старого чата без реальных профилей. [GitHub Actions](../.github/workflows/desktop.yml) собирает Windows при обычных изменениях и все три платформы для релизного тега.
+- [Тестовые данные](src-tauri/tests/fixtures/stage0.sql) воспроизводят структуру старого чата без реальных профилей. [GitHub Actions](../.github/workflows/desktop.yml) собирает Windows и Fedora при обычных изменениях и все три платформы для релизного тега.
 - [Чат](src-tauri/src/chat.rs) проверяет вход, доступ и ревизию, открывает процесс [провайдера](src-tauri/src/providers/) и передаёт фрагменты через канал Tauri. [Схема 002](src-tauri/migrations/002_chat.sql) добавляет привязку входов, курсоры сессий и идентификаторы операций. [Схема 003](src-tauri/migrations/003_conversations.sql) разделяет чаты внутри проекта и сохраняет настройки модели и рассуждения.
 - [Фоновые запросы](src/state/streams.ts) распределяют ответы по чатам. [Миграция 004](src-tauri/migrations/004_background.sql) разделяет обновления истории и настроек.
 - [Разовое подтверждение](src-tauri/src/context.rs) связывает вложение с текстом и получателем. [Миграция 005](src-tauri/migrations/005_context.sql) добавляет карточки задач и права на контекст. [Проверка рабочей копии](src-tauri/src/repository.rs) использует libgit2.

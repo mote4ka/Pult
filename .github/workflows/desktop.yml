@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -70,7 +70,6 @@ jobs:
           if-no-files-found: error
 
   fedora:
-    if: startsWith(github.ref, 'refs/tags/v')
     name: Pult / Fedora 44 x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -93,11 +92,21 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - run: npm ci
-      - run: npm run build:rpm
+      - name: Build Fedora RPM
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            config=$(printf '{"bundle":{"linux":{"rpm":{"release":"0.beta.%s"}}}}' "$GITHUB_RUN_NUMBER")
+            npm run build:rpm -- --config "$config"
+          else
+            npm run build:rpm
+          fi
       - name: Inspect RPM and checksum
         run: |
           cd src-tauri/target/release/bundle/rpm
           rpm -qip ./*.rpm
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$(rpm -qp --qf '%{RELEASE}' ./*.rpm)" = "0.beta.$GITHUB_RUN_NUMBER"
+          fi
           rpm -qpR ./*.rpm
           sha256sum *.rpm | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -113,25 +122,24 @@ jobs:
             registry.fedoraproject.org/fedora:44 bash -seu < scripts/test-fedora.sh
 
   release:
-    name: Prepare desktop release
+    name: Publish beta or prepare tagged release
     needs: [verify, fedora]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: Pult-*
           merge-multiple: true
           path: packages
-      - name: Create draft with all three builds
-        working-directory: packages
+      - name: Verify packages and create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          sha256sum -c SHA256SUMS
-          sha256sum Pult.exe Pult-macOS.zip ./*.rpm > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Pult $GITHUB_REF_NAME" --generate-notes Pult.exe Pult-macOS.zip ./*.rpm SHA256SUMS
+        run: bash desktop/scripts/release.sh

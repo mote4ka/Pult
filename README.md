@@ -2,14 +2,14 @@
 
 Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
 
-**Desktop 0.7.0** · [Сборки Windows](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
+**Desktop 0.7.0 · Бета** · [Скачать для Windows и Fedora](https://github.com/mote4ka/Pult/releases) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
 
 ![Пульт в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
 
-## Первый запуск на Windows
+## Установка на Windows и Fedora
 
 1. Установите [Codex CLI](https://developers.openai.com/codex/cli/). Проверьте в терминале, что работает `codex --version`. Если вы ещё не вошли в ChatGPT через CLI, выполните `codex login` и выберите вход через ChatGPT.
-2. Откройте [GitHub Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) и выберите последний успешный запуск **Desktop** в ветке `main`. В разделе **Artifacts** скачайте `Pult-Windows-x86_64`, распакуйте архив и запустите `Pult.exe`. Для скачивания войдите в GitHub.
+2. Откройте [Releases](https://github.com/mote4ka/Pult/releases) и разверните **Assets** у последней версии с пометкой **Pre-release**. В Windows x64 скачайте и запустите `Pult.exe`. В Fedora 44 x86_64 скачайте файл `.rpm` и установите его через `sudo dnf install ./имя-файла.rpm` из папки загрузки. Точная команда приведена на странице каждой беты. Контрольные суммы обоих файлов находятся в `SHA256SUMS`.
 3. Откройте **Аккаунты** и проверьте адрес, рабочее пространство и остаток лимита. Первый профиль использует текущий вход Codex CLI.
 4. Нажмите **Новый чат**. Чтобы выбрать модель и уровень рассуждения, нажмите название модели рядом со стрелкой отправки.
 
@@ -101,7 +101,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-Обычный push в `main` запускает сборку Windows. Для тега `v*` [GitHub Actions](.github/workflows/desktop.yml) собирает Windows EXE, приложение macOS в ZIP и RPM для Fedora x86_64. После проверок создаётся черновик релиза. [Локальная сборка и установка RPM](desktop/README.md).
+При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает Windows EXE и RPM, проверяет запуск в Fedora 44 и публикует оба файла в [Releases](https://github.com/mote4ka/Pult/releases) как бета-версию. Пуш отдельного тега `v*` добавляет приложение macOS в ZIP и готовит черновик полного релиза. [Локальная сборка и установка RPM](desktop/README.md).
 
 ## Документация
 
