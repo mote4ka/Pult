@@ -7,12 +7,15 @@ import { useWorkspace } from '../state/workspace'
 import mark from '../../mark.svg'
 
 const interval = 6 * 60 * 60 * 1000
+type AvailableUpdate = { version: string, blocked: string | null }
 type Progress = { stage: 'download', percent: number } | { stage: 'verify' | 'backup' | 'install' }
 const label = (version: string) => version.replace('-beta.', tr(" · Beta "))
 export const currentBuild = () => label(import.meta.env.VITE_PULT_VERSION)
 
 export function useUpdates(automatic: boolean) {
-  const [available, setAvailable] = useState<string | null>(null)
+  const [update, setUpdate] = useState<AvailableUpdate | null>(null)
+  const available = update?.version ?? null
+  const locationError = update?.blocked ? statusText(update.blocked) : ''
   const [checked, setChecked] = useState<Date>()
   const [checking, setChecking] = useState(false)
   const [progress, setProgress] = useState<Progress>()
@@ -26,8 +29,7 @@ export function useUpdates(automatic: boolean) {
     setChecking(true)
     setError('')
     try {
-      const version = await invoke<string | null>('check_update')
-      setAvailable(version)
+      setUpdate(await invoke<AvailableUpdate | null>('check_update'))
       setChecked(new Date())
     } catch (e) {
       setError(typeof e === 'string' ? statusText(e) : tr("Could not check for updates. Try again."))
@@ -53,7 +55,7 @@ export function useUpdates(automatic: boolean) {
   }, [automatic, check])
 
   async function install() {
-    if (active.current || !available) return
+    if (active.current || !available || locationError) return
     active.current = true
     setError('')
     setProgress({ stage: 'download', percent: 0 })
@@ -69,7 +71,7 @@ export function useUpdates(automatic: boolean) {
       setProgress(undefined)
     }
   }
-  return { available, checking, checked, error, progress, check, install }
+  return { available, checking, checked, error, locationError, progress, check, install }
 }
 export type Updates = ReturnType<typeof useUpdates>
 
@@ -85,7 +87,7 @@ function stageName(progress: Progress) {
 export function UpdatePanel({ updates, drafts, signingIn }: {
   updates: Updates, drafts: boolean, signingIn: boolean,
 }) {
-  const { available, checked, checking, progress, error, check, install } = updates
+  const { available, checked, checking, progress, error, locationError, check, install } = updates
   const running = useStreams(s => Object.values(s.jobs).some(Boolean))
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
@@ -105,10 +107,10 @@ export function UpdatePanel({ updates, drafts, signingIn }: {
         checked && !checking && <small>{tr("Last checked ·")} {checked.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</small>}
     </div>
     {error && <p className="warning" role="alert">{error}</p>}
-    {available && !checking && !progress && <>
+    {available && !checking && !progress && (locationError ? <p className="warning" role="status">{locationError}</p> : <>
       <p>{tr("Pult will verify the signature, back up your data and restart after installation.")}</p>
       {blocked && <p className="warning">{blocked}</p>}
       <button className="primary" disabled={!!blocked} onClick={() => void install()}><ArrowDownToLine />{tr("Install")}</button>
-    </>}
+    </>)}
   </section>
 }

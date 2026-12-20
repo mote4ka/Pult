@@ -41,6 +41,9 @@ tauri = { version = "2", features = ["tray-icon"] }
 [target.'cfg(windows)'.dependencies]
 self-replace = "1.5.1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.32", features = ["fs"] }
+
 [profile.dev]
 debug = 0
 

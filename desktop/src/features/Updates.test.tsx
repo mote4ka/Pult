@@ -14,7 +14,7 @@ afterEach(() => {
 
 it('only checks in the background, respects opt-out and checks again after six hours', async () => {
   vi.useFakeTimers()
-  vi.mocked(invoke).mockResolvedValue('0.12.0-beta.53')
+  vi.mocked(invoke).mockResolvedValue({ version: '0.12.0-beta.53', blocked: null })
   const { result, rerender } = renderHook(auto => useUpdates(auto), { initialProps: false })
   await act(() => vi.advanceTimersByTimeAsync(60_000))
   expect(invoke).not.toHaveBeenCalled()
@@ -33,7 +33,7 @@ function Panel({ drafts = false, signingIn = false }) {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 
 it('requires a click, blocks drafts and busy work, and binds approval to the displayed version', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce('0.12.0-beta.52').mockRejectedValueOnce('Доступная версия изменилась.')
+  vi.mocked(invoke).mockResolvedValueOnce({ version: '0.12.0-beta.52', blocked: null }).mockRejectedValueOnce('Доступная версия изменилась.')
   const { rerender } = render(<Panel drafts />)
   fireEvent.click(button('Проверить'))
   await screen.findByText('Доступна версия 0.12.0 · Бета 52')
@@ -51,6 +51,21 @@ it('requires a click, blocks drafts and busy work, and binds approval to the dis
     expectedVersion: '0.12.0-beta.52', progress: expect.anything(),
   })
   expect(button('Проверить').disabled).toBe(false)
+})
+
+it('shows how to move a translocated Mac app before downloading the update', async () => {
+  const version = '0.14.0-beta.55'
+  const blocked = 'Pult запущен из папки только для чтения. Закройте Pult (⌘Q), перетащите Pult.app в «Программы» через Finder и откройте его оттуда.'
+  vi.mocked(invoke).mockResolvedValueOnce({ version, blocked }).mockResolvedValueOnce({ version, blocked: null })
+  render(<Panel />)
+  fireEvent.click(button('Проверить'))
+  await screen.findByText('Доступна версия 0.14.0 · Бета 55')
+  expect(screen.getByText(blocked)).toBeDefined()
+  expect(screen.queryByRole('button', { name: 'Установить' })).toBeNull()
+  expect(vi.mocked(invoke).mock.calls).toEqual([['check_update']])
+  fireEvent.click(button('Проверить'))
+  await screen.findByRole('button', { name: 'Установить' })
+  expect(screen.queryByText(blocked)).toBeNull()
 })
 
 it('reports a failed check, retries and never offers to downgrade', async () => {

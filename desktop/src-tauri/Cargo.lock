@@ -2847,6 +2847,7 @@ dependencies = [
  "flate2",
  "git2",
  "minisign-verify",
+ "nix",
  "open",
  "reqwest",
  "rfd",

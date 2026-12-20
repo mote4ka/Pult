@@ -21,6 +21,15 @@ const INSTALL: Failure =
     Failure("Установка не завершена. Проверьте права доступа и свободное место.");
 const CHANGED: Failure = Failure("Доступная версия изменилась. Проверьте обновления ещё раз.");
 
+#[cfg(any(target_os = "macos", test))]
+mod macos;
+
+fn check_location() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    macos::check_location()?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Updates {
     request: Mutex<()>,
@@ -127,13 +136,22 @@ async fn latest(app: &AppHandle) -> Result<Option<Update>> {
     Ok(update)
 }
 
+#[derive(Serialize)]
+pub(crate) struct AvailableUpdate {
+    version: String,
+    blocked: Option<Failure>,
+}
+
 #[tauri::command]
 pub(crate) async fn check_update(
     app: AppHandle,
     updates: State<'_, Updates>,
-) -> Result<Option<String>> {
+) -> Result<Option<AvailableUpdate>> {
     let _request = updates.request.try_lock().map_err(|_| BUSY)?;
-    Ok(latest(&app).await?.map(|item| item.version))
+    Ok(latest(&app).await?.map(|item| AvailableUpdate {
+        version: item.version,
+        blocked: check_location().err(),
+    }))
 }
 
 #[derive(Clone, Serialize)]
@@ -157,6 +175,7 @@ pub(crate) async fn install_update(
         return Err(Failure("Для установки нужна релизная сборка Pult."));
     }
     let _request = updates.request.try_lock().map_err(|_| BUSY)?;
+    check_location()?;
     let mut update = latest(&app)
         .await?
         .filter(|u| u.version == expected_version)
@@ -242,7 +261,12 @@ fn install(_update: Update, bytes: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn install(update: Update, bytes: Vec<u8>) -> Result<()> {
+    update.install(bytes).map_err(macos::install_error)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn install(update: Update, bytes: Vec<u8>) -> Result<()> {
     update.install(bytes).map_err(|_| INSTALL)
 }
