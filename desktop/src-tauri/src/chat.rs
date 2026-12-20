@@ -204,7 +204,7 @@ impl Store {
         Config::new(&p, self.file.parent().ok_or(STALE)?)
     }
 
-    fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
+    pub(crate) fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
         if !permitted(&self.open()?, project, profile, true)? {
             return Err(UNAVAILABLE);
         }

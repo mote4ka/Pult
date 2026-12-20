@@ -134,6 +134,7 @@ pub fn run() {
             apply_change,
             history,
             inspect_profile,
+            providers::installer::install_codex_cli,
             login_profile,
             choose_profile,
             send_message,

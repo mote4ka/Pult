@@ -1,4 +1,5 @@
 mod codex;
+pub(crate) mod installer;
 use crate::files::FileArea;
 pub use codex::sign_in;
 
@@ -152,7 +153,7 @@ impl Account {
         }
     }
     pub fn missing_cli() -> Self {
-        let reason = "Codex CLI не найден. Установите codex и перезапустите Pult.";
+        let reason = "Pult не нашёл Codex CLI. Откройте «Аккаунты», чтобы установить его.";
         Self {
             missing_cli: true,
             ..Self::blocked(reason)
