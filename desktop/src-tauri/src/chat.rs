@@ -1,18 +1,16 @@
 use crate::{
+    context::{Approvals, Review},
     domain::{Failure, Result, Snapshot},
     providers::{Account, Client, Config, Generation},
-    storage::{permitted, Store},
+    storage::{current_settings, permitted, Store},
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tauri::{ipc::Channel, State};
-use tokio::{
-    sync::{oneshot, Mutex as Gate, MutexGuard},
-    time::timeout,
-};
+use tokio::{sync::oneshot, time::timeout};
 
-const BUSY: Failure = Failure("Идёт отправка. Дождитесь ответа или остановите запрос.");
+const BUSY: Failure = Failure("В этом чате уже готовится ответ.");
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
@@ -24,14 +22,64 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
-    gate: Gate<()>,
-    active: Mutex<Option<(String, oneshot::Sender<()>)>>,
+    active: Mutex<HashMap<String, Running>>,
     cache: Mutex<HashMap<String, Account>>,
 }
 
+struct Running {
+    operation: String,
+    stop: Option<oneshot::Sender<()>>,
+}
+
+struct Registration<'a> {
+    runtime: &'a Runtime,
+    chat: String,
+}
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.runtime.active.lock() {
+            active.remove(&self.chat);
+        }
+    }
+}
+
 impl Runtime {
-    pub fn lock(&self) -> Result<MutexGuard<'_, ()>> {
-        self.gate.try_lock().map_err(|_| BUSY)
+    fn register(
+        &self,
+        chat: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        let mut active = self.active.lock().map_err(|_| BUSY)?;
+        if active.contains_key(chat) || active.values().any(|r| r.operation == operation) {
+            return Err(BUSY);
+        }
+        let (stop, receiver) = oneshot::channel();
+        active.insert(
+            chat.into(),
+            Running {
+                operation: operation.into(),
+                stop: Some(stop),
+            },
+        );
+        Ok((
+            Registration {
+                runtime: self,
+                chat: chat.into(),
+            },
+            receiver,
+        ))
+    }
+
+    fn cancel(&self, operation: &str) -> Result<()> {
+        let mut active = self.active.lock().map_err(|_| BUSY)?;
+        if let Some(tx) = active
+            .values_mut()
+            .find(|r| r.operation == operation)
+            .and_then(|r| r.stop.take())
+        {
+            let _ = tx.send(());
+        }
+        Ok(())
     }
 }
 
@@ -48,10 +96,33 @@ pub struct Request {
     revision: i64,
     text: String,
     context: String,
+    approval: Option<String>,
+    #[serde(skip)]
+    review: Option<Review>,
     fresh: bool,
 }
 
 impl Request {
+    fn authorize_context(&mut self, approvals: &Approvals) -> Result<()> {
+        if self.context.is_empty() {
+            return Ok(());
+        }
+        let grant = approvals.take(&self.chat, self.approval.as_deref().unwrap_or_default())?;
+        if grant.project != self.project
+            || grant.profile != self.profile
+            || grant.identity != self.identity
+            || grant.version != self.version
+            || grant.fresh != self.fresh
+            || grant.context != crate::providers::digest(&self.context)
+        {
+            return Err(Failure(
+                "Контекст или получатель изменились. Подтвердите вложение заново.",
+            ));
+        }
+        self.review = Some(grant);
+        Ok(())
+    }
+
     fn prompt(&self) -> Result<String> {
         if self.text.trim().is_empty()
             || self.text.encode_utf16().count() > 32000
@@ -96,12 +167,7 @@ impl Store {
         )? {
             status.ready = false;
             status.reason = DRIFT.into();
-            return Ok(());
         }
-        status.seen = db
-            .prepare("SELECT chat,seen FROM chat_sessions WHERE profile=?1 AND identity=?2")?
-            .query_map(params![id, status.identity], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
         Ok(())
     }
 
@@ -143,8 +209,10 @@ impl Store {
             return Err(UNAVAILABLE);
         }
         if tx.execute(
-            "UPDATE workspace SET revision=revision+1 WHERE id=1 AND revision=?1",
-            [r.revision],
+            "UPDATE workspace SET revision=revision+1 WHERE id=1 AND ?1 <= revision
+             AND ?1 >= (SELECT modified FROM chats WHERE id=?2)
+             AND ?1 >= (SELECT policy FROM projects WHERE id=?3)",
+            params![r.revision, r.chat, r.project],
         )? != 1
         {
             return Err(STALE);
@@ -161,10 +229,13 @@ impl Store {
             return Err(Failure(DRIFT));
         }
         self.check_chat(&tx, r)?;
+        if !r.context.is_empty() {
+            r.review.as_ref().ok_or(STALE)?.check(&tx)?;
+        }
         let title = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let created = crate::storage::now_millis();
         tx.execute(
-            "UPDATE chats SET updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
+            "UPDATE chats SET modified=(SELECT revision FROM workspace), updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
              model=?4,effort=?5 WHERE id=?1",
             params![r.chat, created, title, r.generation.model, r.generation.effort],
         )?;
@@ -218,6 +289,11 @@ impl Store {
             params![id, state, answer, error],
         )?;
         tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+        tx.execute(
+            "UPDATE chats SET modified=(SELECT revision FROM workspace)
+            WHERE id=(SELECT chat FROM turns WHERE id=?1)",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -239,11 +315,7 @@ impl Store {
         if !permitted(db, &choice.project, &choice.profile, true)? {
             return Err(UNAVAILABLE);
         }
-        let current: i64 =
-            db.query_row("SELECT revision FROM workspace WHERE id=1", [], |row| {
-                row.get(0)
-            })?;
-        if choice.revision != current {
+        if !current_settings(db, choice.revision)? {
             return Err(STALE);
         }
         if db.query_row(
@@ -273,7 +345,10 @@ impl Store {
                 "UPDATE projects SET pinned=?2 WHERE id=?1",
                 params![choice.project, choice.profile],
             )?;
-            tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+            tx.execute(
+                "UPDATE workspace SET revision=revision+1,edited=revision+1 WHERE id=1",
+                [],
+            )?;
         }
         let snapshot = self.snapshot(&tx)?;
         tx.commit()?;
@@ -287,11 +362,12 @@ pub async fn choose_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     choice: Selection,
+    approvals: State<'_, Approvals>,
 ) -> Result<(Snapshot, Account)> {
-    let _lock = runtime.lock()?;
     state.check_selection(&state.open()?, &choice)?;
     let status = inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?;
     let snapshot = state.select_verified(&choice, &status)?;
+    approvals.revoke(&choice.project)?;
     Ok((snapshot, status))
 }
 
@@ -322,13 +398,7 @@ pub async fn inspect_profile(
 
 #[tauri::command]
 pub fn cancel_turn(runtime: State<'_, Runtime>, operation: String) -> Result<()> {
-    let mut active = runtime.active.lock().map_err(|_| BUSY)?;
-    if active.as_ref().is_some_and(|(id, _)| id == &operation) {
-        if let Some((_, tx)) = active.take() {
-            let _ = tx.send(());
-        }
-    }
-    Ok(())
+    runtime.cancel(&operation)
 }
 
 #[tauri::command]
@@ -336,10 +406,13 @@ pub async fn send_message(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
     request: Request,
+    approvals: State<'_, Approvals>,
     stream: Channel<String>,
 ) -> Result<()> {
-    let _lock = runtime.lock()?;
+    let mut request = request;
+    request.authorize_context(&approvals)?;
     let prompt = request.prompt()?;
+    let (_registration, mut stop) = runtime.register(&request.chat, &request.operation)?;
     let cached = runtime
         .cache
         .lock()
@@ -354,36 +427,38 @@ pub async fn send_message(
     }
     let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
-    let (tx, mut stop) = oneshot::channel();
-    *runtime.active.lock().map_err(|_| BUSY)? = Some((request.operation.clone(), tx));
-    let result=async {
-        let mut client=tokio::select! {
+    let mut client = tokio::select! {
+        biased;
+        _=&mut stop=>return Err(STOP),
+        res=timeout(Duration::from_secs(45),async {
+            if cfg.version().await?!=request.version {return Err(VERSION)}
+            Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
+        })=>res.map_err(|_|EXPIRED)??,
+    };
+    client.status.authorize(&request.identity)?;
+    request.generation.check(&client.status)?;
+    if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
+        let project = request.project.clone();
+        tokio::select! {
             biased;
             _=&mut stop=>return Err(STOP),
-            res=timeout(Duration::from_secs(45),async {
-                if cfg.version().await?!=request.version {return Err(VERSION)}
-                Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
-            })=>res.map_err(|_|EXPIRED)??,
-        };
-        client.status.authorize(&request.identity)?;
-        request.generation.check(&client.status)?;
-        let id=state.begin(&request)?;
-        let mut partial=String::new();
-        let mut delta=|part:&str|{
-            partial.push_str(part);
-            stream.send(part.to_owned()).map_err(|_|STOP)
-        };
-        let outcome=tokio::select!{
-            biased;
-            _=&mut stop=>Err(STOP),
-            res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
-        };
-        client.close(outcome.is_err()).await;
-        state.finish(id,&outcome,&partial)?;
-        outcome.map(|_|())
-    }.await;
-    runtime.active.lock().map_err(|_| BUSY)?.take();
-    result
+            res=crate::worker(state.clone(),move |db| db.verify_repository(&project,&stamp))=>res?,
+        }
+    }
+    let id = state.begin(&request)?;
+    let mut partial = String::new();
+    let mut delta = |part: &str| {
+        partial.push_str(part);
+        stream.send(part.to_owned()).map_err(|_| STOP)
+    };
+    let outcome = tokio::select! {
+        biased;
+        _=&mut stop=>Err(STOP),
+        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
+    };
+    client.close(outcome.is_err()).await;
+    state.finish(id, &outcome, &partial)?;
+    outcome.map(|_| ())
 }
 
 #[cfg(test)]
@@ -403,10 +478,128 @@ mod tests {
             operation: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             text: "hello".into(),
+            approval: None,
+            review: None,
             context: "".into(),
             fresh: false,
         }
     }
+    #[test]
+    fn only_the_confirmed_text_can_be_sent_to_its_original_recipient() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("source"),
+        };
+        let tokens = Approvals::default();
+        let approved = || {
+            let mut r = request();
+            r.context = "Reviewed".into();
+            let review = Review {
+                project: r.project.clone(),
+                chat: r.chat.clone(),
+                profile: r.profile.clone(),
+                identity: r.identity.clone(),
+                version: r.version.clone(),
+                fresh: r.fresh,
+                context: r.context.clone(),
+                revision: 0,
+                stamp: None,
+            };
+            r.approval = Some(tokens.issue(&db, review).unwrap());
+            r
+        };
+        let mut a = approved();
+        a.identity = "other".into();
+        assert!(a.authorize_context(&tokens).is_err());
+        let mut b = approved();
+        b.context.push_str("unapproved");
+        assert!(b.authorize_context(&tokens).is_err());
+        assert!(db.begin(&b).is_err());
+        let mut c = approved();
+        c.authorize_context(&tokens).unwrap();
+        assert_eq!(
+            c.prompt().unwrap(),
+            "User-approved background (quoted JSON):\n\"Reviewed\"\n\nUser message:\nhello"
+        );
+        db.begin(&c).unwrap();
+        assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
+    }
+
+    #[tokio::test]
+    async fn cancellation_is_scoped_and_registration_lives_until_cleanup() {
+        let runtime = Runtime::default();
+        let (a, stop_a) = runtime.register("atlas", "a").unwrap();
+        let (_b, mut stop_b) = runtime.register("forma", "b").unwrap();
+        assert!(runtime.register("atlas", "c").is_err());
+        runtime.cancel("a").unwrap();
+        stop_a.await.unwrap();
+        assert!(stop_b.try_recv().is_err());
+        assert!(runtime.register("atlas", "c").is_err());
+        drop(a);
+        assert!(runtime.register("atlas", "c").is_ok());
+    }
+
+    #[test]
+    fn unrelated_edits_and_overlapping_turns_do_not_invalidate_each_other() {
+        use crate::domain::Change::*;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("live.sqlite"),
+            source: dir.path().join("empty"),
+        };
+        let a = request();
+        let snapshot = db
+            .apply(
+                0,
+                CreateChat {
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let mut b = request();
+        b.revision = snapshot.revision;
+        b.chat = snapshot.chats[0].id.clone();
+        b.operation = uuid::Uuid::new_v4().to_string();
+        let first = db.begin(&a).unwrap();
+        let other = db.begin(&b).unwrap();
+        let changed = db
+            .apply(
+                snapshot.revision,
+                RenameChat {
+                    id: b.chat.clone(),
+                    name: "Other".into(),
+                },
+            )
+            .unwrap();
+        assert!(db
+            .apply(
+                snapshot.revision,
+                PinChat {
+                    id: b.chat.clone(),
+                    pinned: true
+                }
+            )
+            .is_err());
+        db.finish(other, &Ok(("two".into(), "thread-b".into())), "")
+            .unwrap();
+        db.finish(first, &Err(STOP), "one").unwrap();
+        db.apply(
+            changed.revision,
+            PinChat {
+                id: b.chat.clone(),
+                pinned: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.history(&a.chat).unwrap()[0].answer, "one");
+        assert_eq!(db.history(&b.chat).unwrap()[0].answer, "two");
+        assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
+        assert!(db.cursor(&a).unwrap().is_none());
+        b.operation = uuid::Uuid::new_v4().to_string();
+        assert!(db.begin(&b).is_err());
+    }
+
     #[test]
     fn old_sessions_migrate_and_new_chats_never_share_history_or_cursors() {
         use crate::domain::Change::*;
@@ -465,13 +658,8 @@ mod tests {
         assert_eq!(db.history("first").unwrap().len(), 1);
         assert_eq!(db.cursor(&b).unwrap().as_deref(), Some("thread-b"));
         assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("thread-a"));
-        let mut status = Account {
-            identity: "A".into(),
-            ..Default::default()
-        };
-        db.bind_status("codex", &mut status).unwrap();
-        assert_eq!(status.seen["first"], 1);
-        assert_eq!(status.seen[&b_id], id);
+        assert_eq!(db.history("first").unwrap()[0].cursor.as_deref(), Some("A"));
+        assert_eq!(db.history(&b_id).unwrap()[0].cursor.as_deref(), Some("A"));
         db.apply(
             6,
             SetModel {
@@ -587,6 +775,7 @@ mod tests {
         db.apply(
             2,
             Access {
+                blocked: vec![],
                 project: forma.clone(),
                 restricted: true,
                 allowed: vec!["codex".into()],
@@ -643,7 +832,13 @@ mod tests {
             let snapshot = db
                 .select_verified(&choose("first", "codex", "A", false), &active)
                 .unwrap();
-            assert_eq!(active.seen["first"], seen);
+            let rows = db.history("first").unwrap();
+            let cursors: Vec<_> = rows
+                .iter()
+                .filter(|t| t.cursor.as_deref() == Some("A"))
+                .map(|t| t.id)
+                .collect();
+            assert_eq!(cursors, vec![seen]);
             assert!(moved > seen);
             assert_eq!(db.cursor(&a).unwrap().as_deref(), Some("atlas-a"));
             assert!(snapshot

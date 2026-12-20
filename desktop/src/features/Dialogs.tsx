@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, SquareTerminal, X } from 'lucide-react'
 import type { Change, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
+import { Repository } from './Repository'
 import { canUse, useWorkspace } from '../state/workspace'
 
 export function Avatar() {
@@ -8,11 +9,12 @@ export function Avatar() {
 }
 
 export type Dialog =
-  | { kind: 'renameChat', chat: Conversation }
+  | { kind: 'task' | 'renameChat', chat: Conversation }
   | { kind: 'newProject' | 'renameProject' | 'newProfile' | 'access' | 'note' | 'import' | 'about' }
   | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
 
 const titles = {
+  task: 'Карточка задачи',
   renameChat: 'Название чата',
   newProject: 'Новый проект', renameProject: 'Название проекта',
   newProfile: 'Новый профиль', renameProfile: 'Название профиля',
@@ -29,6 +31,8 @@ export function Dialogs({ model, data, project, close }: Props) {
   const profile = 'profile' in model ? model.profile : undefined
   const [name, setName] = useState(profile?.name ?? (model.kind === 'renameChat' ? model.chat.title : model.kind === 'renameProject' ? project.name : ''))
   const [restricted, restrict] = useState(project.restricted)
+  const [task, setTask] = useState(model.kind === 'task' ? model.chat.task : { goal: '', decisions: '', next: '' })
+  const [blocked, block] = useState(project.blocked)
   const [allowed, allow] = useState(project.allowed)
   const [text, setText] = useState(project.note)
   const [event, setEvent] = useState<EventKind>(profile?.eventKind ?? 'renewal')
@@ -51,7 +55,8 @@ export function Dialogs({ model, data, project, close }: Props) {
       case 'newProfile': return { type: 'createProfile', provider: 'codex', name }
       case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
       case 'pool': return { type: 'pool', profile: model.profile.id, enabled: false }
-      case 'access': return { type: 'access', project: project.id, restricted, allowed }
+      case 'task': return { type: 'taskCard', id: model.chat.id, task }
+      case 'access': return { type: 'access', project: project.id, restricted, allowed, blocked }
       case 'note': return { type: 'note', project: project.id, text }
       case 'subscription': return { type: 'subscription', profile: model.profile.id, event: date ? { kind: event, date } : null }
       case 'import': return { type: 'import' }
@@ -85,7 +90,7 @@ export function Dialogs({ model, data, project, close }: Props) {
           placeholder={kind === 'newProfile' ? 'Рабочий' : 'Название'} onChange={e => setName(e.target.value)} /></label>}
       {kind === 'newProject' && <p>По умолчанию доступны все включённые профили. Изменить это можно в разделе «Доступ».</p>}
       {kind === 'access' && <>
-        <p>Выберите, какие профили можно закрепить в проекте «{project.name}».</p>
+        <p>Выберите, какие профили могут вести чаты в проекте «{project.name}».</p>
         <label className="check"><input type="radio" name="mode" checked={!restricted} onChange={() => restrict(false)} />Все профили, включая новые</label>
         <label className="check"><input type="radio" name="mode" checked={restricted} onChange={() => restrict(true)} />Только выбранные</label>
         {restricted && <div className="checklist">{data.profiles.map(p => <label className="check" key={p.id}>
@@ -93,6 +98,15 @@ export function Dialogs({ model, data, project, close }: Props) {
           <span className="truncate">{p.name}</span><small>Codex CLI{!p.enabled && ' · выключен'}</small>
         </label>)}</div>}
         {restricted && !allowed.length && <p className="warning">Доступ будет закрыт для всех профилей.</p>}
+        <fieldset className="sharing">
+          <legend>Разрешить передачу контекста</legend>
+          <small>Для отмеченных профилей можно приложить заметку, карточку задачи или фрагмент чата. Каждый раз вы подтверждаете текст.</small>
+          {data.profiles.filter(p => !restricted || allowed.includes(p.id)).map(p => <label key={p.id} className="check">
+            <input type="checkbox" checked={!blocked.includes(p.id)} aria-label={'Передача контекста для ' + p.name}
+              onChange={e => block(e.target.checked ? blocked.filter(id => id !== p.id) : [...blocked, p.id])} />
+            <span className="truncate">{p.name}</span>
+          </label>)}
+        </fieldset>
         {pinLost && <p className="warning">Текущее закрепление будет снято.</p>}
       </>}
       {kind === 'pool' && <>
@@ -101,10 +115,18 @@ export function Dialogs({ model, data, project, close }: Props) {
           <div className="check" key={p.id}><span className="truncate">{p.name}</span>
             {p.pinned === profile?.id && <small className="warning">Закрепление приостановится</small>}</div>)}</div>}
       </>}
+      {model.kind === 'task' && <div className="task-card">
+        <p>Для чата «{model.chat.title || 'Новый чат'}». Карточку можно приложить через «+» у поля ввода.</p>
+        {([['goal', 'Цель', 'Какой результат нужен?'], ['decisions', 'Решения и ограничения', 'Что уже выбрали и проверили?'],
+          ['next', 'Следующий шаг', 'С чего продолжить?']] as const).map(([field, label, placeholder]) =>
+          <label key={field}>{label}<textarea rows={3} maxLength={4000} value={task[field]} placeholder={placeholder}
+            onChange={e => setTask({ ...task, [field]: e.target.value })} /></label>)}
+      </div>}
       {kind === 'note' && <>
-        <p>Локальная заметка для «{project.name}». Заметка хранится локально. В чате её можно приложить к сообщению.</p>
+        <p>Общая заметка для всех чатов проекта «{project.name}». Добавьте её в запрос через «+» у поля ввода.</p>
         <textarea rows={9} aria-label="Текст заметки" maxLength={12000} value={text} placeholder="Цель, решения и следующий шаг" onChange={e => setText(e.target.value)} />
         <small>{text.length.toLocaleString('ru')} / 12 000</small>
+        <Repository project={project} />
       </>}
       {kind === 'subscription' && <>
         <p>Укажите дату из раздела оплаты для «{name}». Сброс квоты учитывается отдельно.</p>
@@ -121,7 +143,7 @@ export function Dialogs({ model, data, project, close }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Пульт · 0.5.0</p>
+        <p>Пульт · 0.6.0</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

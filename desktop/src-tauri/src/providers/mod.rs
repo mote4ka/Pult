@@ -6,7 +6,6 @@ use process::Pipe;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MISMATCH: Failure =
@@ -101,7 +100,6 @@ pub struct Account {
     pub reason: String,
     pub login: Option<String>,
     pub checked_at: i64,
-    pub seen: BTreeMap<String, i64>,
     #[serde(skip)]
     pub servers: Vec<String>,
 }

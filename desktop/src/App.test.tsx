@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
@@ -17,11 +18,11 @@ function seed(): Snapshot {
       { id: 'b', name: 'Личный', provider: 'codex', enabled: true, eventKind: null, eventDate: null },
     ],
     chats: ['atlas','forma'].map(id => ({
-      id, project: id, title: '', pinned: false, archived: false, turns: 0, model: null, effort: null,
+      id, project: id, task: { goal: '', decisions: '', next: '' }, title: '', pinned: false, archived: false, turns: 0, model: null, effort: null,
     })),
     projects: [
-      { id: 'atlas', name: 'Atlas', restricted: false, allowed: [], note: '', pinned: null, turns: 0 },
-      { id: 'forma', name: 'Forma', restricted: true, allowed: ['a'], note: '', pinned: 'a', turns: 0 },
+      { id: 'atlas', name: 'Atlas', restricted: false, allowed: [], note: '', folder: null, blocked: [], policy: 0, pinned: null, turns: 0 },
+      { id: 'forma', name: 'Forma', restricted: true, allowed: ['a'], note: '', folder: null, blocked: [], policy: 0, pinned: 'a', turns: 0 },
     ],
   }
 }
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(isTauri).mockReturnValue(false)
   localStorage.clear()
+  useStreams.setState({ jobs: {}, status: {}, errors: {}, view: undefined })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -86,7 +88,7 @@ describe('Workspace', () => {
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
       if (cmd === 'workspace') return state
       if (cmd === 'inspect_profile') return { models, ready: true, identity: args.profile, version: '1',
-        user: 'studio', plan: 'Pro', windows: [], seen: {} }
+        user: 'studio', plan: 'Pro', windows: [] }
       if (cmd === 'apply_change') {
         const { type, id, model, effort } = args.change
         if (type !== 'setModel' || id !== 'atlas') throw Error('Unexpected change')
@@ -129,6 +131,20 @@ describe('Workspace', () => {
     expect(copy).toHaveBeenCalledWith('const a = 1\n')
   })
 
+  it('resizes the sidebar by keyboard, clamps it and resets to theme defaults', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const handle = await screen.findByRole('separator', { name: 'Ширина боковой панели' })
+    handle.setPointerCapture = vi.fn()
+    handle.focus()
+    await user.keyboard('{End}')
+    expect(localStorage.getItem('sidebar-width')).toBe('488')
+    await user.keyboard('{Home}')
+    expect(localStorage.getItem('sidebar-width')).toBe('204')
+    await user.dblClick(handle)
+    expect(localStorage.getItem('sidebar-width')).toBeNull()
+  })
+
   it('only offers allowed profiles and confirms pausing an existing pin', async () => {
     const user = userEvent.setup()
     const off = seed()
@@ -155,7 +171,7 @@ describe('Workspace', () => {
     expect(screen.getByText(/закрыт для всех/)).toBeDefined()
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
-      revision: 3, change: { type: 'access', project: 'atlas', restricted: true, allowed: [] },
+      revision: 3, change: { type: 'access', project: 'atlas', restricted: true, allowed: [], blocked: [] },
     })
   })
 
@@ -196,12 +212,13 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   let resolve!: () => void
   const pending = new Promise<void>(done => { resolve = done })
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'approve_context') return 'approved-token'
     if (cmd === 'workspace') return state
     if (cmd === 'inspect_profile') return {
       models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, version: '1', identity: args.profile, user: 'user-' + args.profile, space: '', plan: 'Pro',
-      windows: [{ label: 'Неделя', left: 67, reset: null }], seen: {},
+      windows: [{ label: 'Неделя', left: 67, reset: null }],
     }
-    if (cmd === 'choose_profile') return [state, { models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, identity: args.choice.profile, user: 'user-b', plan: 'Pro', space: '', version: '1', windows: [], seen: {} }]
+    if (cmd === 'choose_profile') return [state, { models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, identity: args.choice.profile, user: 'user-b', plan: 'Pro', space: '', version: '1', windows: [] }]
     if (cmd === 'send_message') {
       args.stream.onmessage('partial')
       return pending
@@ -234,15 +251,16 @@ it('restores scoped drafts and only proposes completed turns newer than the targ
   state.chats[0]!.turns = 3
   const status = (id: string) => ({
     models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }], ready: true, version: '1', identity: id, user: 'user-' + id, space: '', plan: 'Pro',
-    windows: [], seen: { atlas: id === 'a' ? 1 : 0 },
+    windows: [],
   })
   let reject = true
   vi.mocked(isTauri).mockReturnValue(true)
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'approve_context') return 'approved-token'
     if (cmd === 'workspace') return state
     if (cmd === 'inspect_profile') return status(args.profile)
     if (cmd === 'history') return [
-      { id: 1, profile: 'a', text: 'first', answer: 'redact me', state: 'done' },
+      { id: 1, profile: 'a', cursor: 'a', text: 'first', answer: 'redact me', state: 'done' },
       { id: 2, profile: 'a', text: 'partial', answer: 'interrupted', state: 'stopped' },
       { id: 3, profile: 'b', text: 'last', answer: 'handoff', state: 'done' },
     ]
@@ -295,4 +313,100 @@ it('counts local calendar days across a year boundary', () => {
   expect(until('2027-01-02', date)).toBe('Через 2 дня')
   expect(until('2027-01-11', date)).toBe('Через 11 дней')
   expect(until('2027-01-21', date)).toBe('Через 21 день')
+})
+
+it('runs two chats independently, keeps drafts and only stops the current operation', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.chats[0]!.title = 'First'
+  state.chats[1]!.title = 'Second'
+  const pending = new Map<string, { op: string, resolve: () => void }>()
+  const results: Record<string, unknown[]> = {}
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return structuredClone(state)
+    if (cmd === 'inspect_profile') return { models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [] }
+    if (cmd === 'history') return results[args.chat] ?? []
+    if (cmd === 'send_message') {
+      const { chat, operation, text } = args.request
+      args.stream.onmessage('partial-' + chat)
+      await new Promise<void>(resolve => pending.set(chat, { op: operation, resolve }))
+      results[chat] = [{ id: 1, profile: 'a', cursor: 'a', text, answer: 'final-' + chat, state: 'done' }]
+      state.chats.find(c => c.id === chat)!.turns++
+      state.revision++
+      return
+    }
+    if (cmd === 'cancel_turn') {
+      expect(args.operation).toBe(pending.get('forma')?.op)
+      pending.get('forma')?.resolve()
+    }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model')
+  const input = () => screen.getByLabelText('Сообщение')
+  await user.type(input(), 'question A{Enter}')
+  await screen.findByText('partial-atlas')
+  await user.type(input(), 'next draft')
+  await user.click(screen.getByRole('button', { name: 'Оформление' }))
+  await user.click(screen.getByRole('button', { name: 'Codex' }))
+  await user.click(screen.getByRole('button', { name: /Аккаунты/ }))
+  await user.click(screen.getByTitle('Forma / Second'))
+  expect(screen.queryByText('partial-atlas')).toBeNull()
+  await user.type(input(), 'question B{Enter}')
+  await screen.findByText('partial-forma')
+  await user.click(screen.getByLabelText('Остановить'))
+  await screen.findByText('final-forma')
+  await user.click(screen.getAllByTitle('Atlas / First')[0]!)
+  await screen.findByText('partial-atlas')
+  expect(screen.getByDisplayValue('next draft')).toBeDefined()
+  pending.get('atlas')!.resolve()
+  await screen.findByText('final-atlas')
+  expect(screen.queryByText('final-forma')).toBeNull()
+  expect(screen.getAllByText('question A')).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: 'Контекст' }))
+  expect((screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toBe('')
+  await user.click(screen.getByRole('button', { name: 'Закрыть' }))
+  expect(screen.getByDisplayValue('next draft')).toBeDefined()
+})
+it('adds only selected context, binds it to the local Git state and excludes the folder path', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.projects[0]!.folder = 'C:/private/repository'
+  state.projects[0]!.note = 'Private project note'
+  state.chats[0]!.task = { goal: 'Draft a plan', decisions: 'No network', next: 'Write tests' }
+  const requests: { context: string, approval: string | null }[] = []
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return { models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [] }
+    if (cmd === 'repository_status') return { branch: 'main', head: 'abc123456', changes: 3, stamp: 'git-state' }
+    if (cmd === 'approve_context') {
+      expect(args.review.stamp).toBe('git-state')
+      expect(args.review.identity).toBe('a')
+      return 'one-time'
+    }
+    if (cmd === 'send_message') { requests.push(args.request); return }
+    throw Error('Unexpected command')
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model')
+  await user.click(screen.getByRole('button', { name: 'Контекст' }))
+  await user.click(await screen.findByLabelText('Карточка задачи', { selector: 'input' }))
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toContain('Write tests')
+  expect(preview.value).not.toContain('main')
+  await user.click(screen.getByLabelText('Ветка, коммит и число правок'))
+  const selected = preview.value
+  expect(selected).toContain('abc123456')
+  expect(selected).not.toContain('Private project note')
+  expect(selected).not.toContain('C:/private')
+  await user.click(screen.getByText('Применить'))
+  await user.type(screen.getByLabelText('Сообщение'), 'one{Enter}')
+  await screen.findByRole('button', { name: 'Отправить' })
+  await user.type(screen.getByLabelText('Сообщение'), 'two{Enter}')
+  await waitFor(() => expect(requests.length).toBe(2))
+  expect(requests[0]).toMatchObject({ context: selected, approval: 'one-time' })
+  expect(requests[1]).toMatchObject({ context: '', approval: null })
 })

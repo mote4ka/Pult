@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, ChevronRight, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { CalendarDays, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
 import { Sidebar, savedTheme, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
+import { Repository } from './features/Repository'
+import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { Usage, useAccounts } from './features/Usage'
 import type { Status } from './features/Usage'
@@ -58,7 +60,6 @@ export default function App() {
   const { data, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const { accounts, update, refresh: refreshUsage } = useAccounts(data?.profiles)
   const routing = useRouting(accounts, update)
-  const [sending, setSending] = useState(false)
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, setPool] = useState(false)
   const [collapsed, collapse] = useState(false)
@@ -86,7 +87,7 @@ export default function App() {
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (sending || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
       if (e.code === 'KeyK') {
         e.preventDefault()
@@ -98,6 +99,13 @@ export default function App() {
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
+  const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
+  const chat = list.find(c => c.id === chatId) ?? list[0]
+  useEffect(() => {
+    if (project && chat && (chatId !== chat.id || project.id !== projectId)) {
+      useWorkspace.getState().select(project.id, chat.id)
+    }
+  }, [chatId, chat?.id, projectId, project?.id])
   if (!data || !project) return <div className="empty h-screen">
     <img src={mark} width={44} alt="" /><h2>Пульт</h2>
     <p>{error || 'Открываю проекты…'}</p>
@@ -105,16 +113,15 @@ export default function App() {
   </div>
 
   const profiles = data.profiles
-  const list = data.chats.filter(c => c.project === project.id && !c.archived)
-  const chat = list.find(c => c.id === chatId) ?? list[0]
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
     {!collapsed && <Sidebar {...{ data, project, chat, pool, open, create, theme, setTheme, searching, showSearch, now }}
-      locked={sending || busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
+      locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
+    {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
-      <header inert={sending || busy} className="topline">
+      <header inert={busy} className="topline">
         {collapsed && <button className="icon" title="Открыть панель" aria-label="Открыть панель" onClick={() => collapse(false)}><PanelLeftOpen /></button>}
         <button className="plain location" title="Переименовать проект" aria-label="Переименовать проект" onClick={() => open({ kind: 'renameProject' })}>
           <span className="truncate">{project.name}</span><Pencil />
@@ -122,6 +129,7 @@ export default function App() {
         {!pool && chat && <><ChevronRight /><span className="truncate chat-title">{titleOf(chat)}</span></>}
         <div className="ml-auto flex items-center gap-1">
           {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />Чат</button>}
+          {!pool && chat && <button className="icon" title="Карточка задачи" aria-label="Карточка задачи" onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
           <button className="icon" title="Заметка проекта" aria-label="Заметка проекта" onClick={() => open({kind:'note'})}><FileText /></button>
           <button className="icon" aria-label="Доступ" title="Доступ" onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
           <button className="icon" aria-label="Обновить список" title="Обновить список" onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
@@ -147,7 +155,8 @@ export default function App() {
           </div>
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
-      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} active={sending} setActive={setSending} key={chat.id} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+        <Repository project={project} />
+      </> : chat ? <Chat chat={chat} routing={routing} accounts={accounts} refresh={refreshUsage} key={chat.id} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {dialog && <Dialogs model={dialog} data={data} project={project} close={() => open(null)} />}

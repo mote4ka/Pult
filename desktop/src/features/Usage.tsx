@@ -22,7 +22,6 @@ export interface Status {
   ready: boolean
   windows: { label: string, left: number, reset: number | null }[]
   checkedAt: number
-  seen: Record<string, number>
 }
 export type Accounts = Record<string, Status | undefined>
 
@@ -33,8 +32,10 @@ export function useAccounts(profiles: Profile[] | undefined) {
   useEffect(() => {
     if (!isTauri()) return
     let current = true
-    const queue: string[] = JSON.parse(ids)
-    setAccounts({})
+    const enabled: string[] = JSON.parse(ids)
+    const queue = [...enabled]
+    // A background quota refresh must not clear the active editor or its account.
+    setAccounts(prev => Object.fromEntries(enabled.map(id => [id, prev[id]])))
     async function probe() {
       while (current && queue.length) {
         const profile = queue.shift()!
@@ -44,7 +45,7 @@ export function useAccounts(profiles: Profile[] | undefined) {
         } catch (e) {
           const offline: Status = {
             models: [], identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
-            reason: describe(e), checkedAt: 0, login: null, seen: {},
+            reason: describe(e), checkedAt: 0, login: null,
           }
           if (current) setAccounts(prev => ({ ...prev, [profile]: offline }))
         }

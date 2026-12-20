@@ -14,12 +14,18 @@ export interface Project {
   id: string
   name: string
   note: string
+  folder: string | null
+  policy: number
+  blocked: string[]
   restricted: boolean
   allowed: string[]
   pinned: string | null
   turns: number
 }
+export interface Task { goal: string, decisions: string, next: string }
+export interface Revision { branch: string, head: string, changes: number, stamp: string }
 export interface Conversation {
+  task: Task
   id: string
   project: string
   title: string
@@ -38,6 +44,7 @@ export interface Snapshot {
   projects: Project[]
 }
 export interface Turn {
+  cursor: string | null
   id: number
   profile: string
   text: string
@@ -49,6 +56,10 @@ export interface Turn {
   model: string | null
   effort: string | null
 }
+// The session cursor travels with history, independently of slow quota probes.
+export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
+  rows.find(t => t.profile === profile && t.state === 'done' && t.cursor === identity)?.id ?? 0
+
 export type Change =
   | { type: 'createChat', project: string }
   | { type: 'renameChat', id: string, name: string }
@@ -59,7 +70,9 @@ export type Change =
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
   | { type: 'createProfile', name: string, provider: Provider }
   | { type: 'pool', profile: string, enabled: boolean }
-  | { type: 'access', project: string, restricted: boolean, allowed: string[] }
+  | { type: 'access', project: string, restricted: boolean, allowed: string[], blocked: string[] }
+  | { type: 'taskCard', id: string, task: Task }
+  | { type: 'unlinkRepository', project: string }
   | { type: 'pin', project: string, profile: null }
   | { type: 'subscription', profile: string, event: { kind: EventKind, date: string } | null }
   | { type: 'note', project: string, text: string }

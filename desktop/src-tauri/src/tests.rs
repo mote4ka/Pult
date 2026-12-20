@@ -49,6 +49,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
     s.apply(
         2,
         Access {
+            blocked: vec![],
             project: project.clone(),
             restricted: true,
             allowed: vec!["codex".into()],
@@ -75,6 +76,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         .apply(
             5,
             Access {
+                blocked: vec![],
                 project: project.clone(),
                 restricted: true,
                 allowed: vec![],

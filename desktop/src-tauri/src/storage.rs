@@ -1,5 +1,5 @@
 use crate::domain::{
-    label, Change, Conversation, Failure, Profile, Project, Result, Snapshot, Turn,
+    label, Change, Conversation, Failure, Profile, Project, Result, Snapshot, Task, Turn,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
@@ -82,6 +82,14 @@ fn create_chat(db: &Connection, project: &str, id: &str) -> Result<()> {
     )?)
 }
 
+pub(crate) fn current_settings(db: &Connection, revision: i64) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT ?1 BETWEEN edited AND revision FROM workspace WHERE id=1",
+        [revision],
+        |row| row.get(0),
+    )?)
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
@@ -131,12 +139,26 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 params![id, label(&name)?],
             )?)?;
         }
+        Change::TaskCard { id, task } => {
+            if [&task.goal, &task.decisions, &task.next].iter().any(|v| v.encode_utf16().count() > 4000) {
+                return Err(Failure("Каждое поле карточки ограничено 4 000 знаками."));
+            }
+            require(db.execute("UPDATE chats SET goal=?2,decisions=?3,next_step=?4,
+              task_revision=(SELECT revision+1 FROM workspace) WHERE id=?1 AND archived=0",
+              params![id,task.goal,task.decisions,task.next])?)?;
+        }
+        Change::LinkRepository {project,folder,folder_id} => require(db.execute(
+            "UPDATE projects SET folder=?2,folder_id=?3,policy=(SELECT revision+1 FROM workspace) WHERE id=?1",
+            params![project,folder,folder_id])?)?,
+        Change::UnlinkRepository {project} => require(db.execute(
+            "UPDATE projects SET folder=NULL,folder_id=NULL,policy=(SELECT revision+1 FROM workspace) WHERE id=?1",
+            [project])?)?,
         Change::Note { project, text } => {
             if text.encode_utf16().count() > 12000 {
                 return Err(Failure("Заметка ограничена 12 000 знаками."));
             }
             require(db.execute(
-                "UPDATE projects SET note=?2 WHERE id=?1",
+                "UPDATE projects SET note=?2,policy=(SELECT revision+1 FROM workspace) WHERE id=?1",
                 params![project, text],
             )?)?;
         }
@@ -160,14 +182,22 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 "UPDATE profiles SET enabled=?2 WHERE id=?1 AND provider='codex'",
                 params![profile, enabled],
             )?)?;
+            db.execute(
+                "UPDATE projects SET policy=(SELECT revision+1 FROM workspace)",
+                [],
+            )?;
         }
         Change::Access {
             project,
             restricted,
-            allowed,
+            allowed, blocked,
         } => {
+            db.execute("DELETE FROM context_blocks WHERE project=?1", [&project])?;
+            for id in blocked {
+                db.execute("INSERT INTO context_blocks(project,profile) VALUES(?1,?2)",params![project,id])?;
+            }
             require(db.execute(
-                "UPDATE projects SET restricted=?2 WHERE id=?1",
+                "UPDATE projects SET restricted=?2, policy=(SELECT revision+1 FROM workspace) WHERE id=?1",
                 params![project, restricted],
             )?)?;
             db.execute("DELETE FROM access WHERE project=?1", [&project])?;
@@ -240,7 +270,7 @@ impl Store {
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2 | 3 => (),
+            2..=5 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Пульта.",
@@ -249,6 +279,12 @@ impl Store {
         };
         if version < 3 {
             tx.execute_batch(include_str!("../migrations/003_conversations.sql"))?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("../migrations/004_background.sql"))?;
+        }
+        if version < 5 {
+            tx.execute_batch(include_str!("../migrations/005_context.sql"))?;
         }
         tx.commit()?;
         Ok(db)
@@ -266,14 +302,14 @@ impl Store {
             crate::transfer::snapshot(&self.source, &mut db)?;
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.query_row("SELECT revision FROM workspace WHERE id=1", [], |r| {
-            r.get::<_, i64>(0)
-        })? != revision
-        {
+        if !current_settings(&tx, revision)? {
             return Err(Failure("Данные изменились в другом окне. Обновите список."));
         }
         edit(&tx, change)?;
-        tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
+        tx.execute(
+            "UPDATE workspace SET revision=revision+1,edited=revision+1 WHERE id=1",
+            [],
+        )?;
         let result = self.snapshot(&tx)?;
         tx.commit()?;
         Ok(result)
@@ -288,24 +324,30 @@ impl Store {
         let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
-            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],turns:r.get(5)?}))?
+        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
+            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],turns:r.get(7)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
             db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
+        let mut blocks =
+            db.prepare("SELECT profile FROM context_blocks WHERE project=?1 ORDER BY profile")?;
         for p in &mut projects {
+            p.blocked = blocks
+                .query_map([&p.id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             p.allowed = access
                 .query_map([&p.id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
         }
         let chats = db
             .prepare(
-                "SELECT id, project, title, pinned, archived, model, effort,
+                "SELECT id, project, title, pinned, archived, model, effort, goal, decisions, next_step,
                 (SELECT count(*) FROM turns WHERE chat=c.id) AS turns
              FROM chats c ORDER BY updated DESC, rowid DESC",
             )?
             .query_map([], |r| {
                 Ok(Conversation {
+                    task: Task{goal:r.get("goal")?, decisions:r.get("decisions")?, next:r.get("next_step")?},
                     id: r.get("id")?,
                     project: r.get("project")?,
                     title: r.get("title")?,
@@ -331,11 +373,15 @@ impl Store {
         let db = self.open()?;
         let turns = db
             .prepare(
-                "SELECT id, profile, text, context, answer, state, error, created, model, effort
-             FROM turns WHERE chat=?1 ORDER BY id",
+                "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
+                    t.model, t.effort, s.identity AS cursor
+             FROM turns t LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
+                AND s.identity=t.identity AND s.seen=t.id
+             WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
                 Ok(Turn {
+                    cursor: r.get("cursor")?,
                     id: r.get("id")?,
                     profile: r.get("profile")?,
                     text: r.get("text")?,

@@ -104,7 +104,6 @@ input[type=radio], input[type=checkbox] { margin: 0; padding: 0; width: 16px; he
 .actions { margin-top: 22px; }
 @media (max-width: 980px) {
   main { padding: 22px 20px; }
-  .grid-row { grid-template-columns: minmax(135px,1fr) 142px 117px 54px; gap: 9px; }
   .identity { gap: 5px; }
   .identity .avatar { width: 28px; height: 28px; border-radius: 8px; }
   .identity strong { font-size: 13px; }
@@ -141,7 +140,8 @@ main.chat-page { display: flex; flex-direction: column; padding: 0; overflow: hi
 .compose textarea { margin-top: 0; background: transparent; border: none; }
 .compose textarea:focus { outline: none; }
 .attachment textarea:focus { outline: 1px solid var(--mint); }
-@media (max-width: 1110px) {
+.pool-page { container-type: inline-size; }
+@container (max-width: 780px) {
   .grid-row { grid-template-columns: minmax(130px,1fr) 142px 117px 54px; gap: 8px; }
   .columns .limits { display: none; }
   .account .limits { grid-row: 2; grid-column: 1 / -1; }
@@ -348,4 +348,38 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
   .side-logo { padding-bottom: 6px; }
   .compose textarea { max-height: 18vh; }
   .model-list { max-height: 45vh; }
+}
+.sidebar-resize {
+  position: absolute; inset-block: 0; left: calc(var(--side-width) - 5px);
+  width: 10px; cursor: col-resize; touch-action: none; user-select: none; z-index: 8;
+}
+.sidebar-resize::after {
+  content: ''; position: absolute; inset: 0 4px; background: var(--mint); opacity: 0;
+  transition: opacity .16s ease;
+}
+.sidebar-resize:hover::after, .sidebar-resize:focus-visible::after { opacity: .46; }
+.sidebar-resize:active::after { opacity: .9; }
+.layout:has(.sidebar-resize:active) { cursor: col-resize; user-select: none; }
+.thread-dot { margin-left: auto; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--link); }
+.thread-dot.failed { background: var(--warning); }
+.thread-dot.running { width: 11px; height: 11px; background: transparent; border: 1.5px solid var(--mint); border-right-color: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .thread-dot.running { animation: pending-spin .9s linear infinite; }
+  .streaming .prose, .streaming .prose > * { animation: reply-in .2s ease-out both; }
+}
+@keyframes pending-spin { to { transform: rotate(360deg); } }
+@keyframes reply-in { from { opacity: .18; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.task-card textarea { min-height: 74px; max-height: 22vh; }
+.repository, .sharing { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--edge); }
+.repository .path { padding-block: 4px; color: var(--ink); font-size: 13px; }
+.repository small { display: block; margin-top: 4px; }
+.repository svg, .git-state svg { color: var(--mint); }
+.sharing legend { font-weight: 600; padding-right: 10px; }
+.git-state { display: flex; align-items: center; gap: 8px; margin-block: 12px; font-size: 13px; min-height: 34px; }
+.handoff .checklist { max-height: min(185px, 24vh); }
+.handoff textarea { max-height: 28vh; }
+@media (max-width: 930px) {
+  .topline .ml-auto { gap: 0; }
+  .topline .location { max-width: 30%; }
+  .topline .icon { width: 29px; }
 }

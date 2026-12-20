@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Profile, Project, Snapshot } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
 import type { Accounts, Status } from '../features/Usage'
-import { available, useWorkspace } from './workspace'
+import { available, publish, useWorkspace } from './workspace'
 
 export type Target = { id: string, identity: string }
 type Route = { current: Target, previous?: Target | undefined }
@@ -47,7 +47,7 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
       setRoutes(prev => ({ ...prev, [project.id]: { current: target,
         previous: current.id === target.id ? prev[project.id]?.previous : current } }))
       update(profile.id, status)
-      useWorkspace.setState({ data: snapshot })
+      publish(snapshot)
       return true
     } catch (e) {
       useWorkspace.setState({ error: describe(e) })

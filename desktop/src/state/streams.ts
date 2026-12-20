@@ -1,0 +1,134 @@
+import { useEffect } from 'react'
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { create } from 'zustand'
+import { describe, history, workspace } from '../ipc/workspace'
+import type { Conversation, Turn } from '../ipc/workspace'
+import { publish } from './workspace'
+
+interface Request {
+  chat: string, project: string, revision: number, profile: string, identity: string, version: string
+  generation: { model: string, effort: string | null }
+  text: string, context: string, fresh: boolean, approval: string | null
+}
+
+type Running = { operation: string, text: string, answer: string, rows: Turn[], profile: string }
+type Status = 'running' | 'unread' | 'failed'
+interface Streams {
+  jobs: Record<string, Running | undefined>
+  status: Record<string, Status | undefined>
+  errors: Record<string, string>
+  view?: { id: string, rows: Turn[] } | undefined
+}
+export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {} }))
+const empty: Turn[] = []
+
+// Only the visible conversation and in-flight requests retain a copy of the history.
+export function useConversation(chat: Conversation) {
+  const id = chat.id
+  const job = useStreams(s => s.jobs[id])
+  const error = useStreams(s => s.errors[id])
+  const rows = useStreams(s => s.view?.id === id ? s.view.rows : empty)
+  useEffect(() => {
+    useStreams.setState(s => ({
+      view: { id, rows: s.jobs[id]?.rows ?? [] },
+      status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
+    }))
+    return () => useStreams.setState({ view: undefined })
+  }, [id])
+  useEffect(() => {
+    if (job || rows.length === chat.turns) return
+    let cancelled = false
+    void history(id).then(result => {
+      if (!cancelled) useStreams.setState({ view: { id, rows: result } })
+    }).catch(e => {
+      if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
+    })
+    return () => { cancelled = true }
+  }, [id, chat.turns, !!job, rows.length])
+  return { job, rows: job?.rows ?? rows, error }
+}
+
+// Coalesce CLI bursts. Keep the delay bounded even when a whole answer arrives at once.
+function reveal(id: string, operation: string) {
+  let text = ''
+  let shown = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let done: (() => void) | undefined
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  function tick() {
+    timer = undefined
+    const state = useStreams.getState()
+    const job = state.jobs[id]
+    if (job?.operation !== operation) { done?.(); return }
+    const instant = reduced || document.hidden || state.view?.id !== id
+    const remaining = text.length - shown
+    shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
+    if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
+    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown) } } })
+    if (shown < text.length) timer = setTimeout(tick, 28)
+    else done?.()
+  }
+  return {
+    add(chunk: string) {
+      text += chunk
+      if (!timer) timer = setTimeout(tick, 16)
+    },
+    finish: (final?: string) => new Promise<void>(resolve => {
+      // Some providers deliver just a completed message, without any deltas.
+      if (final && !text) {
+        text = final
+        timer = setTimeout(tick, 0)
+      }
+      if (!timer) resolve()
+      else {
+        const deadline = setTimeout(() => {
+          clearTimeout(timer)
+          shown = text.length
+          tick()
+        }, 220)
+        done = () => { clearTimeout(deadline); resolve() }
+      }
+    }),
+  }
+}
+
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void) {
+  const { chat: id, text, profile } = request
+  if (useStreams.getState().jobs[id]) return
+  const operation = crypto.randomUUID()
+  useStreams.setState(s => ({
+    jobs: { ...s.jobs, [id]: { operation, rows, text, profile, answer: '' } },
+    status: { ...s.status, [id]: 'running' },
+    errors: { ...s.errors, [id]: '' },
+  }))
+  const buffer = reveal(id, operation)
+  let failure = ''
+  let result = rows
+  try {
+    const stream = new Channel<string>()
+    stream.onmessage = buffer.add
+    await invoke('send_message', { stream, request: { ...request, operation } })
+  } catch (e) {
+    failure = describe(e)
+  }
+  try {
+    const snapshot = await workspace()
+    publish(snapshot)
+    if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
+      result = await history(id)
+    } else if (failure) restore()
+  } catch (e) {
+    failure ||= describe(e)
+  }
+  await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : undefined)
+  useStreams.setState(s => {
+    const visible = s.view?.id === id
+    return {
+      jobs: { ...s.jobs, [id]: undefined },
+      view: visible ? { id, rows: result } : s.view,
+      errors: { ...s.errors, [id]: result.length > rows.length ? '' : failure },
+      status: { ...s.status, [id]: visible ? undefined : failure ? 'failed' : 'unread' },
+    }
+  })
+  refresh()
+}

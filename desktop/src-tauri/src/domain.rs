@@ -28,6 +28,9 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub note: String,
+    pub folder: Option<String>,
+    pub blocked: Vec<String>,
+    pub policy: i64,
     pub restricted: bool,
     pub pinned: Option<String>,
     pub allowed: Vec<String>,
@@ -47,6 +50,7 @@ pub struct Snapshot {
 
 #[derive(Serialize, Debug)]
 pub struct Conversation {
+    pub task: Task,
     pub id: String,
     pub project: String,
     pub title: String,
@@ -57,8 +61,17 @@ pub struct Conversation {
     pub effort: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    pub goal: String,
+    pub decisions: String,
+    pub next: String,
+}
+
 #[derive(Serialize)]
 pub struct Turn {
+    pub cursor: Option<String>,
     pub id: i64,
     pub profile: String,
     pub text: String,
@@ -101,6 +114,19 @@ pub enum Change {
         id: String,
         name: String,
     },
+    TaskCard {
+        id: String,
+        task: Task,
+    },
+    #[serde(skip)]
+    LinkRepository {
+        project: String,
+        folder: String,
+        folder_id: String,
+    },
+    UnlinkRepository {
+        project: String,
+    },
     Note {
         project: String,
         text: String,
@@ -121,6 +147,7 @@ pub enum Change {
         project: String,
         restricted: bool,
         allowed: Vec<String>,
+        blocked: Vec<String>,
     },
     Pin {
         project: String,

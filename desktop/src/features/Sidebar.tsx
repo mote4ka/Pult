@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Check, ChevronD
   Folder, FolderOpen, MessageSquare, Palette, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Users, X } from 'lucide-react'
 import mark from '../../mark.svg'
 import type { Conversation, Project, Snapshot } from '../ipc/workspace'
+import { useStreams } from '../state/streams'
 import { until, useWorkspace } from '../state/workspace'
 import type { Dialog } from './Dialogs'
 
@@ -32,6 +33,7 @@ export function Sidebar({ data, now, project, chat, pool, open, create, collapse
   const [menu, setMenu] = useState<{ chat: Conversation, top: number, left: number }>()
   const [palette, showPalette] = useState(false)
   const [expanded, expand] = useState<Record<string, boolean>>({})
+  const status = useStreams(s => s.status)
   const active = data.chats.filter(c => !c.archived)
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
@@ -62,12 +64,15 @@ export function Sidebar({ data, now, project, chat, pool, open, create, collapse
   function row(c: Conversation, nested = false) {
     const isCurrent = !pool && chat?.id === c.id &&
       (searching || (c.pinned ? !nested : nested === (expanded[c.project] ?? true)))
+    const state = status[c.id]
+    const hint = state === 'running' ? 'Готовится ответ' : state === 'failed' ? 'Ответ прерван' : 'Новый ответ'
     const name = titleOf(c)
     const group = data.projects.find(p => p.id === c.project)?.name ?? ''
     return <div key={c.id} className={`nav-row thread${isCurrent ? ' current' : ''}`}>
       <button className="plain entry" aria-current={isCurrent ? 'page' : undefined}
         onClick={() => go(c)} title={group + ' / ' + name}>
         {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
+        {state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>
       <button className="icon reveal" data-menu aria-label={'Действия с чатом ' + name}
         onClick={e => {
@@ -155,7 +160,7 @@ export function Sidebar({ data, now, project, chat, pool, open, create, collapse
       <button className="plain" onClick={() => { void save({ type: 'pinChat', id: menu.chat.id, pinned: !menu.chat.pinned }); setMenu(undefined) }}>
         {menu.chat.pinned ? <PinOff /> : <Pin />}{menu.chat.pinned ? 'Открепить' : 'Закрепить'}
       </button>
-      <button className="plain" onClick={() => { void save({ type: 'archiveChat', id: menu.chat.id, archived: true }); setMenu(undefined) }}><Archive />В архив</button>
+      <button className="plain" disabled={status[menu.chat.id] === 'running'} onClick={() => { void save({ type: 'archiveChat', id: menu.chat.id, archived: true }); setMenu(undefined) }}><Archive />В архив</button>
     </div>}
   </aside>
 }

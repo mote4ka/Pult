@@ -39,7 +39,7 @@ export const useWorkspace = create<Workspace>((set, get) => ({
   load: async () => {
     if (get().busy) return
     set({ busy: true, error: '' })
-    try { set({ data: await workspace() }) }
+    try { publish(await workspace()) }
     catch (e) { set({ error: describe(e) }) }
     finally { set({ busy: false }) }
   },
@@ -49,7 +49,7 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     set({ busy: true, error: '' })
     try {
       const next = await update(data.revision, change)
-      set({ data: next })
+      publish(next)
       if (change.type === 'createChat') {
         const created = next.chats.find(c => !data.chats.some(before => before.id === c.id))
         if (created) select(created.project, created.id)
@@ -69,3 +69,8 @@ export const useWorkspace = create<Workspace>((set, get) => ({
     } finally { set({ busy: false }) }
   },
 }))
+
+// A background completion may return a more recent snapshot while an edit is in progress.
+export function publish(next: Snapshot) {
+  useWorkspace.setState(s => !s.data || next.revision >= s.data.revision ? { data: next } : s)
+}
