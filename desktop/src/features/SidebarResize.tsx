@@ -5,6 +5,11 @@ const storage = 'sidebar-width'
 const max = () => Math.max(min, Math.min(520, window.innerWidth - 536))
 const clamp = (width: number) => Math.round(Math.max(min, Math.min(width, max())))
 
+function columnWidth(layout: HTMLElement) {
+  // A tiled panel also has margins inside its grid column.
+  return Math.round(parseFloat(getComputedStyle(layout).gridTemplateColumns)) || layout.querySelector('aside')!.offsetWidth
+}
+
 export function SidebarResize() {
   const grip = useRef<HTMLDivElement>(null)
   const drag = useRef<{ start: number, x: number } | null>(null)
@@ -18,7 +23,7 @@ export function SidebarResize() {
       layout.style.setProperty('--side-width', clamp(value) + 'px')
       if (save) localStorage.setItem(storage, String(clamp(value)))
     }
-    setWidth(layout.querySelector('aside')!.offsetWidth)
+    setWidth(columnWidth(layout))
   }
   useLayoutEffect(() => {
     const resize = () => {
@@ -35,7 +40,7 @@ export function SidebarResize() {
     onDoubleClick={() => change(null, true)}
     onPointerDown={e => {
       if (e.button !== 0 || !e.isPrimary) return
-      const start = e.currentTarget.parentElement!.querySelector('aside')!.offsetWidth
+      const start = columnWidth(e.currentTarget.parentElement!)
       drag.current = { start, x: e.clientX }
       e.currentTarget.setPointerCapture(e.pointerId)
     }}

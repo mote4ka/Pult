@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import Markdown from 'react-markdown'
+import { letterBlocks, Lettering } from './Lettering'
 import gfm from 'remark-gfm'
 import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
@@ -16,8 +17,9 @@ function CopyText({ value, label }: { value: string, label: string }) {
   }}>{status === 'Скопировано' ? <Check /> : <Copy />}</button>
 }
 
-export function Answer({ text }: { text: string }) {
-  return <div className="prose"><Markdown skipHtml remarkPlugins={[gfm]} components={{
+export function Answer({ text, animate = false }: { text: string, animate?: boolean }) {
+  return <div className="prose"><Lettering end={animate ? text.length : 0}><Markdown skipHtml remarkPlugins={[gfm]} components={{
+    ...(animate && letterBlocks),
     img: ({ alt }) => <span>{alt}</span>,
     a: ({ href, children }) => href && /^https?:\/\//i.test(href)
       ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
@@ -29,7 +31,7 @@ export function Answer({ text }: { text: string }) {
       return <div className="code-block"><div><span>{lang || 'Код'}</span>
         <CopyText value={raw} label="Копировать код" /></div><pre>{children}</pre></div>
     },
-  }}>{text}</Markdown></div>
+  }}>{text}</Markdown></Lettering></div>
 }
 
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {

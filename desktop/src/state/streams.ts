@@ -54,24 +54,24 @@ function reveal(id: string, operation: string) {
   let shown = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let done: (() => void) | undefined
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   function tick() {
     timer = undefined
     const state = useStreams.getState()
     const job = state.jobs[id]
     if (job?.operation !== operation) { done?.(); return }
-    const instant = reduced || document.hidden || state.view?.id !== id
+    const effect = document.documentElement.dataset.effect
+    const instant = effect === 'none' || document.hidden || state.view?.id !== id
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
     useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown) } } })
-    if (shown < text.length) timer = setTimeout(tick, 28)
+    if (shown < text.length) timer = setTimeout(tick, text.length > 4096 ? 65 : 28)
     else done?.()
   }
   return {
     add(chunk: string) {
       text += chunk
-      if (!timer) timer = setTimeout(tick, 16)
+      if (!timer) timer = setTimeout(tick, text.length > 4096 ? 65 : 16)
     },
     finish: (final?: string) => new Promise<void>(resolve => {
       // Some providers deliver just a completed message, without any deltas.

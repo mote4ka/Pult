@@ -21,7 +21,7 @@ describe('portable themes', () => {
       { width: '600' }, { size: 11 }, { radius: -1 }, { bubbleRadius: 37 }, { name: ' ' }]) {
       expect(() => parseTheme({ ...t, ...invalid })).toThrow()
     }
-    expect(() => importTheme(JSON.stringify({version: 2, theme: t}))).toThrow()
+    expect(() => importTheme(JSON.stringify({version: 3, theme: t}))).toThrow()
     expect(() => importTheme(' '.repeat(16385))).toThrow()
   })
   it('recovers old preferences, isolates damaged entries and prevents name collisions', () => {

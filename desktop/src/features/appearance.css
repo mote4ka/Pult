@@ -1,0 +1,92 @@
+.layout, .theme-sample { position: relative; isolation: isolate; }
+.theme-sample > .wallpaper { border-radius: inherit; }
+.wallpaper { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.wallpaper > * { width: 100%; height: 100%; object-fit: inherit; object-position: inherit; }
+.wallpaper-error { position: absolute; inset: 4px 4px auto auto; z-index: 4; background: var(--surface); padding: 6px; }
+
+[data-custom] .layout { font-family: var(--ui-font, inherit); }
+[data-custom] ::selection { background: var(--highlight); color: var(--on-highlight); }
+[data-custom] .feed article { padding-top: var(--spacing); }
+[data-custom] .prose, .sample-reply {
+  color: var(--reply-ink); line-height: var(--line-height); font-weight: var(--weight); letter-spacing: var(--tracking);
+}
+[data-custom] .prose :is(h1,h2,h3,h4,h5,h6) { color: var(--heading-ink); }
+[data-custom] .prose code { font-size: var(--code-size); letter-spacing: normal; }
+[data-custom] .code-block { background: var(--code-bg); color: var(--code-ink); border-color: var(--rule); border-radius: var(--panel-radius); }
+[data-custom] .code-block > div { color: var(--code-ink); }
+[data-custom] .feed .question, .sample-question {
+  background: color-mix(in srgb, var(--bubble) var(--bubble-opacity), transparent); color: var(--bubble-ink);
+}
+[data-custom] .layout > aside, .sample-side {
+  background: color-mix(in srgb, var(--side) var(--sidebar-opacity), transparent);
+  border-color: var(--rule);
+}
+[data-custom] .layout .chat .compose, .sample-field {
+  position: relative; isolation: isolate;
+  background: color-mix(in srgb, var(--field-bg) var(--field-opacity), transparent);
+}
+:is([data-frame=tiled],[data-frame=terminal]) .layout {
+  --gutter: min(var(--tile-gap), 1.65vw);
+  padding-block: var(--gutter);
+}
+:is([data-frame=tiled],[data-frame=terminal]) .layout > aside {
+  margin-left: var(--gutter); margin-right: calc(var(--gutter) / 2);
+}
+:is([data-frame=tiled],[data-frame=terminal]) .layout > main {
+  margin: 0 var(--gutter) 0 calc(var(--gutter) / 2);
+}
+:is([data-frame=tiled],[data-frame=terminal]) .layout.collapsed > main { margin-left: var(--gutter); }
+:is([data-frame=tiled],[data-frame=terminal]) .layout > :is(aside,main) {
+  border-radius: var(--panel-radius); border: 1px solid var(--rule);
+}
+[data-frame=tiled] .chat-page { background: color-mix(in srgb, var(--surface) 17%, transparent); }
+[data-wallpaper] .pool-page { background: color-mix(in srgb, var(--surface) 90%, transparent); }
+[data-frame=terminal] :is(button:not(.icon), .route select, .popup, .thread, .nav-row) { border-radius: 2px; }
+[data-frame=terminal] .route { border-bottom: 1px solid var(--rule); }
+[data-frame=terminal] .greeting h1::after {
+  content: ''; display: inline-block; height: .95em; width: .48em; background: var(--accent); margin-left: 9px;
+  vertical-align: -.1em;
+}
+[data-theme=omarchy] .greeting::before {
+  content: ''; display: block; width: min(60%, 285px); aspect-ratio: 38/9;
+  margin: 0 auto 30px; background: url('/wallpapers/pult.svg') center / contain no-repeat;
+}
+[data-theme=omarchy] .greeting h1 { font-size: 22px; color: var(--reply-ink); }
+[data-theme=omarchy] .greeting h1::after { display: none; }
+[data-frame=terminal] .side-heading { color: var(--mint); }
+[data-frame=terminal] .answer::before { content: '›'; color: var(--mint); float: left; margin-left: -16px; }
+[data-theme=lucid] .greeting h1 { font-size: clamp(26px, 3.2vw, 46px); font-weight: 680; letter-spacing: -.035em; }
+[data-theme=lucid] .layout :is(aside,main) { border-color: color-mix(in srgb, var(--rule) 50%, transparent); }
+
+[data-glass] .layout > aside, [data-glass] .sample-side { position: relative; isolation: isolate; }
+[data-glass] .layout > aside::before, [data-glass] .sample-side::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1; border-radius: inherit;
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+[data-glass] .chat .compose, [data-glass] .sample-field {
+  box-shadow: inset 0 1px 0 #ffffff35, inset 0 -1px 1px #ffffff18, 0 6px 16px #0001;
+}
+[data-glass] .compose::before, [data-glass] .sample-field::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -2; border-radius: inherit;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(135%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(135%);
+  background: linear-gradient(155deg, #fff1, transparent 40%, #fff1);
+}
+.glass-lens { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-effect=focus] .letter { animation: sharpen var(--effect-time) cubic-bezier(.16,.76,.24,1) both; }
+  [data-effect=glow] .letter { animation: illuminate var(--effect-time) ease-out both; }
+  [data-effect=type] .letter { animation: type-in var(--effect-time) steps(4, end) both; }
+  [data-effect=classic] :is(.streaming .prose, .sample-reply) { animation: reply-in var(--effect-time, .2s) ease-out both; }
+}
+@keyframes sharpen {
+  from { opacity: .25; color: transparent; text-shadow: 0 2px 6px var(--reply-ink); }
+  to { opacity: 1; text-shadow: 0 0 0 transparent; }
+}
+@keyframes illuminate {
+  from { color: var(--mint); text-shadow: 0 0 .45em var(--accent); }
+  to { text-shadow: 0 0 0 transparent; }
+}
+@keyframes type-in { from { opacity: .18; } to { opacity: 1; } }

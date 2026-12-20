@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
   Folder, FolderOpen, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { Popup } from './Popup'
-import mark from '../../mark.svg'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { emptyChat } from '../state/routing'
@@ -121,7 +120,10 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     </div>
   }
   return <aside inert={locked}>
-    <div className="side-logo"><img src={mark} width={26} height={26} alt="" />Пульт
+    <div className="side-logo"><svg className="brand-mark" aria-hidden="true" width="26" height="26" viewBox="0 0 32 32">
+      <rect x="1" y="1" width="30" height="30" rx="8" fill="var(--accent)" />
+      <path d="M7.5 22 12 10 M14 24 20 8 M21.5 21 25.5 11" stroke="var(--on-accent)" strokeWidth="2.7" strokeLinecap="round" />
+    </svg>Пульт
       <button className="icon ml-auto" aria-label="Скрыть панель" onClick={collapse}><PanelLeftClose /></button>
     </div>
     <div className="quick">

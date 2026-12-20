@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { ArrowDownToLine, ArrowUp, Pencil, Plus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
+import { Glass } from './Glass'
+import type { Themes } from '../state/themes'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
 import type { Conversation, Profile, Project } from '../ipc/workspace'
@@ -13,7 +15,7 @@ import { Handoff } from './Handoff'
 import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
-type Props = {
+type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,
@@ -27,7 +29,7 @@ function Waiting() {
   </div>
 }
 
-export function Chat({ target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ theme, glass, effect, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
@@ -163,7 +165,7 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
         {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
         {pending && <article aria-live="polite">
           <div className="question">{pending}</div>
-          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">{answer ? <Answer text={answer} /> : <Waiting />}</div>
+          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">{answer ? <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} /> : <Waiting />}</div>
         </article>}
       </div>
     </section> : <div className="greeting">
@@ -173,6 +175,7 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
       {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
       {account?.ready && !selection.allowed && <p className="warning">Этот вариант недоступен. Выберите модель и уровень рассуждения.</p>}
       <div className="compose">
+        {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
           <div className="flex items-center justify-between">
             <small>Вложение для {account && recipient(account)}</small>

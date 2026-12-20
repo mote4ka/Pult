@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000">
+  <defs>
+    <linearGradient id="metal" x2="0.8" y2="1">
+      <stop stop-color="#17181a"/><stop offset=".44" stop-color="#383a40"/><stop offset="1" stop-color="#101012"/>
+    </linearGradient>
+    <pattern id="mesh" patternTransform="rotate(-39)" width="720" height="560" patternUnits="userSpaceOnUse">
+      <rect width="720" height="560" fill="url(#metal)"/>
+      <g fill="#090a0d" stroke="#484a4e" stroke-width="5">
+        <rect x="34" y="34" width="652" height="176" rx="88"/>
+        <rect x="34" y="276" width="176" height="248" rx="88"/>
+        <rect x="276" y="276" width="410" height="248" rx="112"/>
+      </g>
+    </pattern>
+    <linearGradient id="shine"><stop stop-color="#060609"/><stop offset=".55" stop-color="#242528"/><stop offset="1" stop-color="#151518"/></linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#mesh)"/>
+  <g transform="rotate(42 800 500)" fill="none" stroke="url(#shine)" stroke-width="98">
+    <rect x="60" y="-540" width="550" height="2070" rx="232"/>
+    <rect x="920" y="-400" width="320" height="1200" rx="160"/>
+  </g>
+</svg>

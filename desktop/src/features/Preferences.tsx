@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Backups } from './Backups'
 import { Bell, Database, Palette, Settings2, X } from 'lucide-react'
-import { Customization } from './Customization'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
 import type { Accounts, Status } from './Usage'
 import { QuotaJournal } from './quotaJournal'
+
+const Customization = lazy(() => import('./Customization').then(module => ({ default: module.Customization })))
 
 const defaults = { masked: false, warning: true, critical: true, recovery: true, subscription: true }
 type Settings = typeof defaults
@@ -105,8 +106,8 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
             </dl>
             {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Пульт в фоне. Закрытие окна завершает работу приложения.</p>}
           </>}
-          {section === 'Кастомизация' && <Customization themes={themes} editing={editing} edit={setEditing}
-            pending={pending} setPending={setPending} />}
+          {section === 'Кастомизация' && <Suspense fallback={<p role="status">Загрузка тем…</p>}><Customization themes={themes} editing={editing} edit={setEditing}
+            pending={pending} setPending={setPending} /></Suspense>}
           {section === 'Уведомления' && <>
             <h4>Лимиты аккаунтов</h4>
             {option('warning','Осталось 20% лимита')}

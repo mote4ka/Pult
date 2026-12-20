@@ -77,7 +77,7 @@ describe('Workspace', () => {
     await user.click(await screen.findByLabelText('Настройки'))
     await user.click(screen.getByText('Кастомизация'))
     for (const [label, id] of [['Codex', 'codex'], ['Claude Code', 'claude']] as const) {
-      await user.click(screen.getByRole('button', { name: label }))
+      await user.click(await screen.findByRole('button', { name: label }))
       expect(document.documentElement.dataset.theme).toBe(id)
       expect(localStorage.getItem('theme')).toBe(id)
     }

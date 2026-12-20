@@ -176,9 +176,9 @@ dialog input, dialog select, dialog textarea, .checklist, .usage code, .note p {
 .layout.collapsed { grid-template-columns: minmax(0,1fr); }
 aside { min-width: 0; background: var(--side); padding: 9px 10px 10px; }
 .side-logo { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 650; letter-spacing: -.5px; padding: 0 3px 14px 8px; }
-[data-theme=codex] .side-logo img { display: none; }
+[data-theme=codex] .side-logo .brand-mark { display: none; }
 [data-theme=claude] .side-logo { font: 600 21px/1.25 Georgia, serif; }
-[data-theme=claude] .side-logo img { display: none; }
+[data-theme=claude] .side-logo .brand-mark { display: none; }
 [data-theme=claude] .side-logo .icon { order: -1; margin: 0 2px 0 -7px; }
 [data-theme=claude] .quick .plain:first-child svg { color: var(--accent); }
 aside button.plain, .popup .plain { margin: 0; gap: 10px; color: var(--dim); height: 35px; padding: 0 10px; font-size: 14px; font-weight: 450; }
@@ -359,7 +359,6 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
 .thread-dot.running { width: 11px; height: 11px; background: transparent; border: 1.5px solid var(--mint); border-right-color: transparent; }
 @media (prefers-reduced-motion: no-preference) {
   .thread-dot.running { animation: pending-spin .9s linear infinite; }
-  .streaming .prose, .streaming .prose > * { animation: reply-in .2s ease-out both; }
 }
 @keyframes pending-spin { to { transform: rotate(360deg); } }
 @keyframes reply-in { from { opacity: .18; transform: translateY(3px); } to { opacity: 1; transform: none; } }

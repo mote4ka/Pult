@@ -2,26 +2,43 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { colors, exportTheme, fonts, foreground, hex, importTheme, parseTheme, presets, uniqueName } from '../state/themes'
+import { Glass } from './Glass'
+import { Letters } from './Lettering'
+import { Wallpaper } from './Wallpaper'
+import { tabs, ThemeControls } from './ThemeControls'
+import type { Tab } from './ThemeControls'
+import { discardMedia, inspectMedia, storeMedia } from '../state/themeMedia'
+import { defaults, wallpaperUrl } from '../state/appearance'
 import type { Color, SavedTheme, Theme, Themes } from '../state/themes'
 
 function Thumbnail({ theme: t }: { theme: Theme }) {
-  return <span aria-hidden="true" className="theme-thumb" style={{ background: t.surface, color: foreground(t.surface) }}>
+  const a = { ...defaults, ...t.look }
+  const image = wallpaperUrl(a.wallpaper)
+  const tint = t.surface + Math.round(a.veil * 2.55).toString(16).padStart(2, '0')
+  return <span aria-hidden="true" className="theme-thumb" style={{
+    background: image ? `linear-gradient(${tint}, ${tint}), url(${image}) center / cover` : t.surface,
+    color: foreground(t.surface), borderRadius: a.edge,
+  }}>
     <span style={{ background: t.side, color: foreground(t.side) }}><i /><i /><i /><i /></span>
-    <span><b style={{ background: t.bubble }} /><i /><i />
-      <span style={{ background: t.editor }}><b style={{ background: t.accent }} /></span>
+    <span><b style={{ background: t.bubble, borderRadius: t.bubbleRadius / 3 }} /><i /><i />
+      <span style={{ background: t.editor, borderRadius: t.radius / 3 }}><b style={{ background: t.accent }} /></span>
     </span>
   </span>
 }
 
-function ThemeSample({ theme: t }: { theme: Theme }) {
+function ThemeSample({ theme: t, themes, run }: { theme: SavedTheme, themes: Themes, run: number }) {
   return <div className="theme-sample" aria-hidden="true" style={{ background: t.surface, color: foreground(t.surface) }}>
-    <div style={{ background: t.side, color: foreground(t.side) }}>
+    <Wallpaper theme={t} motion={themes.motion} />
+    <div className="sample-side" style={{ color: foreground(t.side) }}>
       <span style={{ background: t.accent }} /><i /><i /><i />
     </div>
     <div style={{ fontSize: t.size, fontFamily: fonts[t.font].family, width: (54 + (t.width - 600) / 15) + '%' }}>
-      <span style={{ background: t.bubble, color: foreground(t.bubble), borderRadius: t.bubbleRadius }}>Что дальше?</span>
-      <span>Продолжим работу.</span>
-      <div style={{ background: t.editor, borderRadius: t.radius, color: foreground(t.editor) }}>
+      <span className="sample-question" style={{ borderRadius: t.bubbleRadius }}>Что дальше?</span>
+      <span className="sample-reply" key={themes.effect + run}>
+        {themes.effect !== 'none' && themes.effect !== 'classic' ? <Letters text="Продолжим работу." preview /> : 'Продолжим работу.'}
+      </span>
+      <div className="sample-field" style={{ borderRadius: t.radius, color: foreground(t.editor) }}>
+        {themes.glass && <Glass theme={t} placement="sample" />}
         <Plus /><span style={{ background: t.accent, color: foreground(t.accent) }}><ArrowUp /></span>
       </div>
     </div>
@@ -50,8 +67,9 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     if (!editing && returning.current) {
       create.current?.focus({ preventScroll: true })
       returning.current = false
+      setDraft(active)
     }
-  }, [editing])
+  }, [editing, active])
 
   function clear() { setError(''); setNotice(''); setRemove('') }
   function change(t: SavedTheme) { setDraft(t); setPreview(t); clear() }
@@ -76,7 +94,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     setPending(true)
     try {
       const saved = await invoke<boolean>('export_theme', { json: exportTheme(t) })
-      if (saved) setNotice('Тема сохранена в файл.')
+      if (saved) setNotice(t.media ? 'Тема сохранена без локального фона.' : 'Тема сохранена в файл.')
     } catch (e) { setError(typeof e === 'string' ? e : 'Не удалось сохранить файл темы.') }
     finally { setPending(false) }
   }
@@ -91,17 +109,42 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     finally { setPending(false) }
   }
 
+  async function save() {
+    setPending(true)
+    let added: string | undefined
+    try {
+      const theme = parseTheme(draft)
+      if (draft.file) added = await storeMedia(draft.file)
+      const saved = { ...theme, id: draft.id, media: added ?? draft.media }
+      commit({ active: saved.id, custom: isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t) })
+      clear()
+      edit(false)
+    } catch (e) {
+      if (added) discardMedia(added)
+      setError((e as Error).message)
+    } finally { setPending(false) }
+  }
+  async function pick(file: File) {
+    clear()
+    setPending(true)
+    try {
+      await inspectMedia(file)
+      change({ ...draft, file, media: undefined })
+    } catch (e) { setError((e as Error).message) }
+    finally { setPending(false) }
+  }
+
   if (editing) return <ThemeEditor value={draft} change={change} isNew={isNew} duplicate={duplicate} error={error}
-    cancel={() => { clear(); setPreview(null); edit(false) }}
-    save={() => {
-      try {
-        const saved = { ...parseTheme(draft), id: draft.id }
-        apply(saved.id, isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t))
-      } catch (e) { setError((e as Error).message) }
-    }} />
+    themes={themes} pending={pending} pick={pick} save={save}
+    cancel={() => { clear(); setPreview(null); edit(false) }} />
 
   return <>
-    <h4>Оформление</h4>
+    <div className="theme-bar"><h4>Оформление</h4>
+      <label className="check" title="Остановить анимацию фона и отключить шейдер и эффекты букв">
+        <input type="checkbox" checked={themes.eco} onChange={e => themes.economy(e.target.checked)} />Экономный режим
+      </label>
+    </div>
+    {themes.eco && <p>Фон остановлен, стекло и анимация текста выключены.</p>}
     <div className="theme-presets" role="group" aria-label="Встроенные темы">
       {presets.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
         onClick={() => apply(t.id)}>
@@ -119,7 +162,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       <button className="plain" disabled={pending} onClick={() => picker.current?.click()}><Upload />Импорт</button>
       <button ref={create} disabled={pending} onClick={() => begin({ ...active, name: 'Моя тема' })}><Plus />Создать тему</button>
     </div>
-    {!library.custom.length && <p className="theme-intro">За основу возьмём текущую тему «{active.name}». Можно изменить цвета, шрифт и размеры чата.</p>}
+    {!library.custom.length && <p className="theme-intro">За основу возьмём текущую тему «{active.name}». Настройте фон, стекло и появление ответов.</p>}
     {library.custom.map(t => <div key={t.id} className="theme-row">
       {remove === t.id ? <>
         <span className="min-w-0">Удалить «{t.name}»?</span>
@@ -140,12 +183,14 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   </>
 }
 
-function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save }: {
+function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, themes, pending, pick }: {
+  themes: Themes, pending: boolean, pick: (file: File) => void,
   value: SavedTheme, change: (t: SavedTheme) => void, isNew: boolean, duplicate: boolean,
   error: string, cancel: () => void, save: () => void,
 }) {
   const [raw, setRaw] = useState<Partial<Record<Color, string>>>({})
-  const [dimensions, showDimensions] = useState(false)
+  const [tab, select] = useState<Tab>('Цвета')
+  const [run, replay] = useState(0)
   const name = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     name.current?.focus({ preventScroll: true })
@@ -165,9 +210,9 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save }: {
   const message = error || (duplicate ? 'Это название уже занято.' : invalid ? 'Введите HEX-код цвета, например #70dfaf.' : '')
   return <form className="theme-editor" onSubmit={e => {
     e.preventDefault()
-    if (!invalid && !duplicate && value.name.trim()) save()
+    if (!pending && !invalid && !duplicate && value.name.trim()) save()
   }}>
-    <div className="editor-body">
+    <fieldset disabled={pending} className="editor-body">
       <div className="theme-identity">
         <label>Название темы
           <input ref={name} required maxLength={40} value={value.name} onChange={e => change({ ...value, name: e.target.value })} />
@@ -178,15 +223,15 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save }: {
           </select>
         </label>
       </div>
-      <ThemeSample theme={value} />
+      <ThemeSample theme={value} themes={themes} run={run} />
       <div className="palette-title">
         <div role="group" aria-label="Параметры темы">
-          <button type="button" aria-pressed={!dimensions} onClick={() => showDimensions(false)}>Цвета</button>
-          <button type="button" aria-pressed={dimensions} disabled={invalid} onClick={() => showDimensions(true)}>Текст и размеры</button>
+          {tabs.map(t => <button key={t} type="button" aria-pressed={tab === t} disabled={invalid && tab !== t}
+            onClick={() => select(t)}>{t}</button>)}
         </div>
-        <button type="button" className="plain" title="Вернуть цвета, шрифт и размеры исходной темы" onClick={() => reset(presets.find(t => t.id === value.base)!)}>
-          <RotateCcw />Сбросить</button></div>
-      {!dimensions ? <div className="theme-colors">
+        <button type="button" className="plain" title="Вернуть параметры исходной темы" aria-label="Сбросить" onClick={() => reset(presets.find(t => t.id === value.base)!)}>
+          <RotateCcw /></button></div>
+      {tab === 'Цвета' && <div className="theme-colors">
         {(Object.keys(colors) as Color[]).map(k => <div className="color-control" key={k}>
           <label htmlFor={'hex-' + k}>{colors[k]}</label>
           <div><input type="color" aria-label={'Выбрать цвет • ' + colors[k]} value={value[k]}
@@ -195,7 +240,8 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save }: {
             value={raw[k] ?? value[k]} aria-invalid={raw[k] !== undefined && !/^#?[\da-f]{6}$/i.test(raw[k]!)}
             onChange={e => updateColor(k, e.target.value)} /></div>
         </div>)}
-      </div> : <div className="theme-dimensions">
+      </div>}
+      {tab === 'Текст и размеры' && <div className="theme-dimensions">
         <label className="font-control">Шрифт чата
           <select value={value.font} onChange={e => change({ ...value, font: e.target.value as Theme['font'] })}>
             {Object.entries(fonts).map(([id,f]) => <option key={id} value={id}>{f.name}</option>)}
@@ -208,11 +254,13 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save }: {
               onChange={e => change({ ...value, [k]: e.target.valueAsNumber })} /><span>{value[k]} px</span>
           </label>)}
       </div>}
-    </div>
+      <ThemeControls value={value} change={change} tab={tab} pick={pick} motion={themes.motion}
+        eco={themes.eco} replay={() => replay(n => n + 1)} />
+    </fieldset>
     <div className="prefs-footer">
       {message && <small className="warning" role="alert">{message}</small>}
-      <button type="button" className="plain" onClick={cancel}>Отмена</button>
-      <button className="primary" type="submit" disabled={!value.name.trim() || duplicate || invalid}>{isNew ? 'Сохранить тему' : 'Сохранить'}</button>
+      <button type="button" className="plain" disabled={pending} onClick={cancel}>Отмена</button>
+      <button className="primary" type="submit" disabled={pending || !value.name.trim() || duplicate || invalid}>{isNew ? 'Сохранить тему' : 'Сохранить'}</button>
     </div>
   </form>
 }
