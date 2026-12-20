@@ -18,7 +18,7 @@ case "$GITHUB_REF" in
   refs/heads/main)
     tag="v$version-beta.$GITHUB_RUN_NUMBER"
     title="Пульт $version · Beta $GITHUB_RUN_NUMBER"
-    options=(--target "$GITHUB_SHA" --prerelease --latest=false)
+    options=(--target "$GITHUB_SHA" --latest)
     ;;
   refs/tags/v*)
     tag="$GITHUB_REF_NAME"
@@ -33,29 +33,67 @@ esac
 
 sha256sum "${assets[@]}" > SHA256SUMS
 assets+=(SHA256SUMS)
-if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-  cat > beta.md <<EOF
-Бета-версия для Windows и Fedora Linux. Для настройки чата откройте «Аккаунты» → «Как подключить». Мастер поможет установить Codex CLI и войти через ChatGPT.
+repo="https://github.com/$GITHUB_REPOSITORY"
+download="$repo/releases/download/$tag"
+icon="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/src-tauri/icons/32x32.png"
+highlights="../desktop/releases/$version.md"
+rpm="${rpm_files[0]}"
 
-| Система | Файл |
-| --- | --- |
-| Windows x64 | \`Pult.exe\` |
-| Fedora 44 x86_64 | \`${rpm_files[0]}\` |
+# Keep links pinned to this release even after a newer beta becomes Latest.
+size() {
+  LC_ALL=C awk -v bytes="$(wc -c < "$1")" 'BEGIN { printf "%.1f", bytes / 1048576 }' | tr . ,
+}
 
-В Fedora откройте терминал в каталоге загрузки и выполните \`sudo dnf install ./${rpm_files[0]}\`.
-В файле \`SHA256SUMS\` указаны контрольные суммы обеих сборок.
+{
+  if [[ -s "$highlights" ]]; then
+    echo "## <img src=\"$icon\" width=\"24\" height=\"24\" alt=\"\"> Что нового в $version"
+    echo
+    cat "$highlights"
+    echo
+  fi
+  cat <<EOF
+## Скачать
 
-[Инструкция](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/desktop/README.md) · [Коммит ${GITHUB_SHA:0:7}](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)
+| Платформа | Файл | Размер |
+| :--- | :--- | ---: |
+| Windows x64 | **[Скачать EXE]($download/Pult.exe)** | $(size Pult.exe) МиБ |
+| Fedora 44 x86_64 | **[Скачать RPM]($download/$rpm)** | $(size "$rpm") МиБ |
 EOF
-  options+=(--notes-file beta.md)
-fi
+  if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+    echo "| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |"
+  fi
+  cat <<EOF
 
-# A rerun must never replace a beta that people have already downloaded.
-if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 && "$GITHUB_REF" == refs/heads/main ]] &&
-   gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish \
-     --jq 'select(.isPrerelease and (.isDraft | not)) | .targetCommitish' | grep -Fxq "$GITHUB_SHA"; then
-  echo "Beta $tag already published for $GITHUB_SHA"
-  exit 0
+**Первый запуск.** Откройте **Аккаунты → Как подключить**. Мастер поможет установить Codex CLI и войти через ChatGPT.
+
+<details>
+<summary>Установка на Fedora</summary>
+
+В папке с загруженным пакетом выполните
+
+\`\`\`bash
+sudo dnf install ./$rpm
+\`\`\`
+
+</details>
+
+[Контрольные суммы SHA-256]($download/SHA256SUMS) · [Руководство]($repo/blob/$GITHUB_SHA/desktop/README.md) · [Сборка №$GITHUB_RUN_NUMBER]($repo/actions/runs/$GITHUB_RUN_ID) · [Коммит ${GITHUB_SHA:0:7}]($repo/commit/$GITHUB_SHA)
+EOF
+} > release.md
+options+=(--notes-file release.md)
+
+# A retry must not replace published assets or promote an old commit over a newer build.
+if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 && "$GITHUB_REF" == refs/heads/main ]]; then
+  if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish \
+      --jq 'select(.isDraft | not) | .targetCommitish' | grep -Fxq "$GITHUB_SHA"; then
+    echo "Beta $tag already published for $GITHUB_SHA"
+    exit 0
+  fi
+  head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+  if [[ "$GITHUB_SHA" != "$head_sha" ]]; then
+    echo "Skipping an outdated retry for $GITHUB_SHA"
+    exit 0
+  fi
 fi
 gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" \
   "${options[@]}" "${assets[@]}"
