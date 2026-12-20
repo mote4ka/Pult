@@ -1,8 +1,8 @@
 import { statusText, tr } from '../i18n'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, ChevronDown, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { accentPresets, colors, exportTheme, familyOf, fonts, foreground, hex, importTheme, mainPresets, parseTheme, presets, resolveTheme, uniqueName } from '../state/themes'
+import { accentPresets, colors, exportTheme, families, familyOf, fonts, foreground, hex, importTheme, mainPresets, parseTheme, resolveTheme, uniqueName } from '../state/themes'
 import { Glass } from './Glass'
 import { Letters } from './Lettering'
 import { Wallpaper } from './Wallpaper'
@@ -59,7 +59,7 @@ function Thumbnail({ theme: t }: { theme: Theme }) {
   const tint = t.surface + Math.round(a.veil * 2.55).toString(16).padStart(2, '0')
   return <span aria-hidden="true" className="theme-thumb" style={{
     background: image ? `linear-gradient(${tint}, ${tint}), url("${image}") center / cover` : t.surface,
-    color: foreground(t.surface), borderRadius: a.edge,
+    color: foreground(t.surface), borderRadius: Math.min(a.edge, 12),
   }}>
     <span style={{ background: t.side, color: foreground(t.side) }}><i /><i /><i /><i /></span>
     <span><b style={{ background: t.bubble, borderRadius: t.bubbleRadius / 3 }} /><i /><i />
@@ -108,7 +108,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   const [folded, setFolded] = useState(false)
   const background = preset && library.backgrounds?.[preset.id]
   const linked = background?.linked ?? true
-  const all = [...presets, ...library.custom]
+  const all = [...mainPresets, ...library.custom]
   const duplicate = draft.name.trim() !== savedTheme?.name &&
     all.some(t => t.id !== draft.id && t.name.toLowerCase() === draft.name.trim().toLowerCase())
 
@@ -209,26 +209,29 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     {themes.eco ? <p>{tr("Power saver pauses the background and snow, and turns off glass and text effects.")}</p> :
       themes.winter && !themes.motion && <p>{tr("Snow is paused because your device limits motion.")}</p>}
     <div className="theme-presets" role="group" aria-label={tr("Built-in themes")}>
-      {mainPresets.map(t => {
-        const group = familyOf(t.id)
-        const selected = group ? group === family : active.id === t.id
-        const id = group ? library.variants?.[group.id] ?? t.id : t.id
-        return <button key={t.id} disabled={pending} aria-pressed={selected}
-          aria-expanded={group && selected && !folded} aria-controls={group && selected && !folded ? 'theme-variants' : undefined}
-          onClick={() => group && selected ? setFolded(!folded) : choose(id)}>
-          <Thumbnail theme={resolveTheme(library, id)} />
-          <span>{t.name}{group ? <ChevronDown /> : selected && <Check />}</span>
-        </button>
+      {families.map((group, index) => {
+        const selected = group === family
+        const id = library.variants?.[group.id] ?? group.id
+        const rowEnd = index % 3 === 2
+        return <Fragment key={group.id}>
+          <button disabled={pending} aria-pressed={selected} aria-expanded={selected && !folded}
+            aria-controls={selected && !folded ? 'theme-variants' : undefined}
+            onClick={() => selected ? setFolded(!folded) : choose(id)}>
+            <Thumbnail theme={resolveTheme(library, id)} />
+            <span>{group.parent.name}<ChevronDown /></span>
+          </button>
+          {rowEnd && family && !folded && families.slice(index - 2, index + 1).includes(family) &&
+            <div className="theme-presets theme-variants" id="theme-variants" role="group"
+              aria-label={tr("{0} variants", family.parent.name)}>
+              {family.options.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
+                onClick={() => choose(t.id)}>
+                <Thumbnail theme={resolveTheme(library, t.id)} />
+                <span>{t.id === family.id ? tr(family.original) : t.name}{t.id === active.id && <Check />}</span>
+              </button>)}
+            </div>}
+        </Fragment>
       })}
     </div>
-    {family && !folded && <div className="theme-presets theme-variants" id="theme-variants" role="group"
-      aria-label={tr("{0} variants", family.options[0]!.name)}>
-      {family.options.map(t => <button key={t.id} disabled={pending} aria-pressed={t.id === active.id}
-        onClick={() => choose(t.id)}>
-        <Thumbnail theme={resolveTheme(library, t.id)} />
-        <span>{t.id === family.id ? tr(family.original) : t.name}{t.id === active.id && <Check />}</span>
-      </button>)}
-    </div>}
     {preset && <fieldset className="preset-colors" key={preset.id} disabled={pending}>
       <PresetColor name="accent" value={active.accent} original={preset.accent}
         change={accent => apply({ accents: { ...library.accents, [preset.id]: accent === preset.accent ? undefined : accent } })} />
@@ -305,7 +308,11 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
         </label>
         <label>{tr("Base theme")}
           <select value={value.base} onChange={e => reset(e.target.value)}>
-            {presets.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}
+            {families.map(group => <optgroup label={group.parent.name} key={group.id}>
+              {group.options.map(t => <option value={t.id} key={t.id}>
+                {group.parent.name} · {group.id === t.id ? tr(group.original) : t.name}
+              </option>)}
+            </optgroup>)}
           </select>
         </label>
       </div>

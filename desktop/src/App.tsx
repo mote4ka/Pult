@@ -49,15 +49,15 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   ])}>
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
-      <div className="min-w-0"><strong title={p.name} className="block truncate">{p.name}</strong>
-        <small className="block truncate">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small></div>
+      <div className="min-w-0 flex-1"><strong className="block">{p.name}</strong>
+        <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small></div>
       <button className="icon edit" title={tr("Rename")} aria-label={tr("Rename ") + p.name}
         onClick={() => open({ kind: 'renameProfile', profile: p })}><Pencil /></button>
     </div>
     <div className="limits">{!p.enabled ? <small>{tr("Disabled")}</small> :
       signingIn || status?.missingCli || status?.login ?
         <button className="setup-link" onClick={connect}>{signingIn ? tr("Continue sign-in") : status?.missingCli ? tr("Install Codex CLI") : tr("Sign in with ChatGPT")}</button>
-        : <Usage status={status} />}</div>
+        : <Usage status={status} now={now.getTime() / 1000} />}</div>
     <button className="plain cell date" aria-label={tr("Subscription ") + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
       {p.eventDate ? <span><span className="block">{eventLabel(p)} · {until(p.eventDate, now).toLowerCase()}</span>
         <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />{tr("Add date")}</>}

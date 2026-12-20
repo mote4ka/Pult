@@ -80,7 +80,9 @@ In the project note, connect a local Git repository root to check the working tr
 
 ## Appearance
 
-Open **Settings → Customization**. Select **Omarchy**, **Lucid** or **Text** to see four variants. You’ll find **Graphite**, **Sand** and **Harbor** under **Omarchy**. Each variant remembers its colors. Turn off **Match accent** to pick a separate background color.
+Open **Settings → Customization**. Each of the nine themes has four variants. Select a theme to see its variants just below that row. **Omarchy** starts in black and white. Choose **Classic** for the original green pixels.
+
+Standard, Codex and Claude Code use preset colors. In the other six themes, you can change the accent for each variant. Turn off **Match accent** to pick a separate background color.
 
 Turn on **Winter mode** for falling snow. Move the pointer through the flakes to scatter them. Power saver and your device’s reduced motion setting both pause the snow.
 

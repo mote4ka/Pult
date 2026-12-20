@@ -12,9 +12,8 @@ export const fonts = {
   serif: { name: "Serif", family: 'Georgia, "Times New Roman", serif' },
   mono: { name: "Monospace", family: 'Consolas, Menlo, monospace' },
 } as const
-type Family = 'omarchy' | 'lucid' | 'text'
-export type Base = 'standard' | 'codex' | 'claude' | Family | 'graphite' | 'sand' | 'harbor' |
-  'lucid-lagoon' | 'lucid-dusk' | 'lucid-frost' | 'text-mint' | 'text-violet' | 'text-ivory'
+type Family = 'standard' | 'codex' | 'claude' | 'omarchy' | 'lucid' | 'text' | 'graphite' | 'sand' | 'harbor'
+export type Base = Family | `${Family}-${string}`
 export type Color = keyof typeof colors
 export type Theme = Record<Color, string> & {
   look?: Partial<Appearance>, name: string, base: Base, font: keyof typeof fonts, size: number, width: number, radius: number, bubbleRadius: number,
@@ -27,17 +26,17 @@ export type Library = {
   variants?: Partial<Record<Family, Base>>,
 }
 
-export const mainPresets: Preset[] = [
+export const mainPresets: (Preset & { id: Family })[] = [
   { id: 'standard', get name() { return tr("Standard") }, base: 'standard', surface: '#18191b', side: '#111214', editor: '#25272a',
     bubble: '#2c3033', accent: '#70dfaf', font: 'system', size: 15, width: 780, radius: 26, bubbleRadius: 21 },
   { id: 'codex', name: 'Codex', base: 'codex', surface: '#181819', side: '#161617', editor: '#343435',
     bubble: '#303031', accent: '#ffffff', font: 'system', size: 14, width: 810, radius: 22, bubbleRadius: 15 },
   { id: 'claude', name: 'Claude Code', base: 'claude', surface: '#262624', side: '#222220', editor: '#30302e',
     bubble: '#191918', accent: '#d97757', font: 'serif', size: 17, width: 758, radius: 18, bubbleRadius: 13 },
-  { id: 'omarchy', name: 'Omarchy', base: 'omarchy', surface: '#0e0e14', side: '#121219', editor: '#1e2030',
-    bubble: '#252839', accent: '#a3cf71', font: 'mono', size: 16, width: 820, radius: 2, bubbleRadius: 2,
-    look: { wallpaper: 'pixels', uiFont: 'mono', veil: 10, reply: '#c4cce9', heading: '#a3cf71',
-      frame: 'terminal', fieldOpacity: 70, sidebarOpacity: 86, edge: 2, effect: 'type', rule: '#404932', codeBg: '#161820' } },
+  { id: 'omarchy', name: 'Omarchy', base: 'omarchy', surface: '#070707', side: '#101010', editor: '#171717',
+    bubble: '#252525', accent: '#ffffff', font: 'mono', size: 16, width: 820, radius: 2, bubbleRadius: 2,
+    look: { wallpaper: 'dither', uiFont: 'mono', veil: 0, reply: '#e8e8e8', heading: '#ffffff',
+      frame: 'terminal', fieldOpacity: 82, sidebarOpacity: 86, edge: 2, effect: 'type', rule: '#393939', codeBg: '#141414' } },
   { id: 'lucid', name: 'Lucid', base: 'lucid', surface: '#101611', side: '#141916', editor: '#212924',
     bubble: '#394635', accent: '#bcf9b9', font: 'system', size: 20, width: 760, radius: 26, bubbleRadius: 18,
     look: { wallpaper: 'grove', veil: 48, shader: 'glass', effect: 'focus', weight: 650, tracking: -2,
@@ -46,10 +45,6 @@ export const mainPresets: Preset[] = [
     bubble: '#262638', accent: '#ffcb77', font: 'mono', size: 15, width: 860, radius: 0, bubbleRadius: 0,
     look: { uiFont: 'mono', frame: 'terminal', edge: 0, effect: 'glow', rule: '#726c64', links: '#83d2e0',
       prompt: '#ffcb77', reply: '#d8d6cb', heading: '#99cba3', code: '#cba9ff' } },
-]
-
-const omarchy = mainPresets[3]!, lucid = mainPresets[4]!, terminal = mainPresets[5]!
-const panels: Preset[] = [
   { id: 'graphite', get name() { return tr("Graphite") }, base: 'graphite', surface: '#0d0e10', side: '#0b0c0f', editor: '#1b1d21',
     bubble: '#242933', accent: '#9ebee9', font: 'mono', size: 15, width: 840, radius: 13, bubbleRadius: 10,
     look: { wallpaper: 'weave', uiFont: 'mono', frame: 'tiled', edge: 18, veil: 50, rule: '#525762',
@@ -64,33 +59,86 @@ const panels: Preset[] = [
       reply: '#daebf2', heading: '#8bbefa', links: '#8bbefa', effect: 'glow' } },
 ]
 
-function variant(parent: Preset, id: Base, name: MessageKey, palette: Record<Color, string>, look: Partial<Appearance>): Preset {
-  return { ...parent, id, base: id, get name() { return tr(name) }, ...palette, look: { ...parent.look, ...look } }
+// Palette IDs are part of saved preferences and exported theme files.
+type Palette = [key: string, name: MessageKey, accent: string, surface: string, side: string,
+  editor: string, bubble: string, look?: Partial<Appearance>]
+const material = { frame: 'tiled', edge: 15, gap: 8, spacing: 24 } as const
+const palettes: Record<Family, { original: MessageKey, variants: Palette[], fixed?: boolean }> = {
+  standard: { original: 'Jade', fixed: true, variants: [
+    ['material', 'Material', '#97ceff', '#101820', '#19232f', '#223445', '#233e58', material],
+    ['berry', 'Berry', '#ff92bf', '#24151f', '#190f18', '#372231', '#48273b'],
+    ['linen', 'Linen', '#167362', '#faf8f3', '#efede6', '#ffffff', '#dcebe6'],
+  ] },
+  codex: { original: 'Dark', fixed: true, variants: [
+    ['light', 'Light', '#171717', '#ffffff', '#f7f7f7', '#f2f2f2', '#ebebeb'],
+    ['ink', 'Ink', '#8baeff', '#121725', '#0d121d', '#262f47', '#2d3752', { rule: '#354265', codeBg: '#080f1c' }],
+    ['pine', 'Pine', '#8adebc', '#101c1b', '#0d1615', '#213532', '#29423e'],
+  ] },
+  claude: { original: 'Clay', fixed: true, variants: [
+    ['cream', 'Cream', '#ae4829', '#fbf8ef', '#f0ebdf', '#fffdf8', '#eee2d0'],
+    ['plum', 'Plum', '#efa7cc', '#291e2b', '#211624', '#39283c', '#472c43', { heading: '#ffc8e6', codeBg: '#1b111b' }],
+    ['moss', 'Moss', '#c4d58c', '#22251b', '#191d14', '#303628', '#39402a'],
+  ] },
+  omarchy: { original: 'Mono', variants: [
+    ['classic', 'Classic', '#a3cf71', '#0e0e14', '#121219', '#1e2030', '#252839',
+      { wallpaper: 'pixels', veil: 10, fieldOpacity: 70, reply: '#c4cce9', rule: '#404932', codeBg: '#161820' }],
+    ['light', 'Light', '#245291', '#f4f6fb', '#e9eef8', '#ffffff', '#d2e1f4',
+      { reply: '#1c273f', rule: '#a0b2ce', codeBg: '#e5ebf5' }],
+    ['material', 'Material', '#ffb277', '#1c1511', '#291e18', '#392a21', '#463224',
+      { ...material, edge: 9, reply: '#ffe1cc', rule: '#503c2f', codeBg: '#150e0b', veil: 24 }],
+  ] },
+  lucid: { original: 'Olive', variants: [
+    ['lagoon', 'Lagoon', '#62e3ea', '#091925', '#0b202e', '#183644', '#234454',
+      { wallpaper: 'peaks', veil: 69, bend: 56 }],
+    ['dusk', 'Dusk', '#ffa3be', '#211421', '#271825', '#382336', '#51304a', { veil: 54, blur: 22 }],
+    ['frost', 'Frost', '#416ac1', '#eaf2fe', '#e2eafa', '#f4f8ff', '#cdddf9',
+      { wallpaper: 'peaks', veil: 75, fieldOpacity: 68, sidebarOpacity: 82 }],
+  ] },
+  text: { original: 'Amber', variants: [
+    ['mint', 'Mint', '#67f5ad', '#0a1712', '#08120f', '#0d1d18', '#153629',
+      { rule: '#395f4e', reply: '#c3e6cf', heading: '#aeffba', links: '#85dfde', code: '#f4da93' }],
+    ['violet', 'Violet', '#c19bff', '#181425', '#120f1b', '#211c32', '#32294c',
+      { rule: '#5d5077', reply: '#e7dcfa', heading: '#ffacdf', links: '#a5dcff', code: '#ffbf93' }],
+    ['ivory', 'Ivory', '#9b4126', '#faf5e8', '#eee8d8', '#fffaf0', '#e9dfcb',
+      { rule: '#b5a68d', reply: '#35291c', heading: '#652e16', links: '#295c71', code: '#416244' }],
+  ] },
+  graphite: { original: 'Steel', variants: [
+    ['copper', 'Copper', '#eba36f', '#19120f', '#120e0c', '#30211b', '#39291f', { rule: '#674d40' }],
+    ['ruby', 'Ruby', '#ff7188', '#1a0e14', '#120b0f', '#2b171f', '#42212c', { rule: '#653142' }],
+    ['quartz', 'Quartz', '#684f96', '#efedf5', '#e6e2ed', '#faf8ff', '#dcd5e9', { rule: '#aaa0bd', veil: 85 }],
+  ] },
+  sand: { original: 'Dune', variants: [
+    ['peach', 'Peach', '#ab4826', '#ffeadb', '#f6dfcf', '#fff5ec', '#f5d1b9',
+      { rule: '#b88e76', heading: '#913a18', reply: '#462c1f', codeBg: '#f7ded1' }],
+    ['sage', 'Sage', '#386544', '#e8edde', '#dde5d1', '#f4f7ed', '#ccdbc6',
+      { rule: '#95a38b', heading: '#365139', reply: '#293924', codeBg: '#dfe8d8' }],
+    ['night', 'Night', '#f4c38a', '#201914', '#17130f', '#33261d', '#493526',
+      { rule: '#735844', heading: '#ffd9a8', reply: '#f3e5d1', code: '#c3e5cf', codeBg: '#19130f', veil: 76 }],
+  ] },
+  harbor: { original: 'Bay', variants: [
+    ['tide', 'Tide', '#69e1ca', '#0a2427', '#081d20', '#103337', '#154449',
+      { rule: '#3e706d', heading: '#9aeade', links: '#83d7ce' }],
+    ['coral', 'Coral', '#ff998b', '#291821', '#20131b', '#3b222b', '#502c38',
+      { rule: '#794759', heading: '#ffb8a8', links: '#ffb8a8', reply: '#fae5e6' }],
+    ['mist', 'Mist', '#345e78', '#e5eff2', '#d8e6eb', '#f5fafc', '#c9dde4',
+      { rule: '#8ea8b5', heading: '#19465f', links: '#165678', reply: '#203b48' }],
+  ] },
 }
 
-export const families: { id: Family, original: MessageKey, options: Preset[] }[] = [
-  { id: 'omarchy', original: 'Pixels', options: [omarchy, ...panels] },
-  { id: 'lucid', original: 'Olive', options: [
-    lucid,
-    variant(lucid, 'lucid-lagoon', 'Lagoon', { surface: '#091925', side: '#0b202e', editor: '#183644', bubble: '#234454', accent: '#62e3ea' },
-      { wallpaper: 'peaks', veil: 69, bend: 56 }),
-    variant(lucid, 'lucid-dusk', 'Dusk', { surface: '#211421', side: '#271825', editor: '#382336', bubble: '#51304a', accent: '#ffa3be' },
-      { veil: 54, blur: 22 }),
-    variant(lucid, 'lucid-frost', 'Frost', { surface: '#eaf2fe', side: '#e2eafa', editor: '#f4f8ff', bubble: '#cdddf9', accent: '#416ac1' },
-      { wallpaper: 'peaks', veil: 75, fieldOpacity: 68, sidebarOpacity: 82 }),
-  ] },
-  { id: 'text', original: 'Amber', options: [
-    terminal,
-    variant(terminal, 'text-mint', 'Mint', { surface: '#0a1712', side: '#08120f', editor: '#0d1d18', bubble: '#153629', accent: '#67f5ad' },
-      { rule: '#395f4e', prompt: '#67f5ad', reply: '#c3e6cf', heading: '#aeffba', links: '#85dfde', code: '#f4da93' }),
-    variant(terminal, 'text-violet', 'Violet', { surface: '#181425', side: '#120f1b', editor: '#211c32', bubble: '#32294c', accent: '#c19bff' },
-      { rule: '#5d5077', prompt: '#c19bff', reply: '#e7dcfa', heading: '#ffacdf', links: '#a5dcff', code: '#ffbf93' }),
-    variant(terminal, 'text-ivory', 'Ivory', { surface: '#faf5e8', side: '#eee8d8', editor: '#fffaf0', bubble: '#e9dfcb', accent: '#9b4126' },
-      { rule: '#b5a68d', prompt: '#9b4126', reply: '#35291c', heading: '#652e16', links: '#295c71', code: '#416244' }),
-  ] },
-]
-export const accentPresets = families.flatMap(f => f.options)
-export const presets = [...mainPresets.slice(0, 3), ...accentPresets]
+export const families = mainPresets.map(parent => {
+  const { original, variants, fixed } = palettes[parent.id]
+  const options: Preset[] = [parent]
+  for (const [key, name, accent, surface, side, editor, bubble, overrides] of variants) {
+    const id: Base = `${parent.id}-${key}`
+    const look = { ...parent.look, ...overrides }
+    if (look.heading === parent.accent) look.heading = accent
+    if (look.prompt === parent.accent) look.prompt = accent
+    options.push({ ...parent, id, base: id, get name() { return tr(name) }, accent, surface, side, editor, bubble, look })
+  }
+  return { id: parent.id, parent, original, options, fixed }
+})
+export const accentPresets = families.flatMap(f => f.fixed ? [] : f.options)
+export const presets = [...mainPresets, ...families.flatMap(f => f.options.slice(1))]
 export const familyOf = (id: string) => families.find(f => f.options.some(t => t.id === id))
 
 export { hex }
@@ -186,12 +234,14 @@ export function loadThemes(): Library {
     }
   } catch { /* Use the last built-in theme when storage is unavailable. */ }
   const current = familyOf(library.active)
-  if (current) library.variants = { ...library.variants, [current.id]: library.active as Base }
+  if (current && (current.id !== library.active || library.variants?.[current.id])) {
+    library.variants = { ...library.variants, [current.id]: library.active as Base }
+  }
   return library
 }
 
 export function uniqueName(library: Library, name: string) {
-  const names = new Set([...presets, ...library.custom].map(t => t.name.toLowerCase()))
+  const names = new Set([...mainPresets, ...library.custom].map(t => t.name.toLowerCase()))
   let candidate = name
   for (let n = 2; names.has(candidate.toLowerCase()); n++) {
     const suffix = ' ' + n
@@ -257,7 +307,7 @@ export function variables(t: Theme): Record<string, string> {
     'code-ink': a.code ?? foreground(a.codeBg ?? t.side), 'code-bg': a.codeBg ?? t.side,
     rule: a.rule ?? ui.edge!, highlight: a.highlight ?? t.accent, 'on-highlight': foreground(a.highlight ?? t.accent),
     'ui-font': fonts[a.uiFont].family, 'line-height': String(a.leading / 100), tracking: a.tracking / 100 + 'em',
-    weight: String(a.weight), 'code-size': a.codeSize + 'px', spacing: a.spacing + 'px',
+    weight: String(a.weight), 'code-size': a.codeSize + 'px', 'message-spacing': a.spacing + 'px',
     'panel-radius': a.edge + 'px', 'tile-gap': a.gap + 'px', 'glass-blur': a.blur + 'px',
     'sidebar-opacity': a.sidebarOpacity + '%', 'field-opacity': a.fieldOpacity + '%', 'bubble-opacity': a.bubbleOpacity + '%',
     'effect-time': a.duration + 'ms',
@@ -306,7 +356,7 @@ export function useThemes() {
   }, [theme, effect, glass])
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.dataset.theme = theme.base
+    root.dataset.theme = familyOf(theme.base)?.id ?? theme.base
     if (!preview && active.id === active.base && !active.look) return
     const style = variables(theme)
     root.dataset.custom = 'true'

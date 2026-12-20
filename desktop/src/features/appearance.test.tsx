@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
@@ -26,25 +26,9 @@ describe('advanced themes', () => {
     const first = render(<Panel />)
     const accent = () => document.documentElement.style.getPropertyValue('--accent')
     const field = () => screen.getByLabelText<HTMLInputElement>('Акцентный цвет')
-    for (const t of presets.slice(0, 3)) {
-      click(t.name)
-      expect(screen.queryByLabelText('Акцентный цвет')).toBeNull()
-      expect(screen.queryByLabelText('Цвет фона')).toBeNull()
-      expect(screen.queryByRole('switch')).toBeNull()
-      expect(accent()).toBe('')
-    }
-    expect(screen.queryByText('Графит')).toBeNull()
-    for (const family of families) {
-      click(family.options[0]!.name)
-      for (const t of family.options) {
-        click(t.id === family.id ? tr(family.original) : t.name)
-        expect(field().value).toBe(t.accent)
-        expect(accent()).toBe(t.accent)
-      }
-    }
     click('Omarchy')
-    expect(loadThemes().active).toBe('harbor')
-    click('Пиксели')
+    expect(field().value).toBe('#ffffff')
+    click('Классика')
     fireEvent.change(field(), { target: { value: 'bad' } })
     expect(field().getAttribute('aria-invalid')).toBe('true')
     fireEvent.blur(field())
@@ -59,7 +43,7 @@ describe('advanced themes', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Акцент').value).toBe('#752246')
     click('Сохранить тему')
     click('Omarchy')
-    click('Пиксели')
+    expect(loadThemes().active).toBe('omarchy-classic')
     first.unmount()
 
     render(<Panel />)
@@ -73,16 +57,44 @@ describe('advanced themes', () => {
     expect(loadThemes().custom[0]?.accent).toBe('#752246')
   })
 
-  it('restores a legacy variant and keeps its manual background when sync is toggled', () => {
-    localStorage.setItem('pult-themes-v1', JSON.stringify({ custom: [], active: 'graphite' }))
+  it.each(families)('shows a single row of four palettes for $id', family => {
+    render(<Panel />)
+    const parents = within(screen.getByRole('group', { name: 'Встроенные темы' }))
+      .getAllByRole('button').filter(button => button.hasAttribute('aria-expanded'))
+    expect(parents.map(t => t.textContent)).toEqual([
+      'Стандартная', 'Codex', 'Claude Code', 'Omarchy', 'Lucid', 'Text', 'Графит', 'Песок', 'Гавань',
+    ])
+    if (family.id !== 'standard') click(family.parent.name)
+    const group = screen.getByRole('group', { name: tr('{0} variants', family.parent.name) })
+    expect(within(group).getAllByRole('button')).toHaveLength(4)
+    for (const t of family.options) {
+      fireEvent.click(within(group).getByRole('button', { name: t.id === family.id ? tr(family.original) : t.name }))
+      expect(document.documentElement.dataset.theme).toBe(family.id)
+      expect(loadThemes().active).toBe(t.id)
+      if (['standard', 'codex', 'claude'].includes(family.id)) {
+        expect(screen.queryByLabelText('Акцентный цвет')).toBeNull()
+        expect(screen.queryByLabelText('Цвет фона')).toBeNull()
+        expect(screen.queryByRole('switch')).toBeNull()
+      } else {
+        expect(screen.getByLabelText<HTMLInputElement>('Акцентный цвет').value).toBe(t.accent)
+      }
+      expect(document.documentElement.style.getPropertyValue('--accent')).toBe(t.look ? t.accent : '')
+    }
+    click(family.parent.name)
+    expect(group.isConnected).toBe(false)
+  })
+
+  it('restores Graphite as its own theme and keeps its manual background when sync is toggled', () => {
+    localStorage.setItem('pult-themes-v1', JSON.stringify({ custom: [], active: 'graphite', variants: { omarchy: 'graphite' } }))
     const first = render(<Panel />)
     const color = (label: string) => screen.getByLabelText<HTMLInputElement>(label)
     const set = (label: string, value: string) => fireEvent.change(color(label), { target: { value } })
     const toggle = () => fireEvent.click(screen.getByRole('switch', { name: 'В тон акценту' }))
     expect(screen.getByRole('button', { name: 'Графит' }).getAttribute('aria-pressed')).toBe('true')
     click('Omarchy')
-    expect(screen.queryByText('Графит')).toBeNull()
-    click('Omarchy')
+    expect(loadThemes().active).toBe('omarchy')
+    expect(screen.getByRole('button', { name: 'Моно' }).getAttribute('aria-pressed')).toBe('true')
+    click('Графит')
     set('Акцентный цвет', '#ffffff')
     expect(color('Цвет фона').matches(':disabled')).toBe(true)
     expect(color('Цвет фона').value).toBe('#ffffff')
@@ -97,7 +109,7 @@ describe('advanced themes', () => {
     click('Lucid')
     first.unmount()
     render(<Panel />)
-    click('Omarchy')
+    click('Графит')
     expect(color('Цвет фона').value).toBe('#ff4455')
     toggle()
     expect(color('Цвет фона').value).toBe('#321cab')

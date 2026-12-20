@@ -1,6 +1,6 @@
 import { tr } from '../i18n'
 export const choices = {
-  wallpaper: { none: "Solid color", pixels: "Pixels", weave: "Graphite", grove: "Olive", peaks: "Mountains" },
+  wallpaper: { none: "Solid color", dither: "Pixel border", pixels: "Pixels", weave: "Graphite", grove: "Olive", peaks: "Mountains" },
   fit: { cover: "Cover", contain: "Fit", fill: "Stretch" },
   shader: { off: "No effect", glass: 'Liquid Glass' },
   effect: { classic: "Fade", focus: "Focus", glow: "Letter glow", type: "Typing", none: "No animation" },

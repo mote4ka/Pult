@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { exportTheme, foreground, importTheme, loadThemes, parseTheme, presets, readable, resolveTheme, uniqueName, variables } from './themes'
+import { exportTheme, families, foreground, importTheme, loadThemes, parseTheme, presets, readable, resolveTheme, uniqueName, variables } from './themes'
 import paper from '../../themes/paper.json'
 import twilight from '../../themes/twilight.json'
 import { wallpaperUrl } from './wallpaper'
@@ -15,6 +15,11 @@ describe('portable themes', () => {
       expect(variables(t)['message-radius']).toBe(t.bubbleRadius + 'px')
       expect(variables(t).measure).toBe(t.width + 'px')
     }
+  })
+  it('keeps message spacing separate from the Tailwind spacing scale', () => {
+    const style = variables({ ...presets[0]!, look: { spacing: 60 } })
+    expect(style['message-spacing']).toBe('60px')
+    expect(style).not.toHaveProperty('spacing')
   })
   it('refuses arbitrary CSS, unknown versions and out-of-range values', () => {
     const t = presets[0]!
@@ -39,7 +44,7 @@ describe('portable themes', () => {
   })
   it('ignores malformed and unsupported preset accents without losing valid colors', () => {
     localStorage.setItem('pult-themes-v1', JSON.stringify({ active: 'codex', custom: [], accents: {
-      standard: '#fea090', codex: '#fea090', claude: '#fea090', lucid: 'url(file)', text: ['#ffffff'],
+      standard: '#fea090', codex: '#fea090', claude: '#fea090', 'codex-light': '#123456', lucid: 'url(file)', text: ['#ffffff'],
       sand: '#abcdef', unknown: '#123456',
     } }))
     const library = loadThemes()
@@ -58,16 +63,31 @@ describe('portable themes', () => {
     expect(library.backgrounds).toEqual({ sand: { color: '#bb8844', linked: false } })
     for (const look of [{ tint: 'red' }, { matchAccent: 1 }]) expect(() => parseTheme({ ...presets[3], look })).toThrow()
   })
+  it('gives each family its own light and dark palettes with distinct IDs and colors', () => {
+    expect(new Set(presets.map(t => t.id)).size).toBe(36)
+    for (const { options } of families) {
+      expect(new Set(options.map(t => foreground(t.surface))).size).toBe(2)
+      expect(new Set(options.map(t => t.accent)).size).toBe(4)
+    }
+  })
+  it('defaults to the monochrome pixel border and preserves the original green Omarchy wallpaper', () => {
+    const mono = resolveTheme({ active: 'omarchy', custom: [] })
+    const classic = resolveTheme({ active: 'omarchy-classic', custom: [] })
+    expect(mono).toMatchObject({ surface: '#070707', accent: '#ffffff', look: { wallpaper: 'dither' } })
+    expect(decodeURIComponent(wallpaperUrl(mono))).toContain('fill="#2f2f2f"')
+    expect(classic).toMatchObject({ surface: '#0e0e14', accent: '#a3cf71', look: { wallpaper: 'pixels', veil: 10 } })
+    expect(decodeURIComponent(wallpaperUrl(classic))).toContain('fill="#a3cf71"')
+  })
   it('renders the same tint in the workspace and exported copies, independently of accent when unlinked', () => {
-    for (const active of ['omarchy', 'graphite', 'lucid', 'harbor'] as const) {
+    for (const active of ['omarchy', 'omarchy-classic', 'graphite', 'lucid', 'harbor'] as const) {
       const base = { active, custom: [] }
-      const white = resolveTheme({ ...base, accents: { [active]: '#ffffff' } })
-      const manual = { ...base, backgrounds: { [active]: { color: '#ffffff', linked: false } } }
-      const image = wallpaperUrl(white)
+      const linked = resolveTheme({ ...base, accents: { [active]: '#ee55ff' } })
+      const manual = { ...base, backgrounds: { [active]: { color: '#ee55ff', linked: false } } }
+      const image = wallpaperUrl(linked)
       expect(image).not.toBe(wallpaperUrl(resolveTheme(base)))
       expect(wallpaperUrl(resolveTheme(manual))).toBe(image)
-      expect(wallpaperUrl(importTheme(exportTheme(white)))).toBe(image)
-      if (active === 'omarchy') expect(decodeURIComponent(image)).toContain('fill="#ffffff"')
+      expect(wallpaperUrl(importTheme(exportTheme(linked)))).toBe(image)
+      if (active === 'omarchy-classic') expect(decodeURIComponent(image)).toContain('fill="#ee55ff"')
     }
   })
   it('keeps foreground and accent text visible on opposite or identical backgrounds', () => {

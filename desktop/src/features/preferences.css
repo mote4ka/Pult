@@ -10,7 +10,7 @@
 .prefs-language select { width: auto; max-width: 100%; padding: 7px 10px; }
 dialog.preferences {
   width: min(846px, 100vw - 48px);
-  height: min(694px, 100dvh - 48px);
+  height: min(718px, 100dvh - 48px);
   max-width: none;
   max-height: none;
   padding: 0;
@@ -54,42 +54,43 @@ dialog.preferences {
 .prefs-footer button { min-width: 88px; }
 .prefs-footer small { margin-right: auto; flex: 1; }
 
-.theme-presets { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.theme-presets { display: grid; gap: 10px 14px; grid-template-columns: repeat(3, minmax(0,1fr)); }
 .theme-presets button {
   display: block; min-width: 0; color: var(--dim); background: transparent; padding: 0; border: 0;
   text-align: left; font-weight: 500; border-radius: 10px;
 }
 .theme-presets button > span:last-child {
-  display: flex; align-items: center; justify-content: space-between; margin: 10px 3px 4px; font-size: 14px;
+  display: flex; align-items: center; justify-content: space-between; margin: 6px 2px 0; font-size: 14px;
 }
 .theme-presets button[aria-pressed=true] { color: var(--ink); }
 .theme-presets button[aria-pressed=true] svg, .theme-name[aria-pressed=true] svg { color: var(--mint); stroke-width: 2.4; }
 .theme-thumb {
-  display: grid; grid-template-columns: 28% 1fr; overflow: hidden; aspect-ratio: 2.28; border-radius: 9px;
+  display: grid; grid-template-columns: 28% 1fr; overflow: hidden; aspect-ratio: 3.2; border-radius: 9px;
   outline: 1px solid var(--edge); outline-offset: -1px;
 }
 .theme-presets button:hover .theme-thumb { outline-color: var(--quiet); }
 .theme-presets button[aria-pressed=true] .theme-thumb { outline: 2px solid var(--mint); outline-offset: 2px; }
-.theme-thumb > span { display: flex; flex-direction: column; gap: 5px; padding: 6% 9%; }
-.theme-thumb > span:first-child { padding: 17% 16%; }
+.theme-thumb > span { display: flex; flex-direction: column; gap: 3px; padding: 4% 9%; }
+.theme-thumb > span:first-child { padding: 12% 16%; }
 .theme-thumb i, .theme-sample i { display: block; background: currentColor; height: 3px; border-radius: 4px; opacity: .31; }
 .theme-thumb > span:first-child i:first-child { margin-bottom: 12%; width: 65%; opacity: .65; }
 .theme-thumb i:last-of-type { width: 68%; }
-.theme-thumb > span:last-child > b { margin: 0 0 4% auto; width: 61%; height: 22%; border-radius: 9px; }
-.theme-thumb > span:last-child > span { margin-top: auto; padding: 4px; border-radius: 8px; }
+.theme-thumb > span:last-child > b { margin: 0 0 2% auto; width: 61%; height: 22%; border-radius: 9px; }
+.theme-thumb > span:last-child > span { margin-top: auto; padding: 3px; border-radius: 8px; }
 .theme-thumb span span b { display: block; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; }
 .theme-presets [aria-expanded] svg { width: 15px; color: var(--quiet); }
 .theme-presets [aria-expanded=true] svg { transform: rotate(180deg); }
 .theme-presets.theme-variants {
-  grid-template-columns: repeat(4, minmax(0,1fr)); margin-block: 15px 4px; gap: 12px;
+  grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px;
+  padding: 11px 10px 6px; border-radius: 10px; background: var(--panel);
 }
-.theme-variants .theme-thumb > span { gap: 3px; }
+.theme-variants .theme-thumb > span { gap: 2px; }
 .theme-variants .theme-thumb i { height: 2px; }
-.theme-variants .theme-thumb > span:last-child > span { padding: 3px; }
+.theme-variants .theme-thumb > span:last-child > span { padding: 2px; }
 .theme-variants .theme-thumb span span b { width: 7px; height: 7px; }
 .theme-presets.theme-variants button > span:last-child { margin: 5px 1px 0; font-size: 13px; }
 .theme-variants button svg { width: 14px; }
-.preset-colors { display: grid; gap: 6px; margin-top: 14px; }
+.preset-colors { display: grid; gap: 5px; margin-top: 12px; }
 .preset-color { display: flex; align-items: center; gap: 9px; }
 .preset-color fieldset, .preset-color .color-control { display: contents; }
 .preset-color label { margin: 0 auto 0 0; font-size: 14px; }
@@ -106,7 +107,7 @@ dialog.preferences {
 .preset-color .color-control > div, .preset-color button { order: 1; }
 .preset-color fieldset:disabled .color-control > div { color: var(--quiet); background: var(--panel); }
 .preset-color fieldset:disabled input { cursor: default; }
-.preset-colors + .theme-tools { margin-top: 15px; padding-top: 14px; }
+.preset-colors + .theme-tools { margin-top: 12px; padding-top: 12px; }
 .theme-tools { margin-top: 26px; border-top: 1px solid var(--edge); padding-top: 20px; }
 .theme-tools h4 { margin: 0 auto 0 0; }
 .theme-tools button { padding: 7px 10px; }
@@ -168,7 +169,7 @@ dialog.preferences {
   .prefs-heading { padding-left: 20px; }
   .prefs-scroll, .theme-editor .editor-body, .prefs-footer { padding-inline: 20px; }
   .theme-colors { gap: 8px 12px; }
-  .theme-presets { gap: 11px; }
+  .theme-presets { gap: 10px 11px; }
 }
 @media (max-height: 650px) {
   .prefs-language {
@@ -196,6 +197,15 @@ dialog.preferences { height: calc(100dvh - 24px); }
   .theme-editor input, .theme-editor select { padding-block: 6px; }
   .theme-editor .color-control input, .theme-editor input[type=range] { padding-block: 0; }
   .theme-editor .color-control label { font-size: 12px; }
+  .theme-presets { row-gap: 8px; }
+  .theme-presets .theme-thumb { aspect-ratio: 3.8; }
+  .theme-thumb > span { gap: 2px; padding-block: 3%; }
+  .theme-thumb i { height: 2px; }
+  .theme-thumb > span:last-child > span { padding: 2px; }
+  .theme-thumb span span b { width: 7px; height: 7px; }
+  .theme-presets.theme-variants { padding-block: 8px 4px; }
+  .theme-presets button > span:last-child { margin-top: 4px; font-size: 13px; }
+  .preset-colors { margin-top: 9px; gap: 3px; }
 }
 .theme-bar, .tone-row, .tone-row label, .media-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .theme-bar h4 { font-size: 15px; font-weight: 600; margin-right: auto; }
@@ -203,7 +213,6 @@ dialog.preferences { height: calc(100dvh - 24px); }
 .theme-bar .check + .check { border: 0; }
 .theme-bar label.check { font-size: 13px; padding: 0; }
 .theme-bar + p { margin: 0 0 12px; }
-.theme-presets button > span:last-child { margin: 7px 2px 0; }
 .theme-sample > div:last-child { min-width: 0; }
 .theme-sample .sample-reply { overflow-wrap: anywhere; }
 .tone-grid { border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 22px; }

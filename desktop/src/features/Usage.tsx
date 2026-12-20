@@ -135,7 +135,20 @@ function clock(seconds: number) {
   })
 }
 
-export function Usage({ status: a, compact = false }: { status?: Status | undefined, compact?: boolean }) {
+function resetIn(seconds: number) {
+  if (seconds < 60) return tr("in <1 min")
+  const minutes = Math.ceil(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  const parts = days
+    ? [tr("{0} d", days), hours % 24 && tr("{0} h", hours % 24)]
+    : [hours && tr("{0} h", hours), minutes % 60 && tr("{0} min", minutes % 60)]
+  return tr("in {0}", parts.filter(Boolean).join(" "))
+}
+
+export function Usage({ status: a, compact = false, now = Date.now() / 1000 }: {
+  status?: Status | undefined, compact?: boolean, now?: number,
+}) {
   if (!a) return <small>{tr("Checking sign-in and limits…")}</small>
   return <div className="usage">
     {a.user && <small className="recipient">{recipient(a)}</small>}
@@ -143,11 +156,11 @@ export function Usage({ status: a, compact = false }: { status?: Status | undefi
       <span>{quotaText(w.label)}</span>
       <meter min={0} max={100} value={w.left} aria-label={tr("Remaining for ") + quotaText(w.label)} />
       <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
-      {!compact && <small>{w.reset ? tr("until ") + clock(w.reset) : tr("No reset date")}</small>}
+      {!compact && <small>{w.reset ? resetIn(w.reset - now) : tr("Reset time unknown")}</small>}
     </div>)}
     {a.ready && !a.windows.length && <small>{tr("Remaining quota unknown")}</small>}
     {a.reason && <small className="warning">{statusText(a.reason)}</small>}
-    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, Date.now() / 1000)}</small>}
+    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, now)}</small>}
   </div>
 }
 

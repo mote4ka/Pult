@@ -615,6 +615,40 @@ it('routes tray and keyboard choices through project access and reviewed context
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'approve_context')).toBe(false)
 })
 
+it('counts down to quota resets in Accounts, keeping the exact time on hover', async () => {
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  const user = userEvent.setup()
+  const start = Math.floor(Date.now() / 1000)
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return { user:'A', identity:'A', plan:'Pro', ready:true, models:[], checkedAt:start,
+      windows:[
+        { label:'5 ч', reset:start + 2 * 3600 + 60, left:95 },
+        { label:'Неделя', reset:start + 5 * 86400 + 4 * 3600 + 60, left:65 },
+        { label:'Основной', reset:null, left:80 },
+      ] }
+    return false
+  }) as typeof invoke)
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+  const label = await screen.findByText('через 2 ч 1 мин')
+  const tooltip = label.parentElement!.title
+  expect(tooltip).toMatch(/^Сброс .*\d\d:\d\d/)
+  expect(screen.getByText('через 5 д 4 ч')).toBeDefined()
+  expect(screen.getByText('Время сброса неизвестно')).toBeDefined()
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime((start + 60) * 1000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText('через 2 ч').parentElement!.title).toBe(tooltip)
+    vi.setSystemTime((start + 2 * 3600 + 30) * 1000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText('меньше минуты')).toBeDefined()
+  } finally { vi.useRealTimers() }
+})
+
 it('expires known limits on wake until a fresh CLI response, skipping paused profiles', async () => {
   const state = seed()
   state.profiles[1]!.enabled = false
