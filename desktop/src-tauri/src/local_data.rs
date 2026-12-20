@@ -14,6 +14,13 @@ pub struct Document {
     body: String,
 }
 
+// Keep the table declaration identical to earlier agents builds. Restore uses
+// the same definition for older schema-5 copies that predate local documents.
+pub(crate) const CREATE_DOCUMENTS: &str = "CREATE TABLE IF NOT EXISTS local_documents (
+            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            section TEXT NOT NULL CHECK(section IN ('chat','agents')),
+            version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, section))";
+
 impl Store {
     fn local_document(
         &self,
@@ -21,15 +28,9 @@ impl Store {
         section: &str,
         change: Option<(i64, String)>,
     ) -> Result<Document> {
+        let _active = self.activity(false)?;
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        // Additive extension. Earlier Desktop versions can still open this database.
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS local_documents (
-            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-            section TEXT NOT NULL CHECK(section IN ('chat','agents')),
-            version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, section))",
-        )?;
         if !matches!(section, "chat" | "agents")
             || !tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -93,6 +94,53 @@ pub async fn local_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restore_preserves_both_local_sections_and_handles_pre_agents_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("test.sqlite"),
+            source: dir.path().join("legacy"),
+        };
+        // Simulate the schema in 0.9.0 before the first local model was used.
+        db.open()
+            .unwrap()
+            .execute_batch("DROP TABLE local_documents")
+            .unwrap();
+        let legacy = rusqlite::Connection::open(&db.file).unwrap();
+        db.write_copy(&legacy).unwrap();
+        let before = db.copies().unwrap().remove(0).id;
+        drop(legacy);
+        let sections = [
+            ("chat", r#"{"rows":["answer"]}"#),
+            ("agents", r#"{"tasks":["task"]}"#),
+        ];
+        for (section, body) in sections {
+            db.local_document("first", section, Some((0, body.into())))
+                .unwrap();
+        }
+        let after = db
+            .backup()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id != before)
+            .unwrap();
+        db.restore(&before, 0).unwrap();
+        for (section, _) in sections {
+            assert_eq!(
+                db.local_document("first", section, None).unwrap().body,
+                "{}"
+            );
+        }
+        let revision = db.workspace().unwrap().revision;
+        db.restore(&after.id, revision).unwrap();
+        for (section, body) in sections {
+            assert_eq!(
+                db.local_document("first", section, None).unwrap().body,
+                body
+            );
+        }
+    }
+
     #[test]
     fn separate_by_project_and_reject_stale_writes() {
         let dir = tempfile::tempdir().unwrap();

@@ -2,71 +2,28 @@
 
 Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
 
-[Скачать приложение](#как-скачать-и-установить-пульт) · [Запустить с Ollama и агентами](#запуск-из-исходников) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
-
-## Как скачать и установить Пульт
-
-Выберите свою систему. Ссылки ведут на готовые сборки из [GitHub Releases](https://github.com/mote4ka/Pult/releases). Если скачиваете со страницы выпуска, разверните **Assets**. В архивах **Source code** лежат исходники.
-
-| Система | Скачать | Установка |
-| --- | --- | --- |
-| Windows x64 | [Pult.exe](https://github.com/mote4ka/Pult/releases/download/v0.7.9-beta.24/Pult.exe) · 0.7.9 | Откройте «Загрузки» и дважды нажмите `Pult.exe`. |
-| Fedora 44 x86_64 | [Пакет RPM](https://github.com/mote4ka/Pult/releases/download/v0.7.9-beta.24/Pult-0.7.9-0.beta.24.x86_64.rpm) · 0.7.9 | [Установите пакет через терминал](#fedora). |
-| macOS 12+ · Apple Silicon | [Три файла для Mac](https://github.com/mote4ka/Pult/releases/tag/mac-0.7.10-beta.23) · 0.7.10 | [Проверьте файлы и запустите установщик](#mac-с-apple-silicon). |
-
-**Нужен Codex Web в Fedora?** В RPM 0.7.9 из таблицы этой функции нет. [Установите тестовую сборку 0.7.10 из GitHub Actions](#fedora-с-codex-web). В ней также есть Ollama, автоматический выбор модели и очередь агентов. Можно [запустить ветку из исходников](#запуск-из-исходников).
-
-### Fedora
-
-Откройте терминал в папке со скачанным RPM и выполните
-
-```sh
-sudo dnf install ./Pult-0.7.9-0.beta.24.x86_64.rpm
-```
-
-Запустите **Pult** из меню приложений. [Контрольные суммы SHA-256 для Windows и Fedora](https://github.com/mote4ka/Pult/releases/download/v0.7.9-beta.24/SHA256SUMS).
-
-### Fedora с Codex Web
-
-1. Войдите в GitHub и откройте [тестовые сборки ветки feature/desktop-agents](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Afeature%2Fdesktop-agents). Выберите успешный запуск **Desktop**. В разделе **Artifacts** нажмите **Pult-Fedora-x86_64**.
-2. Распакуйте скачанный ZIP в пустую папку. В ней должны быть один RPM и `SHA256SUMS`. Закройте Пульт. Если обновляетесь с 0.7.9, удалять старую версию и профили не нужно.
-3. Откройте терминал в этой папке и выполните
-
-```sh
-sha256sum -c SHA256SUMS && sudo dnf install ./*.rpm
-```
-
-4. Запустите **Pult → Аккаунты**. В блоке **Codex Web** над профилями нажмите **Открыть в браузере** или **Открыть в Пульте**. Войдите на сайте OpenAI. При проблемах со входом во встроенном окне используйте системный браузер.
-5. Если блока нет, проверьте версию командой `rpm -q pult` и убедитесь, что запускаете установленный Пульт из меню приложений. Кнопка **Как установить Codex** в строке профиля относится к CLI. Веб-вход не меняет счётчик готовых профилей.
-
-<details>
-<summary>Где найти Codex Web в тестовой сборке</summary>
-
-![Две кнопки Codex Web над профилями CLI в разделе «Аккаунты»](test/previews/codex-web-accounts.png)
-
-</details>
-
-### Mac с Apple Silicon
-
-1. В меню **Apple → Об этом Mac** проверьте, что у вас чип Apple серии M. Для установки нужны Xcode Command Line Tools. Если их нет, выполните `xcode-select --install` и дождитесь установки.
-2. Сохраните в **одну пустую папку** [Pult-macOS.zip](https://github.com/mote4ka/Pult/releases/download/mac-0.7.10-beta.23/Pult-macOS.zip), [update-macos.sh](https://github.com/mote4ka/Pult/releases/download/mac-0.7.10-beta.23/update-macos.sh) и [SHA256SUMS](https://github.com/mote4ka/Pult/releases/download/mac-0.7.10-beta.23/SHA256SUMS). Оставьте ZIP запакованным и сохраните имена файлов.
-3. Если Пульт уже открыт, закройте его через **⌘Q**. В Finder нажмите правой кнопкой на папку с файлами и выберите **Службы → Новый терминал в папке**.
-4. Выполните команду для этой версии. Установщик запустится только после успешной проверки обоих файлов.
-
-```sh
-shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh mac-0.7.10-beta.23 a54747a3935f8d6f313c467ae8e205a3b78085edd6c7a2d165e8d85168ed3ea3 ./Pult-macOS.zip
-```
-
-Пульт появится в папке **Программы**. Эта бета подписана локально и не проходила нотариальную проверку Apple. [Подробности об обновлении и резервной копии](desktop/README.md#обновление-на-mac-с-apple-silicon).
-
-## Первый запуск
-
-- **Чат через Codex CLI на всех трёх платформах.** Откройте **Аккаунты → Как подключить**. Если мастер предлагает выбор, нажмите **Codex CLI**. Выполните команду установки из мастера, нажмите **Проверить установку → Войти через ChatGPT** и завершите вход в браузере. Проверьте аккаунт и остаток лимита в Пульте, затем нажмите **Новый чат**.
-- **Codex Web на Mac в версии 0.7.10.** Нажмите **Codex Web → Открыть в браузере** или **Открыть в Пульте**. Войдите на сайте OpenAI. Для этого режима CLI не нужен. Веб-вход и профили CLI независимы.
+**Desktop 0.9.1 · Бета** · [Скачать для Windows и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
 
 ![Пульт в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
 
+## Ветка 0.9.1 для Mac и тестирования
+
+- Для Apple Silicon откройте [выпуски macOS](https://github.com/mote4ka/Pult/releases) и следуйте [инструкции обновления](desktop/README.md#обновление-на-mac-с-apple-silicon). Выпуск Mac помечен как предварительный. Ссылка Latest ведёт на сборку основной ветки для Windows и Fedora.
+- Для облачной задачи выберите **Codex Web → Открыть в браузере**. На Mac с Chrome есть отдельное окно **В окне Chrome**. Если встроенное окно показывает `Operation timed out`, вернитесь в Пульт и откройте сайт через браузер. Профиль CLI подключается отдельно.
+- Раздел **Ollama и агенты** работает с установленными локальными моделями. [Руководство по локальным задачам](desktop/README.md#ollama-и-агенты).
+
+## Установка на Windows и Fedora
+
+1. Откройте [последнюю сборку](https://github.com/mote4ka/Pult/releases/latest). Для Windows x64 выберите **Установщик** (`Pult-Setup.exe`) или **EXE без установки** (`Pult.exe`). Для Fedora 44 x86_64 нажмите **Скачать RPM** и разверните «Установка на Fedora». В описании выпуска также есть ссылка на контрольные суммы.
+2. В Пульте откройте **Аккаунты → Как подключить**. Если [Codex CLI](https://github.com/openai/codex#installation) ещё не установлен, скопируйте команду для вашей системы в терминал. Нажмите **Проверить установку**, затем **Войти через ChatGPT** и завершите вход в браузере.
+3. Откройте **Аккаунты** и проверьте адрес, рабочее пространство и остаток лимита. Первый профиль использует текущий вход Codex CLI.
+4. Нажмите **Новый чат**. Чтобы выбрать модель и уровень рассуждения, нажмите название модели рядом со стрелкой отправки.
+
 При обновлении с 0.4.0 Пульт переносит переписку каждого проекта в его первый чат и сохраняет привязки сессий. Версия 0.6.0 обновляет схему базы данных. Для возможного отката перед первым запуском закройте приложение и сохраните копию [локальной базы](desktop/README.md#локальные-данные-и-импорт).
+
+### Перед обновлением
+
+В версии 0.9.0 откройте **Настройки → Резервные копии → Создать копию**. В предыдущих версиях сначала закройте Пульт и сохраните отдельно папку с базой. При удалении приложения оставьте данные на диске. [Инструкция по восстановлению](desktop/README.md#обновление-и-восстановление).
 
 ## Чаты и модели
 
@@ -86,6 +43,8 @@ shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh mac-0.7.10-beta.23 a547
 
 | Действие | Windows и Linux | macOS |
 | --- | --- | --- |
+| Перейти к чату или аккаунтам | `Ctrl + 1` / `Ctrl + 2` | `⌘ + 1` / `⌘ + 2` |
+| Закрыть меню или остановить ответ в поле ввода | `Esc` | `Esc` |
 | Создать чат | `Ctrl + N` | `⌘ + N` |
 | Найти чат или проект | `Ctrl + K` | `⌘ + K` |
 | Отправить сообщение | `Enter` | `Return` |
@@ -124,7 +83,7 @@ shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh mac-0.7.10-beta.23 a547
 | :---: | :---: | :---: |
 | [![Графитовая тема с зелёным акцентом](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Тёмная тема Codex](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Тёплая тёмная тема в стиле Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
 
-В локальных чатах за ответы во всех трёх темах отвечает Codex CLI. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
+Для чатов Codex CLI доступны три темы. Claude Code доступен только как оформление. На снимках использованы тестовая переписка и демонстрационный адрес.
 
 ## Аккаунты, лимиты и данные
 
@@ -142,7 +101,7 @@ shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh mac-0.7.10-beta.23 a547
 Откройте новый терминал в папке, куда хотите скачать проект, и выполните команды по очереди
 
 ```sh
-git clone --branch feature/desktop-agents --single-branch https://github.com/mote4ka/Pult.git Pult-agents
+git clone --branch feature/subscription-hub --single-branch https://github.com/mote4ka/Pult.git Pult-agents
 cd Pult-agents/desktop
 npm ci
 ollama pull qwen2.5:1.5b
@@ -160,7 +119,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает Windows EXE и RPM, проверяет запуск в Fedora 44 и публикует оба файла в [Releases](https://github.com/mote4ka/Pult/releases) как бета-версию. Чтобы проверить только сборку для Apple Silicon, запустите Desktop вручную с `mac_demo`. Пуш отдельного тега `v*` добавляет приложение macOS в ZIP и готовит черновик полного релиза. [Локальная сборка и установка RPM](desktop/README.md).
+При пуше в `main` [GitHub Actions](.github/workflows/desktop.yml) собирает два EXE для Windows и RPM для Fedora 44, проверяет установку и публикует файлы в [Releases](https://github.com/mote4ka/Pult/releases). Метка **Latest** ведёт на последнюю успешную сборку. Слово **Beta** в названии указывает, что версия тестовая. Чтобы проверить только сборку для Apple Silicon, запустите Desktop вручную с `mac_demo`. Пуш отдельного тега `v*` добавляет приложение macOS в ZIP и готовит черновик полного релиза. [Локальная сборка и установка RPM](desktop/README.md).
 
 ## Документация
 

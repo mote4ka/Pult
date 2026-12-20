@@ -65,6 +65,36 @@ describe('Workspace', () => {
     expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
   })
 
+  it('requires confirmation of the selected backup and keeps the dialog usable on failure', async () => {
+    const user = userEvent.setup()
+    const first = { id: 'one', created: 1710000000000, bytes: 4096 }
+    const second = { id: 'two', created: 1720000000000, bytes: 8192 }
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'list_backups') return [first]
+      if (cmd === 'backup_workspace') return [second, first]
+      if (cmd === 'restore_workspace') throw 'Копия повреждена'
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByLabelText('Настройки'))
+    await user.click(screen.getByText('Резервные копии'))
+    await screen.findByLabelText('Сохранённые копии')
+    await user.click(screen.getByText('Создать копию'))
+    await screen.findByText('Копия сохранена и проверена.')
+    await user.click(screen.getByText('Восстановить…'))
+    await user.selectOptions(screen.getByLabelText('Сохранённые копии'), 'one')
+    expect(screen.queryByText('Заменить базу')).toBeNull()
+    await user.click(screen.getByText('Восстановить…'))
+    await user.click(screen.getByText('Отмена'))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'restore_workspace')).toBe(false)
+    await user.click(screen.getByText('Восстановить…'))
+    await user.click(screen.getByText('Заменить базу'))
+    await screen.findByText('Копия повреждена')
+    expect(invoke).toHaveBeenCalledWith('restore_workspace', { id: 'one', revision: 3 })
+    await user.click(screen.getByText('Готово'))
+    expect(screen.queryByText('Создать копию')).toBeNull()
+  })
+
   it('restores the selected theme independently of the current chat', async () => {
     const user = userEvent.setup()
     const first = render(<App />)
@@ -128,7 +158,8 @@ describe('Workspace', () => {
     await screen.findByText('One')
     await user.type(screen.getByLabelText('Сообщение'), 'черновик')
     await user.click(screen.getByLabelText('Выбрать модель'))
-    await user.click(screen.getByRole('button', { name: 'Two' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One' }))
+    await user.keyboard('{ArrowDown}{Enter}')
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
       revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
     })
@@ -267,7 +298,10 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
     request: expect.objectContaining({ profile: 'b', identity: 'b', context: '', text: 'hello', project: 'atlas' }),
   }))
-  await user.click(screen.getByRole('button', { name: 'Остановить' }))
+  await user.keyboard('{Control>}k{/Control}{Escape}')
+  expect(invoke).not.toHaveBeenCalledWith('cancel_turn', expect.anything())
+  expect(document.activeElement).toBe(screen.getByLabelText('Сообщение'))
+  await user.keyboard('{Escape}')
   await screen.findByRole('button', { name: 'Отправить' })
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
 })
@@ -646,6 +680,28 @@ describe('Account setup', () => {
       ['login_profile', 'choose_profile', 'send_message', 'apply_change'].includes(cmd))).toBe(false)
   })
 
+  it('offers an independent Chrome window after a timeout without forwarding login state', async () => {
+    const user = userEvent.setup()
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      mock(initial(), (cmd, args) => {
+        if (cmd === 'inspect_profile') return missing
+        if (cmd === 'open_codex_web' && args.target === 'chrome') throw 'Не удалось открыть Google Chrome'
+      })
+      render(<App />)
+      await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+      await user.click(screen.getByText('Открыть в Пульте'))
+      await screen.findByText(/Если после пароля появилось/)
+      await user.click(screen.getByText('В окне Chrome'))
+      await screen.findByText('Не удалось открыть Google Chrome')
+      await user.click(screen.getByText('Открыть в браузере'))
+      await screen.findByText('Ссылка передана браузеру.')
+      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toEqual([
+        ['open_codex_web', { target: 'app' }], ['open_codex_web', { target: 'chrome' }], ['open_codex_web', { target: 'browser' }],
+      ])
+    } finally { platform.mockRestore() }
+  })
+
   it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
@@ -904,4 +960,52 @@ describe('Account setup', () => {
     await screen.findByText(/two@example.org/)
     expect(screen.queryByText(/5 ч · осталось 12%/)).toBeNull()
   })
+})
+
+it('supports Command shortcuts and restores keyboard focus after closing a popup', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await screen.findByText('Чем могу помочь?')
+  const theme = screen.getByRole('button', { name: 'Оформление' })
+  theme.focus()
+  await user.keyboard('{Enter}{End}')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Claude Code' }))
+  await user.keyboard('{Home}{ArrowUp}{Escape}')
+  expect(document.activeElement).toBe(theme)
+  await user.keyboard('{Meta>}2{/Meta}')
+  await screen.findByText('Пул аккаунтов')
+  await user.keyboard('{Meta>}1{/Meta}')
+  await screen.findByText('Чем могу помочь?')
+  await user.keyboard('{Meta>}k{/Meta}')
+  expect(document.activeElement).toBe(screen.getByLabelText('Поиск чатов'))
+  await user.keyboard('{Escape}')
+  expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+})
+
+it('invalidates cached quotas on a short resume and coalesces pageshow and focus', async () => {
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  let probes = 0
+  let done!: () => void
+  const pause = new Promise<void>(resolve => { done = resolve })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd !== 'inspect_profile') return false
+    if (++probes > 1) await pause
+    return { user: 'A', identity: 'A', plan: 'Pro', ready: true, models: [], checkedAt: Math.floor(Date.now() / 1000),
+      windows: [{ label: '5 ч', reset: null, left: probes === 1 ? 34 : 50 }] }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('34%')
+  await act(async () => {
+    document.dispatchEvent(new Event('resume'))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    window.dispatchEvent(new Event('focus'))
+  })
+  expect(screen.queryByText('34%')).toBeNull()
+  expect(screen.getByText(/Лимиты устарели/)).toBeDefined()
+  await act(async () => done())
+  await screen.findByText('50%')
+  expect(probes).toBe(2)
 })

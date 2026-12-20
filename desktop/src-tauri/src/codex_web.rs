@@ -18,6 +18,8 @@ const BROWSER_FAILED: Failure =
 pub enum Target {
     App,
     Browser,
+    #[cfg(target_os = "macos")]
+    Chrome,
 }
 
 // Apply this check to top-level redirects as well as links. Never forward a
@@ -34,6 +36,9 @@ fn allowed(url: &Url) -> bool {
                     | "auth.chatgpt.com"
                     | "auth.openai.com"
                     | "auth0.openai.com"
+                    // WKWebView also applies this policy to sign-in subframes.
+                    | "setup.auth.openai.com"
+                    | "sentinel.openai.com"
                     | "accounts.google.com"
                     | "appleid.apple.com"
                     | "account.apple.com"
@@ -101,7 +106,18 @@ fn show_web(app: &AppHandle) -> Result<()> {
     builder.build().map(|_| ()).map_err(|_| WINDOW_FAILED)
 }
 
-async fn show_browser() -> Result<()> {
+#[cfg(target_os = "macos")]
+fn chrome_args() -> [&'static str; 5] {
+    [
+        "-n",
+        "-b",
+        "com.google.Chrome",
+        "--args",
+        "--app=https://chatgpt.com/codex/cloud",
+    ]
+}
+
+async fn show_browser(target: Target) -> Result<()> {
     use std::process::Stdio;
     use tokio::process::Command;
 
@@ -117,18 +133,27 @@ async fn show_browser() -> Result<()> {
     #[cfg(not(any(target_os = "macos", windows)))]
     let mut command = Command::new("xdg-open");
 
+    let error = match target {
+        Target::Browser => {
+            command.arg(CLOUD);
+            BROWSER_FAILED
+        }
+        #[cfg(target_os = "macos")]
+        Target::Chrome => {
+            command.args(chrome_args());
+            Failure("Не удалось открыть Google Chrome. Если он не установлен, нажмите «Открыть в браузере».")
+        }
+        Target::App => return Err(WINDOW_FAILED),
+    };
     let status = command
-        .arg(CLOUD)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .await
-        .map_err(|_| BROWSER_FAILED)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(BROWSER_FAILED)
+        .await;
+    match status {
+        Ok(exit) if exit.success() => Ok(()),
+        _ => Err(error),
     }
 }
 
@@ -136,7 +161,7 @@ async fn show_browser() -> Result<()> {
 pub async fn open_codex_web(app: AppHandle, target: Target) -> Result<()> {
     match target {
         Target::App => show_web(&app),
-        Target::Browser => show_browser().await,
+        browser => show_browser(browser).await,
     }
 }
 
@@ -150,6 +175,8 @@ mod tests {
         for url in [
             CLOUD,
             "https://auth.openai.com/log-in",
+            "https://setup.auth.openai.com/",
+            "https://sentinel.openai.com/",
             "https://chatgpt.com/auth/callback?code=example",
         ] {
             assert!(allowed(&Url::parse(url).unwrap()));
@@ -161,6 +188,8 @@ mod tests {
         for url in [
             "http://chatgpt.com/codex/cloud",
             "https://chatgpt.com.example.org/",
+            "https://setup.auth.openai.com.example.org/",
+            "https://other.openai.com/",
             "https://auth.openai.com@other.example/",
             "https://user:pass@chatgpt.com/",
             "https://chatgpt.com:444/",
@@ -174,6 +203,25 @@ mod tests {
         ] {
             assert!(!allowed(&Url::parse(url).unwrap()), "{url}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chrome_only_receives_the_fixed_cloud_address() {
+        assert_eq!(
+            chrome_args(),
+            [
+                "-n",
+                "-b",
+                "com.google.Chrome",
+                "--args",
+                &format!("--app={CLOUD}")
+            ]
+        );
+        assert!(matches!(
+            serde_json::from_str::<Target>(r#""chrome""#),
+            Ok(Target::Chrome)
+        ));
     }
 
     #[test]

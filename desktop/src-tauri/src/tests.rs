@@ -393,3 +393,111 @@ fn failed_upgrade_leaves_old_database_at_its_original_revision() {
     assert!(db.prepare("SELECT project FROM chat_sessions").is_ok());
     assert!(db.prepare("SELECT * FROM chats").is_err());
 }
+
+#[test]
+fn backup_restores_wal_messages_and_keeps_a_reversible_safety_copy() {
+    let (dir, store) = fixture();
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL;
+        INSERT INTO profile_logins VALUES('codex','test');
+        INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+          VALUES(1,'first','codex','test','hello','','saved','done','',1,'first');
+        INSERT INTO chat_sessions VALUES('first','codex','test','mutable',1);
+        INSERT INTO operations VALUES('op',1);
+        INSERT INTO context_blocks VALUES('first','codex');
+        UPDATE projects SET note='before';
+        UPDATE chats SET goal='goal';",
+    )
+    .unwrap();
+    let copy = store.backup().unwrap().remove(0);
+    assert!(copy.bytes > 0);
+    db.execute_batch(
+        "UPDATE projects SET note='after'; UPDATE turns SET answer='newer';
+        UPDATE workspace SET revision=7;",
+    )
+    .unwrap();
+    assert!(store.restore(&copy.id, 0).is_err());
+    assert_eq!(store.copies().unwrap().len(), 1);
+    store.restore(&copy.id, 7).unwrap();
+    let restored = store.workspace().unwrap();
+    assert_eq!(restored.revision, 8);
+    assert_eq!(restored.projects[0].note, "before");
+    assert_eq!(restored.projects[0].blocked, ["codex"]);
+    assert_eq!(store.history("first").unwrap()[0].answer, "saved");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM chat_sessions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT identity FROM profile_logins", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "test"
+    );
+    assert!(store
+        .apply(
+            7,
+            CreateProject {
+                name: "stale".into()
+            }
+        )
+        .is_err());
+    let saved = store.copies().unwrap();
+    assert_eq!(saved.len(), 2);
+    let safety = saved.iter().find(|c| c.id != copy.id).unwrap();
+    store.restore(&safety.id, 8).unwrap();
+    assert_eq!(store.workspace().unwrap().projects[0].note, "after");
+    assert_eq!(store.history("first").unwrap()[0].answer, "newer");
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn backup_rejects_bad_ids_corruption_and_concurrent_clients() {
+    let (dir, store) = fixture();
+    let copy = store.backup().unwrap().remove(0);
+    let live = store.activity(false).unwrap();
+    assert!(store.activity(false).is_ok());
+    assert!(store.backup().is_err());
+    assert!(store.restore(&copy.id, 0).is_err());
+    drop(live);
+    let restoring = store.activity(true).unwrap();
+    assert!(store.activity(false).is_err());
+    drop(restoring);
+    assert!(store.restore("../desktop", 0).is_err());
+    let path = dir
+        .path()
+        .join("backups")
+        .join(format!("{}.sqlite", copy.id));
+    std::fs::write(path, b"broken").unwrap();
+    assert!(store.restore(&copy.id, 0).is_err());
+    assert_eq!(store.workspace().unwrap().revision, 0);
+    assert_eq!(store.copies().unwrap().len(), 1);
+}
+
+#[test]
+fn restore_rolls_back_if_the_replacement_workspace_is_incomplete() {
+    let (_dir, store) = fixture();
+    let db = store.open().unwrap();
+    // Structurally valid SQLite without the required singleton workspace row.
+    db.execute("DELETE FROM workspace", []).unwrap();
+    let copy = store.backup().unwrap().remove(0);
+    db.execute(
+        "INSERT INTO workspace(id,revision,imported,edited) VALUES(1,10,0,10)",
+        [],
+    )
+    .unwrap();
+    db.execute("UPDATE projects SET name='Current'", [])
+        .unwrap();
+    assert!(store.restore(&copy.id, 10).is_err());
+    let current = store.workspace().unwrap();
+    assert_eq!(current.projects[0].name, "Current");
+    assert_eq!(current.revision, 10);
+}

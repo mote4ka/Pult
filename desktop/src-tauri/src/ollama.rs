@@ -2,6 +2,7 @@
 use crate::{
     chat::Runtime,
     domain::{Failure, Result},
+    storage::Store,
 };
 use reqwest::{redirect::Policy, Client, Response};
 use serde::{Deserialize, Serialize};
@@ -201,12 +202,14 @@ async fn generate(
 
 #[tauri::command]
 pub async fn ollama_chat(
+    store: State<'_, Store>,
     runtime: State<'_, Runtime>,
     operation: String,
     model: Model,
     messages: Vec<Message>,
     stream: Channel<String>,
 ) -> Result<String> {
+    let _active = store.activity(false)?;
     let (_guard, stop) = runtime.register_local(&operation)?;
     tokio::select! {
         biased;

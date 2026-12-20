@@ -482,3 +482,13 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
   .setup-actions button { width: 100%; }
   .web-address { padding-inline: 16px; }
 }
+.popup button.plain:focus-visible { background: var(--hover); outline-offset: -2px; }
+.backups { margin-block: 12px; }
+.backups select { width: 100%; margin-bottom: 8px; }
+.backups > .plain { border: 1px solid var(--edge); padding: 6px 12px; }
+.shortcuts summary, .backups summary { color: var(--mint); cursor: pointer; }
+.shortcuts p { font-size: 13px; margin-block: 6px; }
+
+.account-web .setup-actions { flex-wrap: wrap; }
+.web-retry { color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+.web-note p + strong { display: block; margin-top: 14px; }

@@ -6,9 +6,10 @@ import { AppWindow, ArrowLeft, ExternalLink, Globe, LockKeyhole, SquareTerminal 
 export type SetupMode = 'cli' | 'web'
 export const preferredMode = (): SetupMode => localStorage.getItem('setup-mode') === 'web' ? 'web' : 'cli'
 
-type Target = 'app' | 'browser'
+type Target = 'app' | 'browser' | 'chrome'
 
 function WebActions({ compact = false, locked = false }: { compact?: boolean, locked?: boolean }) {
+  const mac = /Mac/i.test(navigator.platform)
   const [opening, setOpening] = useState<Target>()
   const [opened, setOpened] = useState<Target>()
   const [problem, setProblem] = useState('')
@@ -33,12 +34,17 @@ function WebActions({ compact = false, locked = false }: { compact?: boolean, lo
       <button className={compact ? undefined : "primary"} disabled={locked || !!opening} onClick={() => void launch('browser')}>
         <ExternalLink />{opening === 'browser' ? 'Открываем сайт…' : 'Открыть в браузере'}
       </button>
+      {mac && <button disabled={locked || !!opening} onClick={() => void launch('chrome')}>
+        <Globe />{opening === 'chrome' ? 'Открываем Chrome…' : 'В окне Chrome'}
+      </button>}
       <button disabled={locked || !!opening} onClick={() => void launch('app')}>
         <AppWindow />{opening === 'app' ? 'Открываем окно…' : 'Открыть в Пульте'}
       </button>
     </div>
+    {opened === 'app' && <p className="web-retry">Если после пароля появилось «Operation timed out», закройте окно с ошибкой и выберите «Открыть в браузере». Вход продолжится в браузере отдельно от Пульта.</p>}
     {problem && <p className="warning" role="alert">{problem}</p>}
-    {opened && <p role="status">{opened === 'app' ? 'Окно Codex Web открыто.' : 'Ссылка передана браузеру.'}</p>}
+    {opened && <p role="status">{opened === 'app' ? 'Окно Codex Web открыто.' : opened === 'chrome'
+      ? 'Ссылка передана Chrome. Проверьте выбранный аккаунт в окне браузера.' : 'Ссылка передана браузеру.'}</p>}
   </>
 }
 
@@ -57,9 +63,10 @@ function CodexWeb() {
     <div className="web-address"><LockKeyhole />chatgpt.com/codex/cloud</div>
     <div className="setup-body">
       <h2>Codex в облаке</h2>
-      <p>Войдите на сайте OpenAI в системном браузере или в отдельном окне Пульта. Устанавливать Codex CLI не нужно.</p>
+      <p>Для входа откройте сайт OpenAI в браузере. Устанавливать Codex CLI не нужно.</p>
       <WebActions />
       <div className="web-note">
+        {/Mac/i.test(navigator.platform) && <p>«В окне Chrome» запускает сайт как отдельное приложение с профилем Google Chrome. Требуется установленный Chrome.</p>}
         <strong>Проверьте аккаунт на сайте</strong>
         <p>Окно общее для всех проектов. Смена профиля CLI не меняет веб-аккаунт. Пульт не переносит сюда чаты, файлы и лимиты.</p>
         <p>Встроенное окно блокирует всплывающие окна и некоторые переходы. Если вход остановился, откройте сайт в браузере и продолжайте там. Входы в браузере, окне Пульта и CLI независимы.</p>

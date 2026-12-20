@@ -149,7 +149,15 @@ export default function App() {
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.code === 'Digit1' || e.code === 'Digit2') {
+        e.preventDefault()
+        showSearch(false)
+        setPool(e.code === 'Digit2')
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(
+          e.code === 'Digit2' ? '.account-actions button' : '.compose textarea[aria-label="Сообщение"]:enabled, .route select:enabled'
+        )?.focus())
+      }
       if (e.code === 'Comma') { e.preventDefault(); showPreferences(true) }
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
       if (e.code === 'KeyK') {
@@ -263,7 +271,7 @@ export default function App() {
       </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
-    {preferences && <Preferences settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences drafts={local || routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

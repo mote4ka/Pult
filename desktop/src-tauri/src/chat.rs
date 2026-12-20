@@ -485,6 +485,7 @@ pub async fn login_profile(
     profile: String,
     project: String,
 ) -> Result<()> {
+    let _activity = state.activity(false)?;
     let cfg = state.login_config(&project, &profile)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
     let cached = runtime
@@ -527,6 +528,7 @@ pub async fn send_message(
     approvals: State<'_, Approvals>,
     stream: Channel<String>,
 ) -> Result<()> {
+    let _activity = state.activity(false)?;
     let mut request = request;
     request.authorize_context(&approvals)?;
     let prompt = request.prompt()?;

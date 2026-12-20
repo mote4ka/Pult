@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Conversation } from '../ipc/workspace'
+import { Popup } from './Popup'
 import { useWorkspace } from '../state/workspace'
 import type { Model } from './Usage'
 
@@ -21,26 +22,29 @@ export function generation(chat: Conversation, models: Model[]) {
 
 export function ModelPicker({ chat, models, disabled }: { chat: Conversation, models: Model[], disabled: boolean }) {
   const [menu, open] = useState<'models' | 'effort'>()
+  const trigger = useRef<HTMLButtonElement>(null)
   const ref = useRef<HTMLDivElement>(null)
   const { save, busy } = useWorkspace()
   const { model, effort } = generation(chat, models)
   useEffect(() => {
     const hide = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) open(undefined) }
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') open(undefined) }
     document.addEventListener('pointerdown', hide)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', hide); document.removeEventListener('keydown', escape) }
+    return () => { document.removeEventListener('pointerdown', hide) }
   }, [])
   async function pick(choice: Model, reasoning: string | null) {
-    if (await save({ type: 'setModel', id: chat.id, model: choice.id, effort: reasoning })) open(undefined)
+    if (await save({ type: 'setModel', id: chat.id, model: choice.id, effort: reasoning })) {
+      open(undefined)
+      trigger.current?.focus()
+    }
   }
   return <div className="model-picker" ref={ref}>
-    <button className="plain pick" aria-label="Выбрать модель" title="Модель и уровень рассуждения"
+    <button ref={trigger} className="plain pick" aria-label="Выбрать модель" title="Модель и уровень рассуждения"
       disabled={!models.length || disabled || busy} aria-expanded={!!menu} onClick={() => open(menu ? undefined : 'models')}>
       <strong className="truncate">{model?.label ?? chat.model ?? 'Модель'}</strong>
       {effort && <span className="effort">{effortName(effort)}</span>}<ChevronDown />
     </button>
-    {menu && <div className="popup model-list">
+    {menu && <Popup trigger={trigger} close={() => open(undefined)} className="model-list"
+      label={menu === 'models' ? 'Выбор модели' : 'Глубина рассуждения'}>
       {menu === 'models' || !model ? <>
         {model && model.efforts.length > 0 && <button className="plain reasoning" onClick={() => open('effort')}>
           Рассуждение<small className="ml-auto">{effort && effortName(effort)}</small><ChevronRight />
@@ -55,6 +59,6 @@ export function ModelPicker({ chat, models, disabled }: { chat: Conversation, mo
         {model.efforts.map(value => <button key={value} className="plain" disabled={busy} aria-pressed={value === effort}
           onClick={() => void pick(model, value)}>{effortName(value)}{value === effort && <Check className="ml-auto" />}</button>)}
       </>}
-    </div>}
+    </Popup>}
   </div>
 }

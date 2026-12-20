@@ -54,22 +54,41 @@ jobs:
       - run: cargo +stable fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo +stable clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Build Windows executable
+      - name: Build Windows executable and per-user installer
         if: runner.os == 'Windows'
         run: |
-          npm run build
+          npm run tauri -- build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath src-tauri/target/release/pult-desktop.exe -Destination Pult.exe
+          $installer = @(Get-ChildItem -LiteralPath src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          Copy-Item -LiteralPath $installer[0].FullName -Destination Pult-Setup.exe
+      - name: Test Windows setup, upgrade and removal
+        if: runner.os == 'Windows'
+        env:
+          PULT_RUNNER_ENV: ${{ runner.environment }}
+        run: ./scripts/test-windows.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'Windows'
         with:
           name: Pult-Windows-x86_64
-          path: desktop/Pult.exe
+          path: |
+            desktop/Pult.exe
+            desktop/Pult-Setup.exe
           if-no-files-found: error
       - name: Open and refocus the native Codex Web window without a login
         if: runner.os == 'macOS' && inputs.mac_demo
         timeout-minutes: 4
         run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example codex_web_smoke
+      - name: Verify standalone Chrome launch on Mac when installed
+        if: runner.os == 'macOS' && inputs.mac_demo
+        run: |
+          if [[ -d "/Applications/Google Chrome.app" ]]; then
+            /usr/bin/open -n -b com.google.Chrome --args --app=https://chatgpt.com/codex/cloud
+            echo "Chrome launch request accepted"
+          else
+            echo "Chrome not installed on this runner"
+          fi
       - name: Test update safeguards and rollback
         if: runner.os == 'macOS'
         run: /bin/bash scripts/test-update-macos.sh
@@ -99,6 +118,9 @@ jobs:
           shasum -a 256 -c Pult-macOS.zip.sha256
           ditto -x -k Pult-macOS.zip "$RUNNER_TEMP/verify-pult"
           verify_app "$RUNNER_TEMP/verify-pult/Pult.app"
+          extracted="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
+          python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
       - name: Install Mac demo twice in an isolated folder and verify backup
         if: runner.os == 'macOS' && inputs.mac_demo
         run: |
@@ -162,7 +184,8 @@ jobs:
           shasum -a 256 -c SHA256SUMS && /bin/bash update-macos.sh $tag $(cut -d' ' -f1 SHA256SUMS | head -1) ./Pult-macOS.zip
           \`\`\`
           Установщик сохраняет копию прежнего приложения из /Applications и локальной базы, если они есть.
-          Для веб-версии выберите «Codex Web» → «Открыть в Пульте». При проблемах со входом используйте «Открыть в браузере».
+          При тайм-ауте после пароля выберите «Codex Web» → «Открыть в браузере» или «В окне Chrome». Входы независимы.
+          «Ollama и агенты» работает с уже установленными локальными моделями. Резервные копии доступны в настройках.
           Для локального чата выберите «Аккаунты» → «Как подключить» → «Codex CLI». Веб-вход и профили CLI независимы.
           EOF
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
@@ -220,6 +243,7 @@ jobs:
       - name: Install and launch under Fedora
         run: |
           docker run --rm -i -v "$PWD/src-tauri/target/release/bundle/rpm:/rpm:ro" \
+            -v "$PWD/scripts:/checks/scripts:ro" -v "$PWD/src-tauri/migrations:/checks/src-tauri/migrations:ro" \
             registry.fedoraproject.org/fedora:44 bash -seu < scripts/test-fedora.sh
 
   release:

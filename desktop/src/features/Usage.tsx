@@ -50,7 +50,7 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   const [checks] = useState(() => new ProfileChecks(inspect, (id, value) => {
     setAccounts(prev => {
       const current = prev[id]
-      if (current && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
+      if (current && !current.stale && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
         return { ...prev, [id]: { ...current, stale: true } }
       }
       return { ...prev, [id]: value }
@@ -69,10 +69,13 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   useEffect(() => {
     let previous = localTime()
     let lastPoll = +previous.date
-    function tick() {
+    let lastResume = -Infinity
+    function tick(event?: Event) {
       const current = localTime()
       const seconds = Math.floor(+current.date / 1000)
-      const resume = clockChanged(previous, current)
+      const restored = event?.type === 'resume' || (event?.type === 'pageshow' && (event as PageTransitionEvent).persisted)
+      const resume = clockChanged(previous, current) || (restored && +current.date - lastResume > 1000)
+      if (resume) lastResume = +current.date
       setNow(current.date)
       if (resume || +current.date - lastPoll >= 15 * 60_000) {
         lastPoll = +current.date
@@ -90,10 +93,14 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
     }
     const timer = setInterval(tick, 30_000)
     window.addEventListener('focus', tick)
+    window.addEventListener('pageshow', tick)
+    document.addEventListener('resume', tick)
     document.addEventListener('visibilitychange', tick)
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', tick)
+      window.removeEventListener('pageshow', tick)
+      document.removeEventListener('resume', tick)
       document.removeEventListener('visibilitychange', tick)
     }
   }, [checks])

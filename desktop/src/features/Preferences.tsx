@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Backups } from './Backups'
 import { Bell, X } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
@@ -26,9 +27,10 @@ export function readSettings(): Settings {
   return result
 }
 
-export function Preferences({ settings, save, close, tray }: {
-  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean,
+export function Preferences({ settings, save, close, tray, drafts }: {
+  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
 }) {
+  const [pending, setPending] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -42,10 +44,10 @@ export function Preferences({ settings, save, close, tray }: {
       save(next)
     }} />{label}</label>
   }
-  return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={close} className="preferences">
+  return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => pending ? e.preventDefault() : close()} className="preferences">
     <div className="flex items-center justify-between">
       <h2 id="prefs-title">Настройки</h2>
-      <button className="icon" aria-label="Закрыть" onClick={close}><X /></button>
+      <button className="icon" aria-label="Закрыть" disabled={pending} onClick={close}><X /></button>
     </div>
     {option('masked','Скрывать адреса аккаунтов')}
     <small>Адреса в переписке и заметках остаются видны.</small>
@@ -57,8 +59,15 @@ export function Preferences({ settings, save, close, tray }: {
       {option('subscription','За три дня до даты подписки')}
     </fieldset>
     <small>Уведомления приходят только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</small>
+    <Backups drafts={drafts} pending={pending} setPending={setPending} />
+    <details className="shortcuts">
+      <summary>Горячие клавиши</summary>
+      <p>Ctrl на Windows и Linux, ⌘ на macOS</p>
+      <p>1 / 2 — чат и аккаунты · K — поиск · N — новый чат · запятая — настройки</p>
+      <p>В меню используйте стрелки и Enter. Esc закрывает меню, а в поле сообщения останавливает ответ в текущем чате.</p>
+    </details>
     {tray && <p>В системном меню Пульта выберите «Скрыть окно», чтобы оставить чаты в фоне. Закрытие окна завершает работу приложения.</p>}
-    <div className="actions flex justify-end"><button className="primary" onClick={close}>Готово</button></div>
+    <div className="actions flex justify-end"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>
   </dialog>
 }
 
