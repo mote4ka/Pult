@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PULT_BETA_BUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_number || '' }}
+
 concurrency:
   group: desktop-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -27,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
     defaults:
       run:
         working-directory: desktop
@@ -93,6 +96,10 @@ jobs:
             codesign --force --sign - "$app"
           fi
           verify_app "$app"
+          COPYFILE_DISABLE=1 tar -czf "$PWD/Pult.app.tar.gz" -C "$(dirname "$app")" Pult.app
+          mkdir "$RUNNER_TEMP/verify-update"
+          tar -xzf Pult.app.tar.gz -C "$RUNNER_TEMP/verify-update"
+          verify_app "$RUNNER_TEMP/verify-update/Pult.app"
           ditto -c -k --sequesterRsrc --keepParent "$app" Pult-macOS.zip
           shasum -a 256 Pult-macOS.zip | tee Pult-macOS.zip.sha256
           shasum -a 256 -c Pult-macOS.zip.sha256
@@ -108,6 +115,7 @@ jobs:
           path: |
             desktop/Pult-macOS.zip
             desktop/Pult-macOS.zip.sha256
+            desktop/Pult.app.tar.gz
           if-no-files-found: error
 
   fedora:
@@ -136,7 +144,7 @@ jobs:
       - run: npm ci
       - name: Build Fedora RPM
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+          if [[ -n "$PULT_BETA_BUILD" ]]; then
             config=$(printf '{"bundle":{"linux":{"rpm":{"release":"0.beta.%s"}}}}' "$GITHUB_RUN_NUMBER")
             npm run build:rpm -- --config "$config"
           else
@@ -146,7 +154,7 @@ jobs:
         run: |
           cd src-tauri/target/release/bundle/rpm
           rpm -qip ./*.rpm
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+          if [[ -n "$PULT_BETA_BUILD" ]]; then
             test "$(rpm -qp --qf '%{RELEASE}' ./*.rpm)" = "0.beta.$GITHUB_RUN_NUMBER"
           fi
           rpm -qpR ./*.rpm
@@ -167,6 +175,7 @@ jobs:
   release:
     name: Publish beta or prepare tagged release
     needs: [verify, fedora]
+    environment: pult-updater
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
@@ -182,6 +191,21 @@ jobs:
           pattern: Pult-*
           merge-multiple: true
           path: packages
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install pinned signing CLI and independent verifier
+        run: |
+          npm ci --prefix desktop --ignore-scripts
+          sudo apt-get update
+          sudo apt-get install -y minisign
+      - name: Sign versioned update packages
+        working-directory: packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.PULT_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: node ../desktop/scripts/sign-updates.mjs
       - name: Verify packages and create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

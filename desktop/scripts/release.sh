@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called only by the publish job, after both the Windows and Fedora checks.
+# Called only by the publish job, after the Windows, Apple Silicon and Fedora checks.
 set -euo pipefail
 
 [[ "$GITHUB_EVENT_NAME" == push ]] || exit 0
@@ -12,7 +12,8 @@ rpm_files=(*.rpm)
   exit 1
 }
 sha256sum -c SHA256SUMS
-assets=(Pult.exe Pult-Setup.exe "${rpm_files[0]}")
+sha256sum -c Pult-macOS.zip.sha256
+assets=(Pult.exe Pult-Setup.exe "${rpm_files[0]}" Pult.app.tar.gz)
 
 case "$GITHUB_REF" in
   refs/heads/main)
@@ -23,14 +24,20 @@ case "$GITHUB_REF" in
   refs/tags/v*)
     tag="$GITHUB_REF_NAME"
     title="Pult $tag"
-    test -s Pult-macOS.zip
-    sha256sum -c Pult-macOS.zip.sha256
-    assets+=(Pult-macOS.zip)
     options=(--verify-tag --draft --generate-notes)
     ;;
   *) exit 0 ;;
 esac
 
+# Check the actual manifest signatures against the key shipped inside Pult.
+test "v$(jq -er .version latest.json)" = "$tag"
+jq -er .plugins.updater.pubkey ../desktop/src-tauri/tauri.conf.json | base64 -d > updater.pub
+for file in "${assets[@]}"; do
+  url="https://github.com/mote4ka/Pult/releases/download/$tag/$file"
+  jq -er --arg url "$url" '.platforms[] | select(.url == $url) | .signature' latest.json | base64 -d > package.minisig
+  minisign -Vm "$file" -x package.minisig -p updater.pub
+done
+assets+=(Pult-macOS.zip latest.json)
 sha256sum "${assets[@]}" > SHA256SUMS
 assets+=(SHA256SUMS)
 repo="https://github.com/$GITHUB_REPOSITORY"
@@ -59,13 +66,11 @@ size() {
 | Windows x64 | **[Установщик]($download/Pult-Setup.exe)** | $(size Pult-Setup.exe) МиБ |
 | Windows x64 | **[EXE без установки]($download/Pult.exe)** | $(size Pult.exe) МиБ |
 | Fedora 44 x86_64 | **[Скачать RPM]($download/$rpm)** | $(size "$rpm") МиБ |
-EOF
-  if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-    echo "| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |"
-  fi
-  cat <<EOF
+| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |
 
-**Обновление.** В настройках создайте резервную копию и закройте Pult. На Windows запустите установщик или замените отдельный EXE. При удалении оставьте данные приложения на диске.
+**Как обновиться**
+
+С версии 0.11.0 откройте **Настройки → Обновления → Проверить** и нажмите **Установить**. Для более ранних версий сделайте резервную копию, закройте Pult и установите этот выпуск вручную. На macOS перенесите Pult.app в «Программы». Сборка для Apple Silicon подписана локально без нотарификации Apple.
 
 **Первый запуск.** Откройте **Аккаунты → Как подключить**. Мастер поможет установить Codex CLI и войти через ChatGPT.
 
@@ -80,7 +85,7 @@ sudo dnf install ./$rpm
 
 </details>
 
-[Контрольные суммы SHA-256]($download/SHA256SUMS) · [Руководство]($repo/blob/$GITHUB_SHA/desktop/README.md) · [Сборка №$GITHUB_RUN_NUMBER]($repo/actions/runs/$GITHUB_RUN_ID) · [Коммит ${GITHUB_SHA:0:7}]($repo/commit/$GITHUB_SHA)
+[Манифест обновлений]($download/latest.json) · [Пакет обновления macOS]($download/Pult.app.tar.gz) · [Контрольные суммы SHA-256]($download/SHA256SUMS) · [Руководство]($repo/blob/$GITHUB_SHA/desktop/README.md) · [Сборка №$GITHUB_RUN_NUMBER]($repo/actions/runs/$GITHUB_RUN_ID) · [Коммит ${GITHUB_SHA:0:7}]($repo/commit/$GITHUB_SHA)
 EOF
 } > release.md
 options+=(--notes-file release.md)

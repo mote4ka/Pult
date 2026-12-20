@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Backups } from './Backups'
-import { Bell, Database, Palette, Settings2, X } from 'lucide-react'
+import { UpdatePanel, type Updates } from './Updates'
+import { ArrowDownToLine, Bell, Database, Palette, Settings2, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
@@ -10,7 +11,7 @@ import { QuotaJournal } from './quotaJournal'
 
 const Customization = lazy(() => import('./Customization').then(module => ({ default: module.Customization })))
 
-const defaults = { masked: false, warning: true, critical: true, recovery: true, subscription: true }
+const defaults = { autoCheck: true, masked: false, warning: true, critical: true, recovery: true, subscription: true }
 type Settings = typeof defaults
 const key = 'daily-settings'
 
@@ -35,16 +36,19 @@ const sections = [
   { title: 'Общие', icon: Settings2 },
   { title: 'Кастомизация', icon: Palette },
   { title: 'Уведомления', icon: Bell },
+  { title: 'Обновления', icon: ArrowDownToLine },
   { title: 'Резервные копии', icon: Database },
 ] as const
 type Section = typeof sections[number]['title']
 
-export function Preferences({ settings, save, close, tray, drafts, themes }: {
+export function Preferences({ settings, save, close, tray, drafts, themes, updates, signingIn }: {
+  updates: Updates, signingIn: boolean,
   themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
 }) {
   const [section, setSection] = useState<Section>('Общие')
-  const [pending, setPending] = useState(false)
+  const [working, setPending] = useState(false)
+  const pending = working || !!updates.progress
   const [editing, setEditing] = useState(false)
   const nav = useRef<HTMLElement>(null)
   const ref = useRef<HTMLDialogElement>(null)
@@ -58,7 +62,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
     }
   }, [])
   function option(id: keyof Settings, label: string) {
-    return <label className="check"><input type="checkbox" checked={settings[id]} onChange={e => {
+    return <label className="check"><input type="checkbox" disabled={pending} checked={settings[id]} onChange={e => {
       const next = { ...settings, [id]: e.currentTarget.checked }
       localStorage.setItem(key, JSON.stringify(next))
       save(next)
@@ -83,7 +87,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
         <h2 id="prefs-title">Настройки</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}</button>)}
+            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}{title === 'Обновления' && updates.available && <span className="update-dot" title="Доступно обновление" />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">
@@ -117,6 +121,11 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
             {option('subscription','За три дня до даты подписки')}
             <p>Pult показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
           </>}
+          {section === 'Обновления' && <>
+            <UpdatePanel updates={updates} drafts={drafts} signingIn={signingIn} />
+            {option('autoCheck', 'Проверять обновления автоматически')}
+            <p>При запуске и каждые 6 часов Pult проверяет последний выпуск на GitHub. Загрузка и установка начнутся только после нажатия «Установить».</p>
+          </>}
           {section === 'Резервные копии' && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
         </div>
         {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>}
@@ -125,7 +134,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
   </dialog>
 }
 
-type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked'> }
+type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked' | 'autoCheck'> }
 
 // Persist only period markers and the CLI's opaque account identifier, never message text or email.
 export function checkReminders(p: Profile, a: Status | undefined, now: Date, options: Settings, journal: QuotaJournal) {

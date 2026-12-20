@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { useThemes } from './state/themes'
 import { Sidebar, titleOf } from './features/Sidebar'
@@ -70,6 +71,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 export default function App() {
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [settings, configure] = useState(readSettings)
+  const updates = useUpdates(settings.autoCheck)
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
@@ -188,7 +190,7 @@ export default function App() {
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
-  return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
+  return <div data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
@@ -253,7 +255,7 @@ export default function App() {
       </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
-    {preferences && <Preferences themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
   </div>
 }

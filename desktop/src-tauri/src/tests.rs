@@ -460,6 +460,19 @@ fn backup_restores_wal_messages_and_keeps_a_reversible_safety_copy() {
 }
 
 #[test]
+fn update_backup_keeps_the_workspace_idle_until_install_finishes() {
+    let (_dir, store) = fixture();
+    let active = store.activity(false).unwrap();
+    assert!(store.backup_for_update().is_err());
+    drop(active);
+    let installing = store.backup_for_update().unwrap();
+    assert!(store.activity(false).is_err());
+    assert_eq!(store.copies().unwrap().len(), 1);
+    drop(installing);
+    assert!(store.activity(false).is_ok());
+}
+
+#[test]
 fn backup_rejects_bad_ids_corruption_and_concurrent_clients() {
     let (dir, store) = fixture();
     let copy = store.backup().unwrap().remove(0);

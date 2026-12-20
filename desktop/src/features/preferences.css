@@ -173,3 +173,17 @@ button.plain.replay { padding-left: 6px; color: var(--mint); }
   .theme-editor .theme-dimensions label { grid-template-columns: 39% 1fr 54px; }
   .theme-editor .theme-dimensions select { min-width: 0; }
 }
+
+.layout[data-update] .preferences-link::after, .update-dot {
+  content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mint);
+}
+.update-dot { margin-left: auto; }
+.update-panel { padding: 6px 0 24px; border-bottom: 1px solid var(--edge); margin-bottom: 10px; }
+.update-version { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+.update-version h4 { font-size: 19px; font-weight: 600; }
+.update-version button { margin-left: auto; }
+.update-panel [role="status"] { display: grid; gap: 4px; }
+.update-panel strong { font-weight: 550; }
+.update-panel progress { margin-top: 10px; width: 100%; height: 9px; accent-color: var(--mint); }
+.update-panel p { margin: 12px 0 0; }
+.update-panel .primary { margin-top: 16px; }

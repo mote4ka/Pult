@@ -190,9 +190,14 @@ impl Store {
         result
     }
 
-    pub(crate) fn backup(&self) -> Result<Vec<CopyInfo>> {
-        let _idle = self.activity(true)?;
+    pub(crate) fn backup_for_update(&self) -> Result<File> {
+        let idle = self.activity(true)?;
         self.write_copy(&self.open()?)?;
+        Ok(idle)
+    }
+
+    pub(crate) fn backup(&self) -> Result<Vec<CopyInfo>> {
+        let _idle = self.backup_for_update()?;
         self.copies()
     }
 

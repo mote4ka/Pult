@@ -1,3 +1,4 @@
+import { currentBuild } from './Updates'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, SquareTerminal, X } from 'lucide-react'
 import type { Change, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
@@ -149,7 +150,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         <p>Перенос выполняется один раз. В импортированных проектах доступ закрыт до вашего выбора. Входы CLI не переносятся.</p>
       </>}
       {kind === 'about' && <>
-        <p>Pult · 0.10.1</p>
+        <p>Pult · {currentBuild}</p>
         <p>Настройте проекты, профили и сроки подписок. Данные записываются локально в SQLite без шифрования.</p>
         <p>Чат использует установленный Codex CLI. Сообщение и выбранный контекст получает указанный сервис. Дополнительные расходы зависят от настроек подписки у провайдера.</p>
       </>}

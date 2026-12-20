@@ -1,6 +1,6 @@
 [package]
 name = "pult-desktop"
-version = "0.10.1"
+version = "0.11.0"
 description = "Local desktop workspace for Pult"
 edition = "2021"
 publish = false
@@ -23,12 +23,17 @@ serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip", "system-proxy"] }
+semver = "1"
+base64 = "0.23"
+minisign-verify = "0.3"
+tempfile = "3"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 
-[dev-dependencies]
-tempfile = "3"
+[target.'cfg(windows)'.dependencies]
+self-replace = "1.5.1"
 
 [profile.dev]
 debug = 0

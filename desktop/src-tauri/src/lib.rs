@@ -10,6 +10,7 @@ mod tests;
 mod theme;
 mod transfer;
 mod tray;
+mod updates;
 
 use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
@@ -82,6 +83,15 @@ fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<updates::Updates>().installing() {
+                    api.prevent_close();
+                }
+            }
+        })
         .manage(Runtime::default())
         .manage(Approvals::default())
         .setup(|app| {
@@ -102,6 +112,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             workspace,
             list_backups,
+            updates::check_update,
+            updates::install_update,
             theme::export_theme,
             backup_workspace,
             restore_workspace,
