@@ -2,6 +2,7 @@ mod activity;
 pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
+pub(crate) mod local;
 use crate::files::FileArea;
 pub use codex::sign_in;
 
@@ -269,7 +270,7 @@ impl Client {
         .await
     }
     pub async fn close(&mut self, stop: bool) {
-        if let Some(pipe) = self.pipe.as_mut() {
+        if let Some(mut pipe) = self.pipe.take() {
             if stop {
                 if let Some(message) = self.interrupt.take() {
                     let _ = pipe.write(message).await;

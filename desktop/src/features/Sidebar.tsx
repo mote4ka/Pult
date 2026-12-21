@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
-  Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+  Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, SquareTerminal, Users, X } from 'lucide-react'
 import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
 import type { Accounts } from './Usage'
@@ -157,6 +157,11 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="plain" onClick={() => { reset(); expand(prev => ({ ...prev, [project.id]: true })); create(project.id) }}>
         <SquarePen />{tr("New chat")}<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />{tr("Search chats")}<kbd>{mod} K</kbd></button>
+      <button className="plain" aria-haspopup="dialog" aria-label={tr("Local Codex chats")} title={tr("Local Codex chats")}
+        onClick={() => open({ kind: 'localCodex' })}>
+        <SquareTerminal /><span className="local-long">{tr("Local Codex chats")}</span>
+        <span className="local-short">{tr("Codex chats")}</span>
+      </button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />{tr("Accounts")}<span className="ml-auto">{data.profiles.length}</span></button>
     </div>
     {searching && <div className="side-search">

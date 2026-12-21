@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.15.1 · 测试版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.16.0 · 测试版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -26,6 +26,8 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 从 0.9.0 起，选择 **设置 → 备份 → 创建备份**。若版本更早，请退出 Pult 并复制数据库文件夹。卸载应用时请保留本地数据。参阅[恢复说明](desktop/README.md#обновление-и-восстановление)。
 
 ## 聊天与模型
+
+在侧栏打开**本地 Codex 聊天**，按标题搜索这台电脑上的最近聊天和归档聊天。选择聊天后，点击**更早的消息**即可继续查看历史记录。此视图为只读模式。打开聊天会保留 Pult 中的草稿，也不会向模型发送任何内容。
 
 等待回复时，可以切换项目、打开账号列表、在另一个聊天中提问，或起草下一条消息。旋转图标表示任务仍在运行，圆点表示有新回复。各个聊天可以单独停止。
 

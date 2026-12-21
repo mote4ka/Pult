@@ -2,7 +2,7 @@ import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useState } from 'react'
 import { ContextMenus, useMenu } from './features/ContextMenu'
 import { useWorkspaceMenus } from './features/WorkspaceMenus'
-import { Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
+import { Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
 import { useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { Snowfall } from './features/Snowfall'
@@ -226,6 +226,7 @@ function Workspace() {
       { text: tr("New chat"), icon: SquarePen, run: () => create(project.id) },
       { text: tr("New project"), icon: Plus, run: () => open({ kind: 'newProject' }) },
       { text: tr("Search chats"), icon: Search, run: find },
+      { text: tr("Local Codex chats"), icon: SquareTerminal, run: () => open({ kind: 'localCodex' }) },
       { text: tr("Accounts"), icon: Users, separate: true, run: () => setPool(true) },
       { text: tr("Settings"), icon: Settings2, run: () => showPreferences(true) },
     ])

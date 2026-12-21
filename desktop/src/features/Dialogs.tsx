@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, FolderOpen, SquareTerminal, Trash2, X } from 'lucide-react'
 import type { Change, ChatFolder, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
 import { Repository, WorkFolder } from './Repository'
+import { LocalChats } from './LocalChats'
 import { canUse, useWorkspace } from '../state/workspace'
 
 export function Avatar() {
@@ -13,6 +14,7 @@ export function Avatar() {
 }
 
 export type Dialog =
+  | { kind: 'localCodex' }
   | { kind: 'newGroup', project: string }
   | { kind: 'renameGroup', group: ChatFolder, remove?: boolean }
   | { kind: 'files' | 'deleteProject' | 'renameProject' | 'note' | 'access', project?: string }
@@ -103,6 +105,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       case 'note': return { type: 'note', project: project.id, text }
       case 'subscription': return { type: 'subscription', profile: model.profile.id, event: date ? { kind: event, date } : null }
       case 'import': return { type: 'import' }
+      case 'localCodex':
       case 'about': return null
     }
   }
@@ -110,6 +113,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   const affected = profile ? data.projects.filter(p => canUse(p, profile.id)) : []
   const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
   const kind = model.kind
+  if (kind === 'localCodex') return <LocalChats box={box} close={close} />
   const confirm = deleting ? (kind === 'deleteChat' ? tr("Delete chat") : tr("Delete project")) : remove ? tr("Delete folder") : kind === 'moveChat' ? tr("Move") : kind === 'files' ? tr("Done") : kind === 'pool' ? tr("Disable") : kind === 'import' ? tr("Import data")
     : kind === 'newProfile' ? tr("Continue") : kind === 'about' ? tr("Got it") : kind.startsWith('new') ? tr("Create") : tr("Save")
 

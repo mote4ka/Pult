@@ -123,16 +123,22 @@ pub(super) fn account(auth: &Value, usage: &Value) -> Account {
     status
 }
 
-async fn rpc(pipe: &mut Pipe, id: u32, method: &str, params: Value, err: Failure) -> Result<Value> {
+pub(super) async fn rpc(
+    pipe: &mut Pipe,
+    id: u32,
+    method: &str,
+    params: Value,
+    err: Failure,
+) -> Result<Value> {
     pipe.write(json!({"id":id,"method":method,"params":params}))
         .await?;
     loop {
-        let message = pipe.read().await?;
+        let mut message = pipe.read().await?;
         if message["id"] == id {
             if !message["error"].is_null() {
                 return Err(err);
             }
-            return Ok(message["result"].clone());
+            return Ok(message["result"].take());
         }
     }
 }
@@ -192,7 +198,7 @@ async fn models(pipe: &mut Pipe) -> Result<Vec<Model>> {
     Ok(list)
 }
 
-async fn initialize(config: &Config, servers: &[String]) -> Result<Pipe> {
+pub(super) async fn initialize(config: &Config, servers: &[String]) -> Result<Pipe> {
     let mut args = vec!["app-server".into(), "--listen".into(), "stdio://".into()];
     for item in OPTIONS.iter().map(|s| s.to_string()).chain(
         servers

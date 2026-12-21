@@ -42,6 +42,20 @@ impl Config {
             };
             data.join("profiles").join(key)
         };
+        Self::with_dirs(home, dir, data)
+    }
+
+    // Explicitly browse the machine's Codex history, independently of Pult recipients.
+    pub(super) fn local_history(data: &Path) -> Result<Self> {
+        let home = env::home_dir().ok_or(Failure("Не найдена домашняя папка."))?;
+        let dir = env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".codex"));
+        Self::with_dirs(home, dir, data)
+    }
+
+    fn with_dirs(home: PathBuf, dir: PathBuf, data: &Path) -> Result<Self> {
         let cwd = data.join("chat-workdir");
         for path in [&dir, &cwd] {
             fs::create_dir_all(path).map_err(|_| Failure("Не удалось открыть каталог профиля."))?;
@@ -280,8 +294,9 @@ impl Pipe {
         }
     }
 
-    pub async fn finish(&mut self) {
-        let _ = self.input.shutdown().await;
+    pub async fn finish(mut self) {
+        // Close the OS pipe before waiting. A flush alone does not signal EOF to Codex.
+        drop(self.input);
         if tokio::time::timeout(std::time::Duration::from_millis(1200), self.child.wait())
             .await
             .is_err()

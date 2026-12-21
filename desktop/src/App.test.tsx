@@ -41,6 +41,71 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('browses local Codex history on demand without editing the project or losing the draft', async () => {
+    const user = userEvent.setup()
+    const row = { id: 'one', title: 'Local note', folder: 'Design', updatedAt: 1710000000 }
+    vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'list_codex_threads') return {
+        data: args.archived ? [] : args.cursor ? [{ ...row, id: 'two', title: 'Older note' }] : [row],
+        nextCursor: args.archived || args.cursor ? null : 'next',
+      }
+      if (cmd === 'read_codex_thread') return {
+        data: args.cursor ? [{ user: true, text: 'Previous question', images: 1 }] : [{ user: false, text: '**Result**' }],
+        nextCursor: args.cursor ? null : 'older',
+      }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    const field = await screen.findByLabelText('Сообщение') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'draft' } })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'list_codex_threads')).toBe(false)
+    await user.click(screen.getByText('Локальные чаты Codex'))
+    await screen.findByText('Local note')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'read_codex_thread')).toBe(false)
+    await user.click(screen.getByText('Ещё чаты'))
+    await user.click(await screen.findByText('Older note'))
+    expect((await screen.findByText('Result')).tagName).toBe('STRONG')
+    await user.click(screen.getByText('Предыдущие сообщения'))
+    await screen.findByText('Previous question')
+    expect(invoke).toHaveBeenCalledWith('read_codex_thread', { threadId: 'two', cursor: 'older' })
+    expect(screen.getByText('Изображения · 1')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Архив', pressed: false }))
+    await screen.findByText('Архив пуст')
+    expect(screen.queryByText('Result')).toBeNull()
+    await user.click(screen.getByLabelText('Закрыть'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(field.value).toBe('draft')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
+  })
+
+  it('ignores a stale local transcript and retries a failed title search', async () => {
+    const row = { id: 'one', title: 'Local note', folder: '', updatedAt: 1710000000 }
+    let resolve!: (value: unknown) => void
+    const pending = new Promise<unknown>(done => { resolve = done })
+    let attempts = 0
+    vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'list_codex_threads') {
+        if (args.query && !attempts++) throw 'unavailable'
+        return { data: args.query ? [] : [row, { ...row, id: 'two', title: 'Other note' }] }
+      }
+      if (cmd === 'read_codex_thread') return args.threadId === 'one' ? pending :
+        { data: [{ user: false, text: 'Second answer' }] }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('read_codex_thread', { threadId: 'one', cursor: null }))
+    fireEvent.click(screen.getByText('Other note'))
+    await screen.findByText('Second answer')
+    await act(async () => resolve({ data: [{ user: false, text: 'Old answer' }] }))
+    expect(screen.queryByText('Old answer')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Поиск по названию'), { target: { value: ' sample ' } })
+    fireEvent.click(await screen.findByText('Повторить'))
+    await screen.findByText('Ничего не найдено')
+    expect(invoke).toHaveBeenCalledWith('list_codex_threads', { archived: false, query: 'sample', cursor: null })
+  })
+
   it('pastes an attachment, keeps it with the original recipient and restores it on a rejected file-only send', async () => {
     const user = userEvent.setup()
     const state = seed()
