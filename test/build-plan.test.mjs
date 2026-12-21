@@ -41,3 +41,11 @@ test('checks release refs and keeps automatic numbers ahead of manual tags', () 
   assert.equal(plan({ previous }).beta, '56')
   assert.throws(() => plan({ ref: 'refs/tags/v0.11.0-beta.52', previous }))
 })
+
+test('manual all-platform checks never select a release or allocate a beta version', () => {
+  const mode = 'Test all platforms'
+  for (const ref of ['refs/heads/main', 'refs/heads/fix/example']) {
+    assert.deepEqual(plan({ ...manual, ref, mode }), { kind: 'check', beta: '', full: true, os: all })
+  }
+  assert.equal(plan({ mode }).full, false)
+})

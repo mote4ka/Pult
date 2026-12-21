@@ -14,6 +14,7 @@ on:
           - Windows
           - Beta Release
           - Apple Silicon
+          - Test all platforms
         default: Windows
 
 permissions:

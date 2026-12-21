@@ -28,7 +28,7 @@ export function buildPlan({ event, ref, mode, run, version, previous = '', messa
     if (!tag) beta = String(Math.max(Number(run), last + 1))
   }
   if (beta && (!/^[1-9]\d*$/.test(beta) || !Number.isSafeInteger(Number(beta)))) throw new Error('Invalid beta number')
-  const full = kind === 'beta-release' || kind === 'release'
+  const full = kind === 'beta-release' || kind === 'release' || (manual && mode === 'Test all platforms')
   const os = full ? ['windows-latest', 'macos-latest']
     : manual && mode === 'Apple Silicon' ? ['macos-latest'] : ['windows-latest']
   return { kind, beta, full, os }
