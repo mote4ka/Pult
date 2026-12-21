@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
+import { Usage, type Status } from './features/Usage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
 import { until, useWorkspace } from './state/workspace'
@@ -651,6 +652,28 @@ it('routes tray and keyboard choices through project access and reviewed context
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'approve_context')).toBe(false)
 })
 
+it('waits for a meaningful reset before counting down, including the first message and compact view', () => {
+  const start = 1_800_000_000
+  const sample = (checkedAt: number, left: number, reset: number): Status => ({
+    identity: 'test', ready: true, checkedAt, login: null, models: [], plan: 'Pro',
+    reason: '', user: 'Test', space: '', version: '1',
+    windows: [{ label: '5 ч', left, reset, durationMins: 300 }],
+  })
+  const initial = sample(start, 100, start + 18000)
+  const { rerender, container } = render(<Usage status={initial} now={start} />)
+  expect(screen.getByText('Лимит полный')).toBeDefined()
+  rerender(<Usage status={initial} now={start + 90} />)
+  expect(screen.getByText('Лимит полный')).toBeDefined()
+  const refreshed = sample(start + 90, 100, start + 18090)
+  rerender(<Usage status={refreshed} now={start + 90} compact />)
+  expect(container.querySelector('.quota')?.getAttribute('title')).toContain('После следующего запроса')
+  const active = sample(start + 100, 99, start + 18090)
+  rerender(<Usage status={active} now={start + 75} />)
+  expect(screen.getByText('через 4 ч 59 мин').parentElement!.title).toMatch(/^Сброс /)
+  rerender(<Usage status={sample(start, 100, start + 12230)} now={start} />)
+  expect(screen.getByText('через 3 ч 23 мин')).toBeDefined()
+})
+
 it('counts down to quota resets in Accounts, keeping the exact time on hover', async () => {
   const state = seed()
   state.profiles[1]!.enabled = false
@@ -667,15 +690,16 @@ it('counts down to quota resets in Accounts, keeping the exact time on hover', a
       ] }
     return false
   }) as typeof invoke)
-  render(<App />)
-  await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-  const label = await screen.findByText('через 2 ч 1 мин')
-  const tooltip = label.parentElement!.title
-  expect(tooltip).toMatch(/^Сброс .*\d\d:\d\d/)
-  expect(screen.getByText('через 5 д 4 ч')).toBeDefined()
-  expect(screen.getByText('Время сброса неизвестно')).toBeDefined()
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['Date'] })
   try {
+    vi.setSystemTime(start * 1000)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    const label = await screen.findByText('через 2 ч 1 мин')
+    const tooltip = label.parentElement!.title
+    expect(tooltip).toMatch(/^Сброс .*\d\d:\d\d/)
+    expect(screen.getByText('через 5 д 4 ч')).toBeDefined()
+    expect(screen.getByText('Время сброса неизвестно')).toBeDefined()
     vi.setSystemTime((start + 60) * 1000)
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     expect(screen.getByText('через 2 ч').parentElement!.title).toBe(tooltip)

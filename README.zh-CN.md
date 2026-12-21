@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.15.0 · 测试版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.15.1 · 测试版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -107,7 +107,7 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 
 - **在池中** 开关可在所有项目中启用或暂停配置。**访问权限** 可限制单个项目可用的配置。重启后仍会保留项目置顶账号。
 - **账号 → 额度记录** 最多显示每个活跃配置最近的 20 条记录。Pult 分别跟踪各个额度周期。CLI 确认所有额度均可用后，才能继续发送消息。
-- Pult 显示 CLI 提供的剩余额度和重置时间。手动填写订阅续订或到期日期，即可查看剩余天数。
+- Pult 显示 Codex 提供的剩余额度和重置时间。若剩余额度为 100%，且距离重置还有一个完整的周期，Pult 会显示「额度已满」，暂不倒计时。手动填写订阅续订或到期日期，即可查看剩余天数。
 - Pult 使用 ChatGPT 登录。额度用完后会停止发送，不会自动切换到 API 密钥或其他账号。请在服务商处检查超额付费设置。
 - 聊天记录、分享的片段和笔记保存在本地未加密的 SQLite 数据库中。发送时 Codex 会收到问题及所选上下文。请勿公开数据库或配置目录。
 - 项目默认只用于整理对话。访问文件需连接工作文件夹。仅连接 Git 进行本地检查不会授予编辑权限。

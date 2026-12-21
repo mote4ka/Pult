@@ -90,13 +90,20 @@ fn valid_id(id: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Window {
     label: String,
     left: f64,
     reset: Option<i64>,
+    duration_mins: Option<i64>,
 }
 impl Window {
-    fn new(label: String, used: &Value, reset: Option<i64>) -> Option<Self> {
+    fn new(
+        label: String,
+        used: &Value,
+        reset: Option<i64>,
+        duration_mins: Option<i64>,
+    ) -> Option<Self> {
         let used = used.as_f64()?;
         if !(0.0..=100.0).contains(&used) {
             return None;
@@ -105,6 +112,7 @@ impl Window {
             label,
             left: 100.0 - used,
             reset,
+            duration_mins,
         })
     }
 }

@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.15.0 · Beta** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.15.1 · Beta** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -107,7 +107,7 @@ Codex CLI handles replies in every theme. Claude Code is a visual theme only. Sc
 
 - **In pool** enables or pauses a profile across projects. **Access** limits which profiles can use one project. A pinned account stays pinned after restart.
 - **Accounts → Quota history** lists up to 20 recent events for each active profile. Pult tracks each window separately. Sending resumes once the CLI confirms all limits allow it.
-- Pult shows remaining quota and reset times reported by the CLI. Enter the subscription renewal or end date manually to see the days remaining.
+- Pult shows the remaining quota and reset times reported by Codex. When 100% is available and the reset is a full window away, **Full quota** replaces the provisional countdown. Enter the subscription renewal or end date manually to see the days remaining.
 - Pult uses ChatGPT sign-in. At the limit, sending stops. Pult never switches automatically to an API key or another account. Check paid overage settings with your provider.
 - Chat history, shared excerpts and notes are stored locally in unencrypted SQLite. Codex receives your message and selected context when you send. Keep the database and profile folders private.
 - Projects organize chats. File access requires a working folder. Connecting Git for local checks alone grants no editing permissions.

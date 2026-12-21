@@ -81,6 +81,34 @@
 }
 .glass-lens { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
 
+/* A single reflection follows the contour, including in the WebGL fallback. */
+[data-theme=lucid][data-glass] :is(.layout .chat .compose, .sample-field) {
+  --rim: color-mix(in srgb, var(--field-ink) 18%, transparent);
+  border: 1px solid transparent;
+  box-shadow: 0 5px 16px -5px #08130f36, 0 1px 3px #08130f14;
+}
+[data-theme=lucid][data-glass] .chat .compose:has(> textarea:focus-visible) {
+  --rim: color-mix(in srgb, var(--field-mint) 62%, transparent);
+}
+[data-theme=lucid][data-glass] .compose textarea::placeholder {
+  color: color-mix(in srgb, var(--ink) 35%, var(--quiet));
+}
+[data-theme=lucid][data-glass] :is(.compose, .sample-field)::before {
+  background: linear-gradient(165deg, #ffffff18, #ffffff04 47%, transparent 62%, #ffffff0f);
+}
+[data-theme=lucid][data-glass] .glass-lens {
+  background: radial-gradient(ellipse 240px 85px at var(--glint, 14% 0%), #ffffff10, transparent);
+}
+[data-theme=lucid][data-glass] :is(.compose, .sample-field)::after {
+  content: ''; pointer-events: none; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+  background: radial-gradient(ellipse 155px 90px at var(--glint, 14% 0%), #ffffffb0, transparent),
+    linear-gradient(118deg, #ffffff75, transparent 20% 65%, #ffffff83 97%, #ffffff42), var(--rim);
+  -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  mask-composite: exclude;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-effect=focus] .letter { animation: sharpen var(--effect-time) cubic-bezier(.16,.76,.24,1) both; }
   [data-effect=glow] .letter { animation: illuminate var(--effect-time) ease-out both; }

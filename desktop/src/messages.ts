@@ -490,6 +490,8 @@ export const messages = {
   "Checking sign-in and limits…": ["Проверяю вход и лимиты…", "正在检查登录状态和额度…"],
   "Resets ": ["Сброс ", "重置时间 "],
   "Reset time unknown": ["Время сброса неизвестно", "重置时间未知"],
+  "Full quota": ["Лимит полный", "额度已满"],
+  "Codex reports 100% remaining. The reset time may change after the next request.": ["По данным Codex, доступно 100%. После следующего запроса время сброса может измениться.", "Codex 显示剩余额度为 100%。下次请求后，重置时间可能会变化。"],
   "Remaining for ": ["Осталось за период ", "剩余额度 "],
   "in {0}": ["через {0}", "{0}后"],
   "in <1 min": ["меньше минуты", "不到 1 分钟"],

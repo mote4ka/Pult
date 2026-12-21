@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import type { QuotaJournal } from './quotaJournal'
-import { currentStatus } from './quota'
+import { currentStatus, provisionalReset } from './quota'
 import { ProfileChecks } from './profileChecks'
 import { describe } from '../ipc/workspace'
 
@@ -27,7 +27,7 @@ export interface Status {
   reason: string
   login: string | null
   ready: boolean
-  windows: { label: string, left: number, reset: number | null }[]
+  windows: { label: string, left: number, reset: number | null, durationMins?: number | null }[]
   stale?: boolean
   checkedAt: number
 }
@@ -138,7 +138,7 @@ function clock(seconds: number) {
 
 function resetIn(seconds: number) {
   if (seconds < 60) return tr("in <1 min")
-  const minutes = Math.ceil(seconds / 60)
+  const minutes = Math.floor(seconds / 60)
   const hours = Math.floor(minutes / 60)
   const days = Math.floor(hours / 24)
   const parts = days
@@ -151,14 +151,21 @@ export function Usage({ status: a, compact = false, now = Date.now() / 1000 }: {
   status?: Status | undefined, compact?: boolean, now?: number,
 }) {
   if (!a) return <small>{tr("Checking sign-in and limits…")}</small>
+  // The shared 30-second clock may predate a newly returned CLI snapshot.
+  const time = Math.max(Math.floor(now), a.checkedAt || 0)
   return <div className="usage">
     {a.user && <small className="recipient">{recipient(a)}</small>}
-    {a.windows.map((w, i) => <div key={w.label + i} className="quota" title={w.reset ? tr("Resets ") + clock(w.reset) : tr("Reset time unknown")}>
-      <span>{quotaText(w.label)}</span>
-      <meter min={0} max={100} value={w.left} aria-label={tr("Remaining for ") + quotaText(w.label)} />
-      <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
-      {!compact && <small>{w.reset ? resetIn(w.reset - now) : tr("Reset time unknown")}</small>}
-    </div>)}
+    {a.windows.map((w, i) => {
+      const full = provisionalReset(w, a.checkedAt)
+      const title = full ? tr("Codex reports 100% remaining. The reset time may change after the next request.")
+        : w.reset ? tr("Resets ") + clock(w.reset) : tr("Reset time unknown")
+      return <div key={w.label + i} className="quota" title={title}>
+        <span>{quotaText(w.label)}</span>
+        <meter min={0} max={100} value={w.left} aria-label={tr("Remaining for ") + quotaText(w.label)} />
+        <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
+        {!compact && <small>{full ? tr("Full quota") : w.reset ? resetIn(w.reset - time) : tr("Reset time unknown")}</small>}
+      </div>
+    })}
     {a.ready && !a.windows.length && <small>{tr("Remaining quota unknown")}</small>}
     {a.reason && <small className="warning">{statusText(a.reason)}</small>}
     {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, now)}</small>}

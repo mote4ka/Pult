@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { defaults } from '../state/appearance'
-import type { SavedTheme } from '../state/themes'
+import { familyOf, type SavedTheme } from '../state/themes'
 import fragment from './glass.frag?raw'
 
 // Sample only the part behind the composer. Moving backgrounds stay on the
@@ -68,6 +68,7 @@ function setup(canvas: HTMLCanvasElement) {
       gl.uniform2f(location('size'), canvas.width, canvas.height)
       gl.uniform1f(location('radius'), Math.min(w / 2, h / 2, theme.radius) * scale)
       gl.uniform1f(location('strength'), a.bend / 100)
+      gl.uniform1f(location('lucidScale'), familyOf(theme.base)?.id === 'lucid' ? scale : 0)
       gl.uniform1f(location('textureAlpha'), 1 - a.veil / 100)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, crop(canvas, img))
       gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -85,6 +86,39 @@ export default memo(function Glass({ theme, placement }: { theme: SavedTheme, pl
   const ref = useRef<HTMLCanvasElement>(null)
   const latest = useRef(theme)
   const refresh = useRef<(() => void) | null>(null)
+  // Pointer movement changes a CSS reflection without uploading the wallpaper again.
+  useEffect(() => {
+    const field = ref.current?.parentElement
+    if (!field || familyOf(theme.base)?.id !== 'lucid' || placement === 'sample' || !window.matchMedia) return
+    const motion = window.matchMedia('(prefers-reduced-motion: no-preference)')
+    let frame = 0
+    let x = 0, y = 0
+    const move = (event: PointerEvent) => {
+      if (!motion.matches || event.pointerType === 'touch') return
+      x = event.clientX
+      y = event.clientY
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        const bounds = field.getBoundingClientRect()
+        field.style.setProperty('--glint', `${x - bounds.left}px ${y - bounds.top}px`)
+      })
+    }
+    const clear = () => {
+      cancelAnimationFrame(frame)
+      frame = 0
+      field.style.removeProperty('--glint')
+    }
+    field.addEventListener('pointermove', move)
+    field.addEventListener('pointerleave', clear)
+    motion.addEventListener?.('change', clear)
+    return () => {
+      clear()
+      field.removeEventListener('pointermove', move)
+      field.removeEventListener('pointerleave', clear)
+      motion.removeEventListener?.('change', clear)
+    }
+  }, [theme.base, placement])
   useLayoutEffect(() => {
     latest.current = theme
     refresh.current?.()

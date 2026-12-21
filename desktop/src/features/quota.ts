@@ -2,6 +2,15 @@ import { tr } from '../i18n'
 import type { Status } from './Usage'
 import { expired } from '../state/daily'
 
+// At 0% used the CLI can report "now + one full period" on every read.
+// Compare with the sample time, never the ticking clock. A later reading may
+// show a running window even while usage still rounds to zero.
+export function provisionalReset(w: Status['windows'][number], checkedAt: number) {
+  if (w.left !== 100 || !w.durationMins || !w.reset || !checkedAt) return false
+  const remaining = w.reset - checkedAt
+  return remaining > 0 && remaining > w.durationMins * 60 - 60
+}
+
 // A deadline is a reason to poll, never evidence of renewed quota.
 export function currentStatus(status: Status, now: number): Status {
   if (status.stale) {

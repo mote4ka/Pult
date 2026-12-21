@@ -19,6 +19,24 @@ fn codex_requires_included_usage_and_checks_all_windows() {
 }
 
 #[test]
+fn quota_duration_and_absolute_reset_are_independent_even_with_zero_reported_usage() {
+    let auth = json!({"userId":"a","account":{"type":"chatgpt","planType":"plus"}});
+    let reset = now() + 12230;
+    let usage = json!({"ordinaryUsageAllowed":true,"rateLimits":{
+        "primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":reset},
+        "secondary":{"usedPercent":1,"windowDurationMins":10080}
+    }});
+    let status = codex::account(&auth, &usage);
+    assert!(status.ready);
+    let windows = json!(status.windows);
+    assert_eq!(windows[0]["durationMins"], 300);
+    assert_eq!(windows[0]["reset"], reset);
+    assert_eq!(windows[0]["left"], 100.0);
+    assert_eq!(windows[1]["durationMins"], 10080);
+    assert!(windows[1]["reset"].is_null());
+}
+
+#[test]
 fn missing_cli_is_a_serializable_status_without_sign_in() {
     let account = Account::missing_cli();
     let wire = serde_json::to_value(&account).unwrap();

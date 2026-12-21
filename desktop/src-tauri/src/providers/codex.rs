@@ -80,7 +80,8 @@ pub(super) fn account(auth: &Value, usage: &Value) -> Account {
         .iter()
         .filter_map(|&key| {
             let w = &snapshot[key];
-            let label = match w["windowDurationMins"].as_i64() {
+            let duration = w["windowDurationMins"].as_i64().filter(|m| *m > 0);
+            let label = match duration {
                 Some(10080) => "Неделя".into(),
                 Some(m) if m % 60 == 0 => format!("{} ч", m / 60),
                 Some(m) => format!("{m} мин"),
@@ -91,7 +92,7 @@ pub(super) fn account(auth: &Value, usage: &Value) -> Account {
                 }
                 .into(),
             };
-            Window::new(label, &w["usedPercent"], w["resetsAt"].as_i64())
+            Window::new(label, &w["usedPercent"], w["resetsAt"].as_i64(), duration)
         })
         .collect();
     let mut status = Account {
