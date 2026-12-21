@@ -8,21 +8,23 @@ use tauri::{ipc::Channel, Manager};
 
 async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
     let main = app.get_webview("main").ok_or("Missing workspace")?;
-    for width in [850.0, 0.0, 620.0, 0.0] {
+    for (width, action) in [
+        (850.0, Action::Layout),
+        (850.0, Action::Device),
+        (0.0, Action::Layout),
+        (620.0, Action::Layout),
+        (620.0, Action::Home),
+        (0.0, Action::Layout),
+    ] {
         let bounds = (width > 0.0).then_some(Bounds {
             x: 250.0,
             y: 50.0,
             width,
             height: 470.0,
         });
-        codex_web(
-            main.clone(),
-            bounds,
-            Action::Layout,
-            Channel::new(|_| Ok(())),
-        )
-        .await
-        .map_err(|_| "Failed to position Codex Web")?;
+        codex_web(main.clone(), bounds, action, Channel::new(|_| Ok(())))
+            .await
+            .map_err(|_| "Failed to position Codex Web")?;
         tokio::time::sleep(Duration::from_millis(400)).await;
         let child = app.get_webview("codex-web").ok_or("Missing site")?;
         if app.windows().len() != 1 || app.webviews().len() != 2 || child.window().label() != "main"

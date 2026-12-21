@@ -7,6 +7,7 @@ use tauri::{
 };
 
 const LABEL: &str = "codex-web";
+pub const DEVICE: &str = "https://auth.openai.com/codex/device";
 const CLOUD: &str = "https://chatgpt.com/codex/cloud";
 
 #[derive(Deserialize)]
@@ -23,6 +24,7 @@ pub enum Action {
     Layout,
     Reload,
     Home,
+    Device,
 }
 
 fn allowed(url: &Url) -> bool {
@@ -73,7 +75,12 @@ fn place(
     };
     let position = LogicalPosition::new(bounds.x, bounds.y);
     let size = LogicalSize::new(bounds.width, bounds.height);
-    let home = Url::parse(CLOUD).expect("valid Codex Cloud URL");
+    let destination = Url::parse(if matches!(action, Action::Device) {
+        DEVICE
+    } else {
+        CLOUD
+    })
+    .expect("fixed OpenAI URL");
     if let Some(view) = child {
         view.set_bounds(Rect {
             position: position.into(),
@@ -81,7 +88,7 @@ fn place(
         })?;
         view.show()?;
         match action {
-            Action::Home => view.navigate(home)?,
+            Action::Home | Action::Device => view.navigate(destination)?,
             Action::Reload => view.reload()?,
             Action::Layout => (),
         }
@@ -89,7 +96,7 @@ fn place(
     }
     let blocked = events.clone();
     let popup = events.clone();
-    let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(home))
+    let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(destination))
         .devtools(false)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
@@ -142,6 +149,7 @@ mod tests {
     fn limits_navigation_to_trusted_https_hosts() {
         for url in [
             CLOUD,
+            DEVICE,
             "https://auth.openai.com/log-in",
             "https://github.com/login",
         ] {

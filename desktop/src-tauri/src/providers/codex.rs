@@ -245,35 +245,77 @@ fn login_url(raw: &str) -> Result<tauri::Url> {
     Ok(url)
 }
 
+#[derive(serde::Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginMode {
+    Browser,
+    Copy,
+    Device,
+}
+
+// The webview only navigates to the fixed verification page. Never forward a
+// URL supplied by a client or place the short-lived user code in a URL.
+fn device_code(result: &Value) -> Result<&str> {
+    if result["type"] != "chatgptDeviceCode"
+        || result["verificationUrl"] != crate::codex_web::DEVICE
+    {
+        return Err(PROTOCOL);
+    }
+    result["userCode"]
+        .as_str()
+        .filter(|code| {
+            (6..=32).contains(&code.len())
+                && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .ok_or(PROTOCOL)
+}
+
 pub async fn sign_in(
     config: &Config,
     servers: &[String],
-    copy_only: bool,
+    mode: LoginMode,
     link: tauri::ipc::Channel<String>,
 ) -> Result<()> {
-    const FAILED: Failure =
-        Failure("Вход не завершён. Повторите попытку или используйте команду для терминала.");
+    let failed = || {
+        if mode == LoginMode::Device {
+            Failure("Не удалось подтвердить устройство. Проверьте, разрешён ли вход по коду устройства в настройках безопасности ChatGPT.")
+        } else {
+            Failure("Вход не завершён. Повторите попытку или используйте команду для терминала.")
+        }
+    };
     let mut pipe = initialize(config, servers).await?;
+    let kind = if mode == LoginMode::Device {
+        "chatgptDeviceCode"
+    } else {
+        "chatgpt"
+    };
     let result = rpc(
         &mut pipe,
         2,
         "account/login/start",
-        json!({"type":"chatgpt"}),
-        FAILED,
+        json!({"type":kind}),
+        failed(),
     )
     .await?;
-    let login = result["loginId"].as_str().ok_or(FAILED)?;
-    let url = login_url(result["authUrl"].as_str().ok_or(FAILED)?)?;
-    // Only the active login view gets the ephemeral URL. Never log or persist it.
-    link.send(url.to_string()).map_err(|_| FAILED)?;
-    if !copy_only {
-        let _ = open::that_detached(url.as_str());
+    let login = result["loginId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(failed)?;
+    if mode == LoginMode::Device {
+        link.send(device_code(&result)?.to_owned())
+            .map_err(|_| failed())?;
+    } else {
+        let url = login_url(result["authUrl"].as_str().ok_or_else(failed)?)?;
+        link.send(url.to_string()).map_err(|_| failed())?;
+        if mode == LoginMode::Browser {
+            let _ = open::that_detached(url.as_str());
+        }
     }
     loop {
         let msg = pipe.read().await?;
         if msg["method"] == "account/login/completed" && msg["params"]["loginId"] == login {
             if msg["params"]["success"] != true {
-                return Err(FAILED);
+                return Err(failed());
             }
             pipe.finish().await;
             return Ok(());
@@ -568,5 +610,25 @@ fn login_link_requires_a_trusted_host_and_local_callback() {
         url.replace("callback", "elsewhere"),
     ] {
         assert!(login_url(&invalid).is_err());
+    }
+}
+
+#[test]
+fn device_login_only_accepts_the_official_verification_page_and_a_short_code() {
+    let valid = json!({"type":"chatgptDeviceCode","verificationUrl":"https://auth.openai.com/codex/device","userCode":"TEST-1234"});
+    assert_eq!(device_code(&valid).unwrap(), "TEST-1234");
+    for (field, value) in [
+        ("type", "chatgpt"),
+        ("verificationUrl", "https://example.org/codex/device"),
+        (
+            "verificationUrl",
+            "https://auth.openai.com/codex/device?code=example",
+        ),
+        ("userCode", ""),
+        ("userCode", "invalid code"),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = json!(value);
+        assert!(device_code(&invalid).is_err());
     }
 }

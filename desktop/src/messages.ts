@@ -1,5 +1,15 @@
 // The English source is the key. Each pair contains Russian and Simplified Chinese.
 export const messages = {
+  "Pult chat": ["Чат Pult", "Pult 聊天"],
+  "Chat profile": ["Профиль чата", "聊天配置"],
+  "Connect in Codex Web": ["Подключить через Codex Web", "通过 Codex Web 连接"],
+  "Confirm in Codex Web": ["Подтвердите вход в Codex Web", "请在 Codex Web 中确认登录"],
+  "Enter this code only at auth.openai.com/codex/device": ["Введите код только на auth.openai.com/codex/device", "请仅在 auth.openai.com/codex/device 输入此代码"],
+  "Device confirmation failed. Check whether device code login is allowed in ChatGPT security settings.": ["Не удалось подтвердить устройство. Проверьте, разрешён ли вход по коду устройства в настройках безопасности ChatGPT.", "设备确认失败。请在 ChatGPT 安全设置中检查是否允许使用设备代码登录。"],
+  "Requesting device code…": ["Запрашиваем код устройства…", "正在请求设备代码…"],
+  "Pult chat requires Codex CLI.": ["Для чата Pult нужен Codex CLI.", "Pult 聊天需要 Codex CLI。"],
+  "Confirm your ChatGPT account for Pult chat.": ["Подтвердите аккаунт ChatGPT для чата Pult.", "请为 Pult 聊天确认 ChatGPT 账号。"],
+  "Connect chat": ["Подключить чат", "连接聊天"],
   "Codex Web home": ["На главную Codex Web", "Codex Web 主页"],
   "Reload page": ["Обновить страницу", "重新加载页面"],
   "The site requested another window. Stay in this tab and choose another sign-in method.": ["Сайт запросил новое окно. Выберите способ входа в этой вкладке.", "网站请求打开新窗口。请选择可在此标签页中完成的登录方式。"],

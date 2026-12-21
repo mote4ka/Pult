@@ -3,7 +3,7 @@ pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
 use crate::files::FileArea;
-pub use codex::sign_in;
+pub use codex::{sign_in, LoginMode};
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]

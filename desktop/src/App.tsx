@@ -116,7 +116,9 @@ function Workspace() {
     setSetupId(null)
     setPage(value ? 'pool' : 'chat')
   }
-  function showWeb() {
+  const [webProfile, setWebProfile] = useState<string>()
+  function showWeb(id?: string) {
+    setWebProfile(id)
     clearError()
     setSetupId(null)
     setReview(undefined)
@@ -219,6 +221,20 @@ function Workspace() {
     ? data.projects.find(p => p.id === dialog.project) : project
   const profiles = data.profiles
   const setup = profiles.find(p => p.id === setupId)
+  // Setup and Codex Web use the same verified recipient and handoff rules.
+  const openProfileChat = async (profile: Profile) => {
+    if (!available(project, profile) || !accounts[profile.id]?.ready || busy) return
+    const route = routing.resolve(project, profiles)
+    const switching = route.current.id !== profile.id || route.changed
+    if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+      setPool(false)
+      chooseRecipient(profile)
+      return
+    }
+    if (!await routing.choose(project, profile, false)) return
+    if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
+    else setPool(false)
+  }
   function quickStart() {
     const active = profiles.filter(p => project && available(project, p))
     const target = profiles.find(p => p.id === login.pending) ?? active.find(p => accounts[p.id]?.login) ?? active.find(p => accounts[p.id]?.missingCli)
@@ -244,7 +260,12 @@ function Workspace() {
     {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, web, showWeb, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
-    {web ? <CodexWeb collapsed={collapsed} expand={() => collapse(false)} back={() => setPool(false)} /> :
+    {web ? <CodexWeb key={project.id} collapsed={collapsed} expand={() => collapse(false)} back={() => setPool(false)}
+      connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
+        preferred: webProfile ?? routing.resolve(project, profiles).current.id, login, installer,
+        busy, error, refresh: refreshUsage, open: openProfileChat, manage: () => setPool(true),
+        autoOpen: !!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]
+          && !preferences && !dialog && !searching }} /> :
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
@@ -271,18 +292,8 @@ function Workspace() {
         choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
         enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
         access={() => open({ kind: 'access' })}
-        chat={async () => {
-          const route = routing.resolve(project, profiles)
-          const switching = route.current.id !== setup.id || route.changed
-          if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
-            setPool(false)
-            chooseRecipient(setup)
-            return
-          }
-          if (!await routing.choose(project, setup, false)) return
-          if (!chat || useStreams.getState().jobs[chat.id]) await create(project.id)
-          else setPool(false)
-        }} /> : pool ? <>
+        webChat={() => showWeb(setup.id)}
+        chat={() => void openProfileChat(setup)} /> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>{tr("Account pool")}</h2><small className={count ? '' : 'warning'}>{project.restricted && tr("Restricted access · ")}{tr("In project")} {count} {tr("of")} {profiles.length} {tr("· Ready to chat")} {ready}</small></div>
           <div className="account-actions">
