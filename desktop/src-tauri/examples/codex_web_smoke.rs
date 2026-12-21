@@ -1,5 +1,5 @@
 //! Run on a disposable Mac runner. No account, CLI, project DB or injected JS.
-use pult_desktop::codex_web::{open_codex_web, Target, LABEL};
+use pult_desktop::codex_web::{open_codex_web, resize_web_chat, web_chat, Target, LABEL};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -37,6 +37,29 @@ fn main() {
                     }
                 }
                 println!("Native Codex Web window opened and reused");
+                // The host is deliberately blank and has no account access.
+                let host = tauri::WebviewWindowBuilder::new(
+                    &handle,
+                    "main",
+                    tauri::WebviewUrl::External("about:blank".parse().unwrap()),
+                )
+                .build()
+                .unwrap();
+                for slot in [1, 2, 1, 0] {
+                    if web_chat(handle.clone(), slot).await.is_err()
+                        || resize_web_chat(handle.clone()).await.is_err()
+                        || handle.get_window("main").unwrap().webviews().len()
+                            != if slot == 0 { 1 } else { 2 }
+                        || (slot != 0
+                            && handle.get_webview(&format!("codex-panel-{slot}")).is_none())
+                    {
+                        eprintln!("Web chat switching failed for slot {slot}");
+                        std::process::exit(1);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                }
+                host.destroy().unwrap();
+                println!("Switched inline Web 1 -> Web 2 -> Web 1 and closed the panel");
                 #[cfg(target_os = "macos")]
                 if std::env::var_os("GITHUB_ACTIONS").is_some()
                     && std::path::Path::new(

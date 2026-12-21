@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
@@ -119,25 +119,20 @@ describe('Workspace', () => {
     const first = render(<App />)
     const root = document.documentElement
     const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
+    const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
     await click('Настройки')
     await click('Кастомизация')
     await click('Создать тему')
-    const field = screen.getByLabelText('Акцент')
-    await user.clear(field)
-    await user.type(field, '#9e83ff')
+    fill('Акцент', '#9e83ff')
     expect(root.style.getPropertyValue('--accent')).toBe('#9e83ff')
     await click('Отмена')
     expect(root.style.getPropertyValue('--accent')).toBe('')
     expect(root.dataset.theme).toBe('codex')
     await click('Создать тему')
-    const name = screen.getByLabelText('Название темы')
-    await user.clear(name)
-    await user.type(name, 'Codex')
+    fill('Название темы', 'Codex')
     expect(screen.getByText('Это название уже занято.')).toBeDefined()
-    await user.clear(name)
-    await user.type(name, 'Сирень')
-    await user.clear(screen.getByLabelText('Акцент'))
-    await user.type(screen.getByLabelText('Акцент'), '9e83ff')
+    fill('Название темы', 'Сирень')
+    fill('Акцент', '9e83ff')
     await click('Сохранить тему')
     await click('Готово')
     first.unmount()
@@ -148,8 +143,7 @@ describe('Workspace', () => {
     await click('Настройки')
     await click('Кастомизация')
     await click('Изменить Сирень')
-    await user.clear(screen.getByLabelText('Название темы'))
-    await user.type(screen.getByLabelText('Название темы'), 'Сумерки')
+    fill('Название темы', 'Сумерки')
     await click('Сохранить')
     await click('Удалить Сумерки')
     await click('Удалить')
@@ -663,6 +657,49 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('opens independent website sessions from chat without transmitting drafts or changing CLI identity', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? signedIn : undefined)
+    render(<App />)
+    const recipient = await screen.findByLabelText('Получатель')
+    const compose = await screen.findByLabelText('Сообщение')
+    await user.type(compose, 'Личный черновик')
+    await user.selectOptions(recipient, 'web:2')
+    const active = await screen.findByLabelText('Активный веб-аккаунт')
+    await user.selectOptions(active, '3')
+    await user.click(screen.getByText('В Пульт'))
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([
+      ['web_chat', { slot: 2 }], ['web_chat', { slot: 3 }], ['web_chat', { slot: 0 }],
+    ])
+    expect((recipient as HTMLSelectElement).value).toBe('one')
+    expect((compose as HTMLTextAreaElement).value).toBe('Личный черновик')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['login_profile','send_message','choose_profile'].includes(cmd))).toBe(false)
+  })
+
+  it('adds a web profile without CLI, restores its number without a request and never falls back on failure', async () => {
+    const user = userEvent.setup()
+    mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
+    const view = render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(screen.getByText('Добавить веб-профиль'))
+    await user.click(screen.getByText('Открыть веб-чат'))
+    expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 4 })
+    await user.click(screen.getByText('В Пульт'))
+    view.unmount()
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return missing
+      if (cmd === 'web_chat') throw 'Профиль недоступен'
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    expect((screen.getByLabelText('Веб-аккаунт') as HTMLSelectElement).value).toBe('4')
+    expect(invoke).not.toHaveBeenCalledWith('web_chat', expect.anything())
+    await user.click(screen.getByText('Открыть веб-чат'))
+    await screen.findByText('Профиль недоступен')
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([['web_chat',{ slot: 4 }]])
+    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
+  })
+
   it('opens a blank internal chat only after verifying the selected ChatGPT account twice', async () => {
     const user = userEvent.setup()
     const state = seed()
@@ -871,6 +908,7 @@ describe('Account setup', () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
     const view = render(<App />)
+    await screen.findByText('Войдите через ChatGPT')
     await user.click(await screen.findByRole('button', { name: 'Codex Web' }))
     expect(localStorage.getItem('setup-mode')).toBe('web')
     view.unmount()

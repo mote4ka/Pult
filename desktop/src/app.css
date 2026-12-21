@@ -528,3 +528,15 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .chat-access p.warning { color: var(--warning); }
 .chat-access .setup-actions { margin-top: 14px; }
 .chat-access button { white-space: normal; }
+
+.web-profiles { border: 1px solid var(--edge); background: var(--panel); padding: 20px; margin-bottom: 16px; border-radius: 16px; }
+.web-profiles h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.web-profiles h2 svg, .web-profiles .plain { color: var(--mint); }
+.web-profiles p { color: var(--dim); margin-top: 8px; }
+.web-profiles small { display: block; margin-top: 12px; }
+.web-profiles .setup-actions { margin-top: 14px; }
+.web-profiles select, .web-panel select { width: 112px; flex: none; margin: 0; }
+.web-panel { position: fixed; inset: 0; background: var(--surface); z-index: 100; }
+.web-panel > div { height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid var(--edge); }
+.web-panel strong { white-space: nowrap; }
+.web-panel small { min-width: 0; max-height: 58px; overflow: auto; }

@@ -1,3 +1,4 @@
+import { useWebChats } from './features/WebChats'
 import { CodexReview } from './local/CodexReview'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen } from 'lucide-react'
@@ -72,6 +73,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 
 export default function App() {
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
+  const web = useWebChats()
   const [settings, configure] = useState(readSettings)
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
@@ -138,6 +140,7 @@ export default function App() {
     document.getElementById('chat-search')?.focus()
   }
   const tray = useTray(action => {
+    if (web.active || web.opening) { if (web.active && action !== 'show' && action !== 'refresh') void web.open(0); return }
     if (action === 'refresh') { refreshUsage(); return }
     if (busy || !project || document.querySelector('dialog[open]')) return
     if (action === 'new') void create(project.id)
@@ -146,7 +149,7 @@ export default function App() {
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (web.active || web.opening || e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
       if (e.code === 'Digit1' || e.code === 'Digit2') {
         e.preventDefault()
         showSearch(false)
@@ -210,7 +213,7 @@ export default function App() {
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
-  return <div className={`layout${collapsed ? ' collapsed' : ''}`}>
+  return <><div inert={!!web.active || web.opening} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
@@ -230,6 +233,7 @@ export default function App() {
           {!pool && <button className="icon" aria-label="Создать чат" title="Новый чат" onClick={() => void create(project.id)}><SquarePen /></button>}
         </div>
       </header>
+      {web.error && !web.active && <div className="warning" role="alert">{web.error} <button onClick={web.clear}>Закрыть</button></div>}
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
       {local ? <Suspense fallback={<p role="status">Загружаем локальные модели…</p>}><Local key={project.id} project={project.id} review={initial =>
@@ -237,12 +241,12 @@ export default function App() {
           choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
       } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
         select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}
-        access={<ChatAccess key={JSON.stringify([project.id, setup?.id, chat?.id])}
+        access={<>{web.picker}<ChatAccess key={JSON.stringify([project.id, setup?.id, chat?.id])}
           project={project} profiles={profiles} selected={setup} login={login}
           locked={busy || !!dialog || preferences || searching} choose={id => guide(id, 'web')}
           configure={() => quickStart('cli')} add={() => open({ kind: 'newProfile' })}
           details={() => setup && guide(setup.id)} chat={openChat}
-          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} />}>
+          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} /></>}>
         {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
           allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
           choose={guide} refresh={() => refreshUsage(setup.id)}
@@ -273,10 +277,10 @@ export default function App() {
           {project.note ? <p>{project.note}</p> : <p className="muted">Запишите цель, принятые решения и следующий шаг.</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <Chat web={web} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>В проекте нет активных чатов</h2><button className="primary" onClick={() => void create(project.id)}>Начать чат</button></div>}
     </main>
     {preferences && <Preferences themes={themes} drafts={local || routing.drafts.size > 0} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && <Dialogs created={guide} model={dialog} data={data} project={project} close={() => open(null)} />}
-  </div>
+  </div>{web.panel}</>
 }

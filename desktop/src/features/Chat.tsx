@@ -14,6 +14,7 @@ import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = {
+  web: { numbers: number[], open: (n: number) => Promise<void> }
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,
@@ -27,7 +28,7 @@ function Waiting() {
   </div>
 }
 
-export function Chat({ target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ web, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
@@ -134,12 +135,19 @@ export function Chat({ target, review, chat, project, profiles, accounts, routin
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}>
     <div className="route">
-      <select aria-label="Получатель" disabled={active || busy || loading || !choices.length}
-        value={!changed && profile ? profile.id : ''} onChange={e => review(choices.find(p => p.id === e.target.value))}>
+      <select aria-label="Получатель" disabled={active || busy || loading}
+        value={!changed && profile ? profile.id : ''} onChange={e => {
+          const id = e.target.value
+          if (id.startsWith('web:')) void web.open(Number(id.slice(4)))
+          else review(choices.find(p => p.id === id))
+        }}>
         {(!profile || changed) && <option value="" disabled>Выберите профиль</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
           {p.name}{p.id === project.pinned && ' · закреплён'}{!accounts[p.id]?.ready && ' · недоступен'}
         </option>)}
+        <optgroup label="Codex Web · на сайте">
+          {web.numbers.map(n => <option key={n} value={'web:' + n}>Codex Web · Web {n}</option>)}
+        </optgroup>
       </select>
       <div className="min-w-0 flex-1">
         {profile ? <>

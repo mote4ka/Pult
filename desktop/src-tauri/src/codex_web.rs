@@ -1,4 +1,4 @@
-//! An independent web client. The only input from the local UI is where to open it.
+//! Independent Codex website sessions, isolated from local chat commands.
 use crate::domain::{Failure, Result};
 use serde::Deserialize;
 use tauri::{
@@ -92,7 +92,7 @@ fn show_web(app: &AppHandle) -> Result<()> {
             }
         });
 
-    // A single, stable website store, never a CODEX_HOME or a Pult profile ID.
+    // The original detached window always uses slot 1.
     // On older macOS, WebKit falls back to this app's origin-partitioned store.
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.profile_identifier(*b"pult-codex-web01");
@@ -184,9 +184,128 @@ pub async fn open_codex_web(app: AppHandle, target: Target) -> Result<()> {
     }
 }
 
+// Slot 1 keeps the original store. Only a small integer crosses IPC, never
+// a path, site URL, account credential, CLI identity or conversation.
+fn store_id(slot: u8) -> Result<[u8; 16]> {
+    if !(1..=9).contains(&slot) {
+        return Err(Failure("Неизвестный веб-профиль."));
+    }
+    let mut bytes = *b"pult-codex-web01";
+    bytes[15] = b'0' + slot;
+    Ok(bytes)
+}
+
+const PANEL: &str = "codex-panel-";
+const BAR: f64 = 64.0;
+
+fn panel_size(window: &tauri::Window) -> Result<tauri::LogicalSize<f64>> {
+    let scale = window.scale_factor().map_err(|_| WINDOW_FAILED)?;
+    let mut size = window
+        .inner_size()
+        .map_err(|_| WINDOW_FAILED)?
+        .to_logical::<f64>(scale);
+    size.height = (size.height - BAR).max(1.0);
+    Ok(size)
+}
+
+#[tauri::command]
+pub async fn resize_web_chat(app: AppHandle) -> Result<()> {
+    let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
+    let size = panel_size(&window)?;
+    for view in window
+        .webviews()
+        .into_iter()
+        .filter(|v| v.label().starts_with(PANEL))
+    {
+        view.set_bounds(tauri::Rect {
+            position: tauri::LogicalPosition::new(0.0, BAR).into(),
+            size: size.into(),
+        })
+        .map_err(|_| WINDOW_FAILED)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn web_chat(app: AppHandle, slot: u8) -> Result<()> {
+    let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
+    for view in window
+        .webviews()
+        .into_iter()
+        .filter(|v| v.label().starts_with(PANEL))
+    {
+        view.close().map_err(|_| WINDOW_FAILED)?;
+    }
+    let _ = window.set_title("Пульт");
+    if slot == 0 {
+        return Ok(());
+    }
+    let id = store_id(slot)?;
+    #[cfg(target_os = "macos")]
+    if slot > 1 {
+        let supported = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|s| s.trim().split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|major| major >= 14);
+        if !supported {
+            return Err(Failure(
+                "Для раздельных веб-аккаунтов нужна macOS 14 или новее. Доступен только Web 1.",
+            ));
+        }
+    }
+    let label = format!("{PANEL}{slot}");
+    let url = Url::parse(CLOUD).map_err(|_| WINDOW_FAILED)?;
+    let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
+        .devtools(false)
+        .on_navigation(allowed)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false)
+        .on_page_load(move |view, page| {
+            if let Some(host) = page.url().host_str().filter(|_| allowed(page.url())) {
+                let _ = view
+                    .window()
+                    .set_title(&format!("Web {slot} · {host} · Пульт"));
+            }
+        });
+    #[cfg(any(target_os = "macos", windows))]
+    let view = view.profile_identifier(id);
+    // Separate directories also isolate old WebView2 versions without profile support.
+    #[cfg(any(target_os = "linux", windows))]
+    let view = {
+        let dir = app.path().app_local_data_dir().map_err(|_| WINDOW_FAILED)?;
+        if slot > 1 {
+            view.data_directory(dir.join(format!("codex-web-{}", id[15] as char)))
+        } else if cfg!(target_os = "linux") {
+            view.data_directory(dir.join("codex-web"))
+        } else {
+            view
+        }
+    };
+    window
+        .add_child(
+            view,
+            tauri::LogicalPosition::new(0.0, BAR),
+            panel_size(&window)?,
+        )
+        .map_err(|_| WINDOW_FAILED)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinct_web_stores_keep_the_original_session() {
+        assert_eq!(store_id(1).unwrap(), *b"pult-codex-web01");
+        let ids: std::collections::HashSet<_> = (1..=9).map(|s| store_id(s).unwrap()).collect();
+        assert_eq!(ids.len(), 9);
+        assert!(store_id(0).is_err() && store_id(10).is_err());
+    }
 
     #[test]
     fn cloud_and_sign_in_are_https_only() {

@@ -13,7 +13,7 @@ printf '0.4.1\n' > "$app/version"
 printf 'database' > "$data/desktop.sqlite"
 printf 'pending' > "$data/desktop.sqlite-wal"
 printf 'local package' > 'fixture file.zip'
-tag=mac-0.9.3-beta.34
+tag=mac-0.9.4-beta.34
 hash=$(shasum -a 256 'fixture file.zip')
 hash=${hash%% *}
 sed -e 's|^export PATH=.*|export PATH="$MOCK_DIR/bin:/usr/bin:/bin:/usr/sbin:/sbin"|' \
@@ -51,13 +51,13 @@ case "${0##*/}" in
       cp "$MOCK_DIR/fixture file.zip" "${!#}"
       exit 0
     fi
-    [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.9.3-beta.34/Pult-macOS.zip '* ]]
+    [[ " $* " == *' https://github.com/mote4ka/Pult/releases/download/mac-0.9.4-beta.34/Pult-macOS.zip '* ]]
     cp "$MOCK_DIR/fixture file.zip" "${!#}" ;;
   ditto)
     dest=${!#}
     if [[ $1 == -x ]]; then
       mkdir -p "$dest/Pult.app/Contents/MacOS"
-      echo "${PACKAGE_VERSION:-0.9.3}" > "$dest/Pult.app/version"
+      echo "${PACKAGE_VERSION:-0.9.4}" > "$dest/Pult.app/version"
       touch "$dest/Pult.app/Contents/MacOS/pult-desktop"
       chmod +x "$dest/Pult.app/Contents/MacOS/pult-desktop"
     else
@@ -94,7 +94,7 @@ reject '../bad-tag' "$hash"
 IDENTIFIER=other.app reject "$tag" "$hash"
 echo 0.10.0 > "$app/version"
 reject "$tag" "$hash"
-echo 0.9.4 > "$app/version"
+echo 0.9.5 > "$app/version"
 reject "$tag" "$hash"
 echo 0.7.1 > "$app/version"
 reject mac-0.7.1-beta.18 "$hash"
@@ -104,7 +104,7 @@ for cause in running signature arch backup rename; do
 done
 [[ -n $(find "$data/backups" -name Pult.app.zip -print) ]]
 /bin/bash fixture.sh "$tag" "$hash" 'fixture file.zip'
-[[ -f opened && $(cat "$app/version") == 0.9.3 ]]
+[[ -f opened && $(cat "$app/version") == 0.9.4 ]]
 for backup in "$data"/backups/*; do
   cmp "$data/desktop.sqlite" "$backup/desktop.sqlite"
   cmp "$data/desktop.sqlite-wal" "$backup/desktop.sqlite-wal"
@@ -112,10 +112,10 @@ for backup in "$data"/backups/*; do
 done
 echo 0.7.10 > "$app/version"
 /bin/bash fixture.sh "$tag" "$hash" 'fixture file.zip'
-[[ $(cat "$app/version") == 0.9.3 ]]
+[[ $(cat "$app/version") == 0.9.4 ]]
 /bin/mv "$app" "$sandbox/retired.app"
 /bin/bash fixture.sh "$tag" "$hash"
-[[ $(cat "$app/version") == 0.9.3 ]]
+[[ $(cat "$app/version") == 0.9.4 ]]
 # The automatic channel must select the highest Mac version/build, not
 # GitHub Latest, a draft, a lexicographically greater tag or an older asset.
 cp "$here/MacRelease.swift" .
@@ -142,7 +142,7 @@ if [[ $(uname -s) == Darwin ]]; then
     -derivedDataPath "$sandbox/DerivedData" MOCK_DIR="$sandbox" PULT_DESKTOP_DATA_DIR="$data" \
     PACKAGE_VERSION=0.10.0 DENIED=403 build
   [[ $(cat "$app/version") == 0.10.0 ]]
-  echo 0.9.3 > "$app/version"
+  echo 0.9.4 > "$app/version"
 else
   # Linux has no Xcode. Exercise the shell boundary with the same Swift output.
   printf '#!/bin/bash\ncat >/dev/null\necho "mac-0.10.0-beta.12 %s"\n' "$hash" > bin/xcrun
@@ -150,7 +150,7 @@ else
 fi
 mv opened previous-launch
 /bin/bash fixture.sh --check | grep 'mac-0.10.0-beta.12'
-[[ ! -e opened && $(cat "$app/version") == 0.9.3 ]]
+[[ ! -e opened && $(cat "$app/version") == 0.9.4 ]]
 reject --latest
 echo 0.10.1 > "$app/version"
 PACKAGE_VERSION=0.10.0 reject --latest
