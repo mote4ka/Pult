@@ -46,7 +46,7 @@ fn main() {
                 .build()
                 .unwrap();
                 for slot in [1, 2, 1, 0] {
-                    if web_chat(handle.clone(), slot).await.is_err()
+                    if web_chat(handle.clone(), slot, None).await.is_err()
                         || resize_web_chat(handle.clone()).await.is_err()
                         || handle.get_window("main").unwrap().webviews().len()
                             != if slot == 0 { 1 } else { 2 }

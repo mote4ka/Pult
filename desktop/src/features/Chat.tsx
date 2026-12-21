@@ -14,7 +14,7 @@ import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = {
-  web: { numbers: number[], open: (n: number) => Promise<void> }
+  web: { numbers: number[], open: (n: number) => Promise<boolean> }
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,

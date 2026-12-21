@@ -73,12 +73,12 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 
 export default function App() {
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
-  const web = useWebChats()
   const [settings, configure] = useState(readSettings)
   const [preferences, showPreferences] = useState(false)
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin(data?.profiles, settings.masked)
+  const web = useWebChats(login)
   const { accounts, now, update, refresh: refreshUsage } = login.usage
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
@@ -140,7 +140,7 @@ export default function App() {
     document.getElementById('chat-search')?.focus()
   }
   const tray = useTray(action => {
-    if (web.active || web.opening) { if (web.active && action !== 'show' && action !== 'refresh') void web.open(0); return }
+    if (web.active || web.opening) { if (web.active && !web.device && action !== 'show' && action !== 'refresh') void web.open(0); return }
     if (action === 'refresh') { refreshUsage(); return }
     if (busy || !project || document.querySelector('dialog[open]')) return
     if (action === 'new') void create(project.id)
@@ -241,7 +241,7 @@ export default function App() {
           choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
       } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
         select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}
-        access={<>{web.picker}<ChatAccess key={JSON.stringify([project.id, setup?.id, chat?.id])}
+        access={<>{web.picker}<ChatAccess web={web} key={JSON.stringify([project.id, setup?.id, chat?.id])}
           project={project} profiles={profiles} selected={setup} login={login}
           locked={busy || !!dialog || preferences || searching} choose={id => guide(id, 'web')}
           configure={() => quickStart('cli')} add={() => open({ kind: 'newProfile' })}

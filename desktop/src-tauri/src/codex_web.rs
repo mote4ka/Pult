@@ -6,6 +6,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
 
+pub const DEVICE: &str = "https://auth.openai.com/codex/device";
 const CLOUD: &str = "https://chatgpt.com/codex/cloud";
 pub const LABEL: &str = "codex-web";
 const WINDOW_FAILED: Failure =
@@ -227,7 +228,7 @@ pub async fn resize_web_chat(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn web_chat(app: AppHandle, slot: u8) -> Result<()> {
+pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<()> {
     let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
     for view in window
         .webviews()
@@ -257,7 +258,8 @@ pub async fn web_chat(app: AppHandle, slot: u8) -> Result<()> {
         }
     }
     let label = format!("{PANEL}{slot}");
-    let url = Url::parse(CLOUD).map_err(|_| WINDOW_FAILED)?;
+    let url =
+        Url::parse(if device == Some(true) { DEVICE } else { CLOUD }).map_err(|_| WINDOW_FAILED)?;
     let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
         .devtools(false)
         .on_navigation(allowed)
@@ -400,7 +402,7 @@ mod tests {
     fn web_window_has_no_local_or_remote_capability() {
         let main: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
-        assert_eq!(main["windows"], serde_json::json!(["main"]));
+        assert_eq!(main["webviews"], serde_json::json!(["main"]));
         assert!(main.get("remote").is_none());
         assert_ne!(LABEL, "main");
     }

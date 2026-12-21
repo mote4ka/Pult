@@ -657,6 +657,36 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('connects Web 2 by device confirmation and requires a verified recipient before using CLI', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    let finish!: () => void
+    let ready = false
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') return ready ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
+      if (cmd === 'login_web_profile') {
+        args.link.onmessage('TEST-1234')
+        return new Promise<void>(resolve => { finish = () => { ready = true; resolve() } })
+      }
+      if (cmd === 'choose_profile') return [state, signedIn]
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.selectOptions(screen.getByLabelText('Веб-аккаунт'), '2')
+    await user.click(await screen.findByText('Подключить через Web 2'))
+    await screen.findByText('TEST-1234')
+    expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 2, device: true })
+    expect(invoke).toHaveBeenCalledWith('login_web_profile', { profile: 'one', project: 'atlas', link: expect.anything() })
+    expect(JSON.stringify(localStorage)).not.toContain('TEST-1234')
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+    await act(async () => finish())
+    await screen.findByText(/one@example.org/)
+    expect(screen.queryByText('TEST-1234')).toBeNull()
+    await user.click(screen.getByText('Открыть чат'))
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
+    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+  })
+
   it('opens independent website sessions from chat without transmitting drafts or changing CLI identity', async () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? signedIn : undefined)

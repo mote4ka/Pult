@@ -485,6 +485,27 @@ pub async fn login_profile(
     profile: String,
     project: String,
 ) -> Result<()> {
+    login_inner(state, runtime, profile, project, None).await
+}
+
+#[tauri::command]
+pub async fn login_web_profile(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    profile: String,
+    project: String,
+    link: Channel<String>,
+) -> Result<()> {
+    login_inner(state, runtime, profile, project, Some(link)).await
+}
+
+async fn login_inner(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    profile: String,
+    project: String,
+    link: Option<Channel<String>>,
+) -> Result<()> {
     let _activity = state.activity(false)?;
     let cfg = state.login_config(&project, &profile)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
@@ -504,7 +525,16 @@ pub async fn login_profile(
         if state.login_config(&project, &profile)?.dir != cfg.dir {
             return Err(STALE);
         }
-        cfg.sign_in().await
+        if let Some(link) = link {
+            timeout(
+                Duration::from_secs(600),
+                crate::providers::device_login(&cfg, &current.servers, link),
+            )
+            .await
+            .map_err(|_| Failure("Время подтверждения устройства истекло."))?
+        } else {
+            cfg.sign_in().await
+        }
     };
     let result = tokio::select! {
         biased;

@@ -540,3 +540,4 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .web-panel > div { height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid var(--edge); }
 .web-panel strong { white-space: nowrap; }
 .web-panel small { min-width: 0; max-height: 58px; overflow: auto; }
+.web-panel code { user-select: text; -webkit-user-select: text; font-size: 16px; color: var(--mint); white-space: nowrap; }

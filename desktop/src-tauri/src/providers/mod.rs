@@ -1,4 +1,5 @@
 mod codex;
+pub use codex::device_login;
 mod process;
 use crate::domain::{Failure, Result};
 pub use process::Config;

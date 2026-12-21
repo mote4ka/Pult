@@ -104,6 +104,7 @@ pub fn run() {
         history,
         inspect_profile,
         login_profile,
+        chat::login_web_profile,
         choose_profile,
         send_message,
         cancel_turn

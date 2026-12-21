@@ -374,3 +374,75 @@ pub(super) async fn chat(
         }
     }
 }
+
+fn device_code(result: &Value) -> Result<&str> {
+    if result["type"] != "chatgptDeviceCode"
+        || result["verificationUrl"] != crate::codex_web::DEVICE
+    {
+        return Err(PROTOCOL);
+    }
+    result["userCode"]
+        .as_str()
+        .filter(|code| {
+            (6..=32).contains(&code.len())
+                && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .ok_or(PROTOCOL)
+}
+
+pub async fn device_login(
+    config: &Config,
+    servers: &[String],
+    link: tauri::ipc::Channel<String>,
+) -> Result<()> {
+    const FAILED: Failure = Failure("Не удалось подтвердить устройство. Проверьте версию Codex CLI и разрешение на вход по коду в настройках безопасности ChatGPT.");
+    let (pipe, status) = connect(config, servers, false).await?;
+    if !status.requires_login() {
+        return Err(MISMATCH);
+    }
+    let mut pipe = pipe.ok_or(FAILED)?;
+    let result = rpc(
+        &mut pipe,
+        5,
+        "account/login/start",
+        json!({"type":"chatgptDeviceCode"}),
+        FAILED,
+    )
+    .await?;
+    let login = result["loginId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(FAILED)?;
+    link.send(device_code(&result)?.to_owned())
+        .map_err(|_| FAILED)?;
+    loop {
+        let msg = pipe.read().await?;
+        if msg["method"] == "account/login/completed" && msg["params"]["loginId"] == login {
+            if msg["params"]["success"] != true {
+                return Err(FAILED);
+            }
+            pipe.finish().await;
+            return Ok(());
+        }
+    }
+}
+
+#[test]
+fn device_login_only_accepts_the_official_verification_page_and_a_short_code() {
+    let valid = json!({"type":"chatgptDeviceCode","verificationUrl":"https://auth.openai.com/codex/device","userCode":"TEST-1234"});
+    assert_eq!(device_code(&valid).unwrap(), "TEST-1234");
+    for (field, value) in [
+        ("type", "chatgpt"),
+        ("verificationUrl", "https://example.org/codex/device"),
+        (
+            "verificationUrl",
+            "https://auth.openai.com/codex/device?code=example",
+        ),
+        ("userCode", ""),
+        ("userCode", "invalid code"),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = json!(value);
+        assert!(device_code(&invalid).is_err());
+    }
+}
