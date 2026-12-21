@@ -25,7 +25,7 @@ type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   openImport: (() => void) | undefined,
 }
 
-const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null }
+const noBundle = { scope: '', text: '', approval: null as string | null }
 
 export function Chat({ theme, glass, effect, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
@@ -51,12 +51,11 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   const scope = JSON.stringify([key, rules, account?.version, seen])
   const [, redraw] = useState(0)
   const draft = routing.drafts.get(key) ?? blankDraft
-  const { text, files, preparing, issue } = draft
+  const { text, files, fresh = false, saved = [], preparing, issue } = draft
   const attachEnabled = !!profile && !!account?.identity && !changed
   const incompatible = selection.model?.images === false && files.some(f => f.kind === 'image')
   const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
-  const fresh = bundle.scope === scope && bundle.fresh
   useEffect(() => {
     if (bundle.scope && (bundle.scope !== scope || !profile || changed)) setBundle(noBundle)
   }, [scope, profile, changed, bundle.scope])
@@ -89,11 +88,12 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     }
   }, [active, account?.identity, profile?.id, changed])
 
-  function updateDraft(patch: Partial<Draft>) {
-    const next = { ...(routing.drafts.get(key) ?? blankDraft), ...patch }
-    if (next.text || next.files.length || next.preparing || next.issue) routing.drafts.set(key, next)
-    else routing.drafts.delete(key)
-    if ('files' in patch || 'preparing' in patch) routing.refreshDrafts(n => n + 1)
+  function updateDraft(patch: Partial<Draft>, destination = key) {
+    const next = { ...(routing.drafts.get(destination) ?? blankDraft), ...patch }
+    if (next.text || next.files.length || next.preparing || next.issue || next.fresh || next.saved?.length)
+      routing.drafts.set(destination, next)
+    else routing.drafts.delete(destination)
+    if ('files' in patch || 'preparing' in patch || 'saved' in patch || destination !== key) routing.refreshDrafts(n => n + 1)
     else redraw(n => n + 1)
   }
 
@@ -149,7 +149,8 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
         return
       }
     }
-    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval })
+    updateDraft({ fresh: startFresh }, nextKey)
+    setBundle({ text: approval ? context : '', scope: nextScope, approval })
     setError('')
     review()
   }
@@ -158,10 +159,20 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
   }
 
+  function switchDraft() {
+    const [next, ...rest] = saved
+    if (!next || preparing || active) return
+    if (text || files.length) rest.push({ text, files, fresh })
+    // Context approvals belong to one request. Never move them between drafts.
+    setBundle(noBundle)
+    updateDraft({ ...next, saved: rest, issue: undefined })
+    input.current?.focus()
+  }
+
   function send() {
     if (!selection.model || !canSend || useStreams.getState().jobs[chat.id] || !data || !account || !profile) return
     follow.current = true
-    updateDraft({ text: '', files: [], issue: undefined })
+    updateDraft({ text: '', files: [], fresh: false, issue: undefined })
     setError('')
     setBundle(noBundle)
     void transmit({
@@ -170,8 +181,13 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
-      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
-        updateDraft({ text, files })
+      if (!useWorkspace.getState().data?.chats.some(c => c.id === chat.id)) return
+      const currentDraft = routing.drafts.get(key)
+      const rejected = { text, files, fresh }
+      // The user may already be typing or preparing files for a follow-up.
+      if (currentDraft && (currentDraft.text || currentDraft.files.length || currentDraft.preparing))
+        updateDraft({ saved: [rejected, ...(currentDraft.saved ?? [])] })
+      else updateDraft(rejected)
     })
   }
 
@@ -239,11 +255,14 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
           <div className="flex items-center justify-between">
             <small>{tr("Attachment for")} {account && recipient(account)}</small>
             <button className="icon ml-auto" aria-label={tr("Edit context")} title={tr("Edit context")} onClick={() => review(profile)}><Pencil /></button>
-            <button disabled={active} className="icon" aria-label={tr("Remove context")} onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
+            <button disabled={active} className="icon" aria-label={tr("Remove context")} onClick={() => setBundle(noBundle)}><X /></button>
           </div>
           <textarea readOnly aria-label={tr("Context")} value={attachment} />
         </div>}
         {attachEnabled && <>
+          {!!saved.length && <button className="plain" disabled={active || !!preparing} onClick={switchDraft}>
+            <Undo2 />{tr("Switch draft ({0} saved)", saved.length)}
+          </button>}
           <Files items={files} disabled={preparing} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
           {preparing && <small role="status">{tr('Preparing files…')}</small>}
           {files.length > 0 && <small className="file-notice">{tr('Only extracted text is sent from documents. GIFs use the first frame.')}</small>}
@@ -274,7 +293,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
           <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing} />
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
-            onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}
+            onClick={() => { setBundle(noBundle); updateDraft({ fresh: !fresh }) }}><RotateCcw /></button>}
           <ModelPicker chat={chat} models={models} disabled={active} />
           {active ? <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button> :
@@ -284,7 +303,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
     {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
-      switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
+      switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={!!routing.drafts.get(draftKey(chat.id, target.id, targetStatus.identity))?.fresh}
       close={() => review()} accept={accept} />}
   </div>
 }

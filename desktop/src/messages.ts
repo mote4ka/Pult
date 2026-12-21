@@ -86,6 +86,7 @@ export const messages = {
   "Connect profile": ["Подключить профиль", "连接配置"],
   "Sign-in changed. Select the recipient again.": ["Вход изменился. Выберите получателя заново.", "登录状态已变更。请重新选择接收账号。"],
   "Resuming session": ["Продолжение сессии", "继续会话"],
+  "Switch draft ({0} saved)": ["Другой черновик (сохранено {0})", "切换草稿（已保存 {0} 条）"],
   "New session": ["Новая сессия", "新会话"],
   "Profile unavailable. Select a recipient.": ["Профиль недоступен. Выберите получателя.", "此配置不可用。请选择接收账号。"],
   "Enable the profile and grant it access to this project.": ["Включите профиль и разрешите ему доступ к проекту.", "请启用此配置并允许其访问此项目。"],

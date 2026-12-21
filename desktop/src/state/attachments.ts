@@ -5,10 +5,11 @@ export type Upload =
   | { kind: 'document', name: string, text: string }
   | { kind: 'image', name: string, data: string, thumbnail: string }
 export type FilePreview = { name: string, thumbnail?: string }
-export type Draft = { text: string, files: Upload[], preparing?: boolean, issue?: string }
+type Composer = { text: string, files: Upload[], fresh?: boolean }
+export type Draft = Composer & { preparing?: boolean, issue?: string, saved?: Composer[] }
 
 export const blankDraft: Draft = { text: '', files: [] }
-export const hasDraft = (draft: Draft) => !!(draft.text.trim() || draft.files.length || draft.preparing)
+export const hasDraft = (draft: Draft) => !!(draft.text.trim() || draft.files.length || draft.preparing || draft.saved?.length)
 const mib = 1024 * 1024
 const unsupported = 'Choose PNG, JPEG, WebP, GIF, PDF, DOCX or UTF-8 text.'
 const invalid = 'Invalid or oversized attachment.'
