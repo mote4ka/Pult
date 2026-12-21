@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.16.0 · Beta** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.17.0 · Beta** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -27,7 +27,7 @@ Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, 
 
 ## Chats and models
 
-Open **Local Codex chats** in the sidebar to browse recent and archived conversations from this computer. Search by title, select a chat and use **Earlier messages** to read further back. This view is read-only. Opening a chat leaves your Pult draft in place and sends nothing to a model.
+Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
 
 While a reply is in progress, you can switch projects, open Accounts, send a question in another chat or draft a follow-up. A spinner marks a running request and a dot marks a new reply. Stop each chat independently.
 
@@ -65,7 +65,7 @@ Suppose you've discussed a range of names and want the second account to see onl
 1. In **Accounts**, select **Add profile**. Name it, then choose **Continue → Sign in with ChatGPT**. Check the account in the browser. Pult gives each additional profile a separate `CODEX_HOME` directory.
 2. Click **Open chat** in the setup wizard or select the recipient above the conversation. Pult suggests completed exchanges since that account's last reply in the current chat.
 3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. The attachment limit is 24,000 characters.
-4. Choose **Switch with context**. Review the attachment and send your next message. The text stays in Pult until you send it.
+4. Choose **Switch with context**. The conversation shows the account change. Click **Shared context** to review or edit the attachment. It goes to the recipient with your next message.
 
 Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Drafts are separate for each chat and account and last until you quit the app.
 

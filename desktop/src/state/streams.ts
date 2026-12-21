@@ -110,7 +110,7 @@ export function recordAction(steps: Step[], action: ToolAction) {
   return updated
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   const operation = crypto.randomUUID()
@@ -122,6 +122,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     errors: { ...s.errors, [id]: '' },
   }))
   const buffer = reveal(id, operation)
+  let final: string | undefined
   let failure = ''
   let result = rows
   try {
@@ -141,20 +142,26 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
         return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
       })
     }
-    await invoke('send_message', { stream, request: { ...request, operation } })
+    const args = { stream, request: { ...request, operation } }
+    if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
+    else await invoke('send_message', args)
   } catch (e) {
     failure = describe(e)
   }
-  try {
-    const snapshot = await workspace()
-    publish(snapshot)
-    if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
-      result = await history(id)
-    } else if (failure) restore()
-  } catch (e) {
-    failure ||= describe(e)
+  if (localHead !== undefined) {
+    if (failure && !useStreams.getState().jobs[id]?.accepted) restore()
+  } else {
+    try {
+      const snapshot = await workspace()
+      publish(snapshot)
+      if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
+        result = await history(id)
+      } else if (failure) restore()
+    } catch (e) {
+      failure ||= describe(e)
+    }
   }
-  await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : undefined)
+  await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : final)
   useStreams.setState(s => {
     const visible = s.view?.id === id
     return {

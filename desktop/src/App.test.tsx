@@ -59,7 +59,8 @@ describe('Workspace', () => {
     const field = await screen.findByLabelText('Сообщение') as HTMLTextAreaElement
     fireEvent.change(field, { target: { value: 'draft' } })
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'list_codex_threads')).toBe(false)
-    await user.click(screen.getByText('Локальные чаты Codex'))
+    const toggle = screen.getByRole('button', { name: 'Локальные чаты Codex', expanded: false })
+    await user.click(toggle)
     await screen.findByText('Local note')
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'read_codex_thread')).toBe(false)
     await user.click(screen.getByText('Ещё чаты'))
@@ -69,12 +70,58 @@ describe('Workspace', () => {
     await screen.findByText('Previous question')
     expect(invoke).toHaveBeenCalledWith('read_codex_thread', { threadId: 'two', cursor: 'older' })
     expect(screen.getByText('Изображения · 1')).toBeTruthy()
+    await user.click(toggle)
+    expect(screen.queryByText('Local note')).toBeNull()
+    expect(screen.getByText('Result')).toBeTruthy()
+    await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Архив', pressed: false }))
     await screen.findByText('Архив пуст')
+    await user.click(screen.getByLabelText('Вернуться к чатам Pult'))
     expect(screen.queryByText('Result')).toBeNull()
-    await user.click(screen.getByLabelText('Закрыть'))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(field.value).toBe('draft')
+    expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('draft')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
+  })
+
+  it('resumes the selected local thread with its last turn and native identity, never a project', async () => {
+    const state = seed()
+    state.profiles.push({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: id + '-login', user: id, space: '', plan: 'Pro', windows: [],
+    })
+    let sent = false
+    let fail = true
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'list_codex_threads') return { data: [{ id: 'native', title: 'Local note', folder: 'Demo' }] }
+      if (cmd === 'read_codex_thread') return { head: sent ? 't2' : 't1', data: [
+        { user: true, text: 'Original' }, ...(sent ? [{ user: false, text: 'Resumed' }] : []),
+      ] }
+      if (cmd === 'send_codex_thread') {
+        if (fail) throw 'Busy thread'
+        sent = true
+        return 'Resumed'
+      }
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await screen.findByText('Original')
+    const fill = () => fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Follow up' } })
+    fill()
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Busy thread')
+    await screen.findByDisplayValue('Follow up')
+    expect(invoke).toHaveBeenCalledWith('send_codex_thread', expect.objectContaining({
+      head: 't1', request: expect.objectContaining({ chat: 'local:native', text: 'Follow up',
+        profile: 'codex', project: '', identity: 'codex-login', fresh: false, context: '' }),
+    }))
+    fail = false
+    await waitFor(() => expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Resumed')
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
   })
 
@@ -437,7 +484,8 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   await user.click(screen.getByRole('button', { name: 'Контекст' }))
   await user.click(screen.getByRole('checkbox', { name: 'Заметка проекта' }))
   await user.click(screen.getByRole('button', { name: 'Применить' }))
-  expect(screen.getByDisplayValue('Private note')).toBeDefined()
+  expect(screen.queryByDisplayValue('Private note')).toBeNull()
+  expect(screen.getByText('Переданный контекст')).toBeDefined()
   await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
   await user.click(screen.getByRole('button', { name: 'Перейти' }))
   expect(screen.queryByDisplayValue('Private note')).toBeNull()
@@ -499,7 +547,12 @@ it('restores scoped drafts and only proposes completed turns newer than the targ
   await user.click(screen.getByText('Перейти с контекстом'))
   expect(picker.value).toBe('b')
   expect(input.value).toBe('')
-  expect(screen.getByDisplayValue('approved')).toBeDefined()
+  expect(screen.queryByDisplayValue('approved')).toBeNull()
+  expect(screen.getByText('Переданный контекст')).toBeDefined()
+  expect(screen.getAllByText('Аккаунт изменён с «Студия» на «Личный».').length).toBeGreaterThan(0)
+  await user.click(screen.getByText('Переданный контекст'))
+  expect(preview()).toBe('approved')
+  await user.click(screen.getByLabelText('Закрыть'))
   await user.type(input, 'draft B')
   await user.click(screen.getByText('Вернуться'))
   expect(preview()).toContain('handoff')

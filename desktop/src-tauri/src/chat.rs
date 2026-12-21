@@ -465,7 +465,7 @@ impl Store {
     }
 }
 
-// Switching only probes the target. No prompt or session from the old profile crosses this boundary.
+// Switching changes routing only. The full live check still happens before sending.
 #[tauri::command]
 pub async fn choose_profile(
     state: State<'_, Store>,
@@ -474,7 +474,17 @@ pub async fn choose_profile(
     approvals: State<'_, Approvals>,
 ) -> Result<(Snapshot, Account)> {
     state.check_selection(&state.open()?, &choice)?;
-    let status = inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?;
+    let cached = runtime
+        .cache
+        .lock()
+        .map_err(|_| STALE)?
+        .get(&choice.profile)
+        .filter(|a| a.recent_for_switch(&choice.identity, &choice.version, crate::providers::now()))
+        .cloned();
+    let status = match cached {
+        Some(account) => account,
+        None => inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?,
+    };
     let snapshot = state.select_verified(&choice, &status)?;
     approvals.revoke(&choice.project)?;
     Ok((snapshot, status))
@@ -572,6 +582,101 @@ pub fn cancel_turn(runtime: State<'_, Runtime>, operation: String) -> Result<()>
     runtime.cancel(&operation)
 }
 
+async fn connect_for_send(
+    runtime: &Runtime,
+    cfg: &Config,
+    request: &Request,
+    session: Option<&str>,
+) -> Result<Client> {
+    let cached = runtime
+        .cache
+        .lock()
+        .map_err(|_| STALE)?
+        .get(&request.profile)
+        .cloned()
+        .ok_or(STALE)?;
+    cached.authorize(&request.identity)?;
+    request.generation.check(&cached)?;
+    if cached.version != request.version {
+        return Err(VERSION);
+    }
+    if cfg.version().await? != request.version {
+        return Err(VERSION);
+    }
+    let client = Client::connect(cfg, &cached.servers, true, session).await?;
+    client.status.authorize(&request.identity)?;
+    request.generation.check(&client.status)?;
+    if request
+        .attachments
+        .iter()
+        .any(|v| matches!(v, crate::attachments::Attachment::Image { .. }))
+        && !client
+            .status
+            .models
+            .iter()
+            .any(|m| m.id == request.generation.model && m.images)
+    {
+        return Err(crate::attachments::NO_IMAGES);
+    }
+    Ok(client)
+}
+
+// Local Codex threads are owned by the native login, never a project or a pooled profile.
+#[tauri::command]
+pub async fn send_codex_thread(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    request: Request,
+    head: String,
+    stream: Channel<Event>,
+) -> Result<String> {
+    let _activity = state.activity(false)?;
+    let id = request.chat.strip_prefix("local:").ok_or(STALE)?;
+    uuid::Uuid::parse_str(id).map_err(|_| STALE)?;
+    if request.profile != "codex"
+        || !request.project.is_empty()
+        || request.fresh
+        || !request.context.is_empty()
+        || request.approval.is_some()
+        || head.len() > 256
+    {
+        return Err(STALE);
+    }
+    let prompt = request.prompt()?;
+    let (_registration, mut stop) =
+        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
+    let mut cfg = state.config("codex")?;
+    if cfg.dir != Config::local_history(state.file.parent().ok_or(STALE)?)?.dir {
+        return Err(Failure("Для отправки нужен стандартный каталог Codex."));
+    }
+    let (mut client, cwd) = tokio::select! {
+        biased;
+        _=&mut stop=>return Err(STOP),
+        res=timeout(Duration::from_secs(45), async {
+            let mut client = connect_for_send(&runtime, &cfg, &request, Some(id)).await?;
+            let cwd = crate::providers::local::prepare_reply(&mut client, id, &head).await?;
+            state.config("codex")?;
+            state.bind_status("codex", &mut client.status)?;
+            client.status.authorize(&request.identity)?;
+            Ok::<_, Failure>((client, cwd))
+        })=>res.map_err(|_|EXPIRED)??,
+    };
+    // Keep the original Codex project association. The CLI has already launched in
+    // the isolated workdir and this turn gets no Pult file tools.
+    cfg.cwd = cwd;
+    let mut progress = Progress {
+        attachments: request.attachments,
+        ..Default::default()
+    };
+    let result = tokio::select! {
+        biased;
+        _=&mut stop=>Err(STOP),
+        res=timeout(Duration::from_secs(600),client.chat(&cfg,Some(id),&prompt,&request.generation,&mut progress,&stream))=>res.unwrap_or(Err(EXPIRED)),
+    };
+    client.close(result.is_err()).await;
+    result.map(|(answer, _)| answer)
+}
+
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, Store>,
@@ -587,42 +692,13 @@ pub async fn send_message(
     let prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
-    let cached = runtime
-        .cache
-        .lock()
-        .map_err(|_| STALE)?
-        .get(&request.profile)
-        .cloned()
-        .ok_or(STALE)?;
-    cached.authorize(&request.identity)?;
-    request.generation.check(&cached)?;
-    if cached.version != request.version {
-        return Err(VERSION);
-    }
     let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
     let mut client = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
-        res=timeout(Duration::from_secs(45),async {
-            if cfg.version().await?!=request.version {return Err(VERSION)}
-            Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
-        })=>res.map_err(|_|EXPIRED)??,
+        res=timeout(Duration::from_secs(45),connect_for_send(&runtime,&cfg,&request,session.as_deref()))=>res.map_err(|_|EXPIRED)??,
     };
-    client.status.authorize(&request.identity)?;
-    request.generation.check(&client.status)?;
-    if request
-        .attachments
-        .iter()
-        .any(|v| matches!(v, crate::attachments::Attachment::Image { .. }))
-        && !client
-            .status
-            .models
-            .iter()
-            .any(|m| m.id == request.generation.model && m.images)
-    {
-        return Err(crate::attachments::NO_IMAGES);
-    }
     if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
         let project = request.project.clone();
         tokio::select! {

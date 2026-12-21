@@ -156,6 +156,7 @@ pub fn run() {
             history,
             providers::local::list_codex_threads,
             providers::local::read_codex_thread,
+            chat::send_codex_thread,
             inspect_profile,
             providers::installer::install_codex_cli,
             login_profile,

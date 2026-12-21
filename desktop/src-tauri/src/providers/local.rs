@@ -1,4 +1,5 @@
 //! Read the local Codex library. These calls never resume a thread or bind it to a Pult chat.
+use super::Client;
 use super::{
     codex::{initialize, rpc},
     Config, Failure, Pipe, Result,
@@ -17,6 +18,8 @@ const UNAVAILABLE: Failure = Failure("Не удалось прочитать л�
 pub struct Page<T> {
     data: Vec<T>,
     next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +29,8 @@ pub struct Thread {
     title: String,
     folder: String,
     updated_at: i64,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -69,6 +74,8 @@ fn thread(row: &Value) -> Option<Thread> {
             .join(" "),
         folder: folder.into(),
         updated_at: row["updatedAt"].as_i64().unwrap_or_default(),
+        model: row["model"].as_str().map(String::from),
+        effort: row["reasoningEffort"].as_str().map(String::from),
     })
 }
 
@@ -174,7 +181,11 @@ pub async fn list_codex_threads(
                 .collect();
             let next_cursor = page["nextCursor"].as_str().map(String::from);
             if !data.is_empty() || next_cursor.is_none() || id == 9 {
-                return Ok(Page { data, next_cursor });
+                return Ok(Page {
+                    data,
+                    next_cursor,
+                    head: None,
+                });
             }
             cursor = next_cursor;
         }
@@ -216,14 +227,100 @@ pub async fn read_codex_thread(
         Ok(Page {
             data: messages(&page)?,
             next_cursor: page["nextCursor"].as_str().map(String::from),
+            head: latest(&page),
         })
     })
     .await
 }
 
+// A stale page must not append a message after an unseen or unfinished turn.
+fn latest(page: &Value) -> Option<String> {
+    let turn = page["data"].as_array()?.first()?;
+    match turn["status"].as_str()? {
+        "completed" | "interrupted" | "failed" => Some(turn["id"].as_str()?.to_owned()),
+        _ => None,
+    }
+}
+
+pub(crate) async fn prepare_reply(
+    client: &mut Client,
+    id: &str,
+    head: &str,
+) -> Result<std::path::PathBuf> {
+    let pipe = client.pipe.as_mut().ok_or(UNAVAILABLE)?;
+    let meta = rpc(
+        pipe,
+        20,
+        "thread/read",
+        json!({"threadId": id}),
+        UNAVAILABLE,
+    )
+    .await?;
+    let row = &meta["thread"];
+    if thread(row).is_none_or(|t| t.id != id)
+        || row["status"]["type"] == "active"
+        || row["path"]
+            .as_str()
+            .is_some_and(|path| path.split(['/', '\\']).any(|s| s == "archived_sessions"))
+    {
+        return Err(UNAVAILABLE);
+    }
+    let cwd = std::path::PathBuf::from(row["cwd"].as_str().ok_or(UNAVAILABLE)?);
+    if !cwd.is_absolute() {
+        return Err(UNAVAILABLE);
+    }
+    let page = rpc(
+        pipe,
+        21,
+        "thread/turns/list",
+        json!({
+            "threadId": id, "limit": 1, "sortDirection":"desc", "itemsView":"notLoaded"
+        }),
+        UNAVAILABLE,
+    )
+    .await?;
+    if head.is_empty() || latest(&page).as_deref() != Some(head) {
+        return Err(Failure(
+            "Чат Codex изменился или занят. Обновите переписку.",
+        ));
+    }
+    Ok(cwd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_finished_latest_turn_can_be_continued() {
+        assert!(latest(&json!({"data":[]})).is_none());
+        assert!(latest(
+            &json!({"data":[{"id":"a","status":"inProgress"},{"id":"b","status":"completed"}]})
+        )
+        .is_none());
+        assert_eq!(
+            latest(&json!({"data":[{"id":"a","status":"completed"}]})).as_deref(),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn only_recent_matching_checks_can_be_reused() {
+        let mut a = super::super::Account {
+            ready: true,
+            checked_at: 100,
+            identity: "a".into(),
+            version: "v1".into(),
+            ..Default::default()
+        };
+        assert!(a.recent_for_switch("a", "v1", 219));
+        assert!(!a.recent_for_switch("b", "v1", 100));
+        assert!(!a.recent_for_switch("a", "v2", 100));
+        assert!(!a.recent_for_switch("a", "v1", 99));
+        assert!(!a.recent_for_switch("a", "v1", 220));
+        a.ready = false;
+        assert!(!a.recent_for_switch("a", "v1", 101));
+    }
 
     #[test]
     fn filters_pult_and_handles_cross_platform_paths() {

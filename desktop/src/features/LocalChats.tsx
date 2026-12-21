@@ -1,13 +1,43 @@
 import { invoke } from '@tauri-apps/api/core'
-import { Eye, Folder, Image, MessagesSquare, RefreshCw, Search, X } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { locale, tr } from '../i18n'
+import { ArrowUp, ChevronDown, ChevronRight, Image, RefreshCw, Search, Square } from 'lucide-react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { locale, statusText, tr } from '../i18n'
+import { describe } from '../ipc/workspace'
+import { transmit, useStreams } from '../state/streams'
+import type { Themes } from '../state/themes'
+import { Activity } from './Activity'
+import { Glass } from './Glass'
 import { Answer } from './Message'
+import { generation, ModelPicker } from './ModelPicker'
+import { recipient, type Status } from './Usage'
 import './local-chats.css'
 
-interface Thread { id: string, title: string, folder: string, updatedAt: number }
+interface Thread { id: string, title: string, folder: string, updatedAt: number, model?: string | null, effort?: string | null }
+type Selected = Thread & { archived: boolean }
 interface Message { user: boolean, text: string, images: number, truncated: boolean }
-interface Page<T> { data: T[], nextCursor: string | null }
+interface Page<T> { data: T[], nextCursor: string | null, head?: string }
+const keyOf = (id: string) => 'local:' + id
+
+export function useLocalChats() {
+  const [selected, select] = useState<(Selected & { version: number })>()
+  const [expanded, expand] = useState(false)
+  const [revision, bump] = useState(0)
+  const drafts = useRef(new Map<string, string>())
+  const [choices, setChoices] = useState<Record<string, { model: string, effort: string | null }>>({})
+  function pick(id: string, model: string, effort: string | null) {
+    setChoices(prev => ({ ...prev, [id]: { model, effort } }))
+  }
+  function refresh(id?: string) {
+    bump(n => n + 1)
+    if (!id && selected) useStreams.setState(s => ({ errors: { ...s.errors, [keyOf(selected.id)]: '' } }))
+    select(prev => prev && (!id || prev.id === id) ? { ...prev, version: prev.version + 1 } : prev)
+  }
+  function open(row?: Selected) {
+    select(row && { ...row, version: 0 })
+  }
+  return { selected, open, expanded, expand, refresh, revision, choices, pick, drafts: drafts.current }
+}
+export type LocalLibrary = ReturnType<typeof useLocalChats>
 
 // Each search and each opened chat has its own keyed instance. Discard late
 // responses when leaving it, including responses from pagination and retries.
@@ -40,25 +70,25 @@ function usePages<T>(load: (cursor: string | null) => Promise<Page<T>>, delay = 
 }
 
 function ThreadList({ archived, query, selected, select }: {
-  archived: boolean, query: string, selected?: string, select: (thread: Thread) => void,
+  archived: boolean, query: string, selected?: string, select: (thread: Selected) => void,
 }) {
   const load = useCallback((cursor: string | null) =>
     invoke<Page<Thread>>('list_codex_threads', { archived, query, cursor }), [archived, query])
   const { pages, status, next, more } = usePages(load, query ? 280 : 0)
   const rows = new Map(pages.flatMap(page => page.data.map(row => [row.id, row] as const)))
-  const format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' })
+  const states = useStreams(s => s.status)
   return <div className="local-list" aria-busy={status === 'loading'}>
     {Array.from(rows.values(), row => {
       const name = row.title || tr('Untitled chat')
-      const date = new Date(row.updatedAt * 1000)
-      return <button key={row.id} type="button" className="plain local-row" title={name}
-        aria-current={row.id === selected ? 'true' : undefined} onClick={() => select(row)}>
-        <span className="local-title">{name}</span>
-        <span className="local-detail">
-          {row.folder && <><Folder /><span className="truncate">{row.folder}</span></>}
-          {row.updatedAt > 0 && <time title={date.toLocaleString(locale)}>{format.format(date)}</time>}
-        </span>
-      </button>
+      const detail = [row.folder, row.updatedAt && new Date(row.updatedAt * 1000).toLocaleString(locale)].filter(Boolean).join(' · ')
+      const state = states[keyOf(row.id)]
+      return <div key={row.id} className={`nav-row thread${row.id === selected ? ' current' : ''}`}>
+        <button type="button" className="plain entry" title={name + '\n' + detail}
+          aria-current={row.id === selected ? 'page' : undefined} onClick={() => select({ ...row, archived })}>
+          <span className="truncate">{name}</span>
+          {state && <span className={'thread-dot ' + state} aria-label={state === 'running' ? tr('Reply in progress') : state === 'failed' ? tr('Reply interrupted') : tr('New reply')} />}
+        </button>
+      </div>
     })}
     <div className="local-status" role="status">
       {status === 'loading' ? tr('Loading chats…') : status === 'error' ?
@@ -79,73 +109,152 @@ const Entry = memo(function Entry({ item }: { item: Message }) {
   </article>
 })
 
-function Reader({ id }: { id: string }) {
+export function LocalSection({ library, select }: { library: LocalLibrary, select: (thread: Selected) => void }) {
+  const [query, search] = useState('')
+  const [archived, archive] = useState(false)
+  const { expanded, expand, selected, revision } = library
+  const term = query.trim()
+  return <div className="local-library">
+    <div className="side-heading">
+      <button className="plain local-toggle" aria-expanded={expanded} title={tr('Local Codex chats')}
+        aria-label={tr('Local Codex chats')} onClick={() => expand(!expanded)}>
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+        <span className="local-long">{tr('Local Codex chats')}</span><span className="local-short">{tr('Codex chats')}</span>
+      </button>
+      {expanded && <button className="icon" title={tr('Refresh list')} aria-label={tr('Refresh list')} onClick={() => library.refresh()}><RefreshCw /></button>}
+    </div>
+    {expanded && <>
+      <div className="local-search"><Search /><input type="search" maxLength={200} placeholder={tr('Search by title')}
+        aria-label={tr('Search by title')} value={query} onChange={event => search(event.target.value)} /></div>
+      <div className="local-tabs">
+        {[false, true].map(value => <button key={String(value)} className="plain" aria-pressed={archived === value}
+          onClick={() => archive(value)}>{value ? tr('Archive') : tr('Recent')}</button>)}
+      </div>
+      <ThreadList key={`${revision}:${archived}:${term}`} archived={archived} query={term} selected={selected?.id} select={select} />
+    </>}
+  </div>
+}
+
+export function LocalChat({ thread, library, account, refresh, themes }: {
+  thread: Selected, library: LocalLibrary, account?: Status, refresh: (id: string) => void, themes: Themes,
+}) {
+  const id = keyOf(thread.id)
   const load = useCallback((cursor: string | null) =>
-    invoke<Page<Message>>('read_codex_thread', { threadId: id, cursor }), [id])
+    invoke<Page<Message>>('read_codex_thread', { threadId: thread.id, cursor }), [thread.id])
   const { pages, status, next, more } = usePages(load)
+  const head = pages[0]?.head
+  const job = useStreams(s => s.jobs[id])
+  const error = useStreams(s => s.errors[id])
   const scroll = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const offset = useRef(0)
+  const follow = useRef(true)
+  const draftKey = JSON.stringify([id, account?.identity])
+  const [, redraw] = useState(0)
+  const text = library.drafts.get(draftKey) ?? ''
+  function change(value: string) {
+    if (value) library.drafts.set(draftKey, value)
+    else library.drafts.delete(draftKey)
+    redraw(n => n + 1)
+  }
+  const models = account?.models ?? []
+  const original = models.find(m => m.id === thread.model)
+  const choice = library.choices[id] ?? {
+    model: original?.id ?? null,
+    effort: thread.effort && original?.efforts.includes(thread.effort) ? thread.effort : original?.preferred ?? null,
+  }
+  const selection = generation({ id, ...choice }, models)
+  const canSend = !job && status === 'ready' && !!head && !thread.archived && account?.ready && selection.allowed && !!text.trim()
+  useEffect(() => {
+    useStreams.setState(s => ({ view: { id, rows: [] }, status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined } }))
+    return () => useStreams.setState({ view: undefined })
+  }, [id])
+  useEffect(() => {
+    if (account?.identity && !document.querySelector('dialog[open], .popup, .local-search input:focus')) {
+      field.current?.focus({ preventScroll: true })
+    }
+  }, [account?.identity])
   useLayoutEffect(() => {
     const node = scroll.current!
     if (pages.length) node.scrollTop = node.scrollHeight - offset.current
   }, [pages])
+  useLayoutEffect(() => {
+    const node = scroll.current!
+    if (job && follow.current) node.scrollTop = node.scrollHeight
+  }, [job])
+  useLayoutEffect(() => {
+    if (!field.current) return
+    field.current.style.height = 'auto'
+    field.current.style.height = field.current.scrollHeight + 'px'
+  }, [text])
   function earlier() {
     const node = scroll.current!
     offset.current = node.scrollHeight - node.scrollTop
     more()
   }
-  return <div className="local-scroll" tabIndex={0} ref={scroll} aria-busy={status === 'loading'}>
-    <div className="feed">
-      <div className="local-status" role="status">
-        {status === 'loading' ? tr('Loading messages…') : status === 'error' ?
-          <>{tr('Could not read this chat. Refresh the list or update Codex CLI.')}<button onClick={earlier}>{tr('Retry')}</button></> :
-          next ? <button className="plain" onClick={earlier}>{tr('Earlier messages')}</button> :
-            !pages.some(page => page.data.length) && tr('No saved messages')}
-      </div>
-      {pages.slice().reverse().map((page, i) => <div key={pages.length - i}>
-        {page.data.map((item, index) => <Entry key={index} item={item} />)}
-      </div>)}
+  function stop() {
+    if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e =>
+      useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } })))
+  }
+  function send() {
+    if (!canSend || !selection.model || !account || !head || useStreams.getState().jobs[id]) return
+    change('')
+    follow.current = true
+    void transmit({
+      chat: id, project: '', revision: 0, profile: 'codex', identity: account.identity, version: account.version,
+      text, generation: { model: selection.model.id, effort: selection.effort }, context: '', approval: null, fresh: false,
+    }, [], () => { library.refresh(thread.id); refresh('codex') }, () => {
+      if (!library.drafts.has(draftKey)) change(text)
+    }, head)
+  }
+  return <div className="chat local-chat">
+    <div className="route">
+      <span className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>
+        {thread.archived ? tr('Read only') : account?.identity ? recipient(account) : tr('Enable the default Codex profile and sign in to reply.')}
+      </span>
     </div>
+    <div className="archive local-scroll" tabIndex={0} ref={scroll} aria-busy={status === 'loading'} onScroll={event => {
+      const node = event.currentTarget
+      follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72
+    }}>
+      <div className="feed">
+        <div className="local-status" role="status">
+          {status === 'loading' ? tr('Loading messages…') : status === 'error' ?
+            <>{tr('Could not read this chat. Refresh the list or update Codex CLI.')}<button onClick={earlier}>{tr('Retry')}</button></> :
+            next ? <button className="plain" onClick={earlier}>{tr('Earlier messages')}</button> :
+              !pages.some(page => page.data.length) && tr('No saved messages')}
+        </div>
+        {pages.slice().reverse().map((page, i) => <div key={pages.length - i}>
+          {page.data.map((item, index) => <Entry key={index} item={item} />)}
+        </div>)}
+        {job && <article>
+          <div className="question">{job.text}</div>
+          <div className="answer streaming"><Activity job={job} />
+            {job.answer && <Answer text={job.answer} animate={themes.effect !== 'none' && themes.effect !== 'classic'} />}
+          </div>
+        </article>}
+      </div>
+    </div>
+    {!thread.archived && <div className="dock">
+      {error && <p className="warning" role="alert">{error}</p>}
+      {!job && status === 'ready' && !head && <p className="warning">{tr('This Codex chat changed or is busy. Refresh the conversation.')}</p>}
+      {account && !account.ready && <p className="warning">{statusText(account.reason) || tr('Enable the default Codex profile and sign in to reply.')}</p>}
+      <div className="compose">
+        {themes.glass && themes.theme === themes.active && <Glass theme={themes.theme} placement="dock" />}
+        <textarea aria-label={tr('Message')} rows={1} maxLength={32000} value={text} ref={field}
+          disabled={!account?.identity} placeholder={job ? tr('Write a follow-up') : tr('Ask anything')}
+          onChange={event => change(event.target.value)} onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.repeat) return
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() }
+            if (event.key === 'Escape' && job && !document.querySelector('.popup, dialog[open]')) stop()
+          }} />
+        <div className="editor-actions">
+          <small className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>Codex</small>
+          <ModelPicker chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
+          {job ? <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button> :
+            <button className="send" aria-label={tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
+        </div>
+      </div>
+    </div>}
   </div>
-}
-
-export function LocalChats({ box, close }: { box: RefObject<HTMLDialogElement | null>, close: () => void }) {
-  const [query, search] = useState('')
-  const [archived, archive] = useState(false)
-  const [selected, select] = useState<Thread>()
-  const [revision, refresh] = useState(0)
-  const term = query.trim()
-  return <dialog className="local-chats" ref={box} aria-labelledby="local-heading"
-    onCancel={event => { event.preventDefault(); close() }}>
-    <div className="local-library">
-      <div className="local-bar">
-        <h2 id="local-heading">{tr('Local Codex chats')}</h2>
-        <button className="icon ml-auto" onClick={() => refresh(value => value + 1)}
-          title={tr('Refresh list')} aria-label={tr('Refresh list')}><RefreshCw /></button>
-      </div>
-      <div className="local-search">
-        <Search /><input type="search" autoFocus maxLength={200} placeholder={tr('Search by title')}
-          aria-label={tr('Search by title')} value={query} onChange={event => search(event.target.value)} />
-      </div>
-      <div className="local-tabs">
-        {[false, true].map(value => <button key={String(value)} className="plain" aria-pressed={archived === value}
-          onClick={() => { if (value !== archived) { archive(value); select(undefined) } }}>
-          {value ? tr('Archive') : tr('Recent')}
-        </button>)}
-      </div>
-      <ThreadList key={`${revision}:${archived}:${term}`} archived={archived} query={term} selected={selected?.id} select={select} />
-    </div>
-    <section className="local-reader">
-      <div className="local-bar">
-        {selected && <strong className="truncate" title={selected.title}>{selected.title || tr('Untitled chat')}</strong>}
-        <span className="local-mode"><Eye />{tr('Read only')}</span>
-        <button className="icon" title={tr('Close')} aria-label={tr('Close')} onClick={close}><X /></button>
-      </div>
-      {selected ? <Reader key={`${revision}:${selected.id}`} id={selected.id} /> :
-        <div className="local-empty">
-          <MessagesSquare /><h2>{tr('Select a chat')}</h2>
-          <p>{tr('These chats stay in Codex. Opening one does not add it to a Pult project or send anything to a model.')}</p>
-        </div>}
-    </section>
-  </dialog>
 }

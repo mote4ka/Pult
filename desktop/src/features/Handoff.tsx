@@ -1,5 +1,5 @@
 import { tr } from '../i18n'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe, lastSeen } from '../ipc/workspace'
 import { ArrowRight, GitBranch, X } from 'lucide-react'
@@ -50,15 +50,15 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
     try { await accept(text, fresh, pin, git?.stamp ?? null, revision) }
     finally { setConfirming(false) }
   }
-  const completed = rows.filter(t => t.state === 'done')
+  const completed = useMemo(() => rows.filter(t => t.state === 'done'), [rows])
   function recent(fresh: boolean) {
-    const ids: number[] = []
+    const ids = new Set<number>()
     let size = 0
     for (const t of completed.slice().reverse()) {
       if (!fresh && t.id <= seen) break
-      size += pair(t).length + (ids.length ? 2 : 0)
+      size += pair(t).length + (ids.size ? 2 : 0)
       if (size > max) break
-      ids.push(t.id)
+      ids.add(t.id)
     }
     return ids
   }
@@ -67,7 +67,8 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   const [note, setNote] = useState(false)
   const [pin, setPin] = useState(false)
   const [edited, edit] = useState<string | null>(initial || null)
-  const preview = !allowed ? '' : edited ?? [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', ...completed.filter(t => selected.includes(t.id)).map(pair)]
+  const selectedText = useMemo(() => completed.filter(t => selected.has(t.id)).map(pair).join('\n\n'), [completed, selected])
+  const preview = !allowed ? '' : edited ?? [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', selectedText]
     .filter(Boolean).join('\n\n')
   const over = preview.length > max
   useEffect(() => {
@@ -101,7 +102,7 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
       {(project.note || task || git || completed.length > 0) && <>
         <div className="flex items-center justify-between">
           <strong>{tr("What to share")}</strong>
-          <button className="plain" onClick={() => { select([]); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
+          <button className="plain" onClick={() => { select(new Set()); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
           {project.note && <label className="check">
@@ -112,8 +113,11 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
           {git && <label className="check"><input type="checkbox" checked={includeGit}
             onChange={e => { setGitIncluded(e.target.checked); edit(null) }} />{tr("Branch, commit and number of changes")}</label>}
           {completed.slice().reverse().map(t => <label key={t.id} className="check">
-            <input type="checkbox" checked={selected.includes(t.id)} onChange={e => {
-              select(e.target.checked ? [...selected, t.id] : selected.filter(id => id !== t.id))
+            <input type="checkbox" checked={selected.has(t.id)} onChange={e => {
+              const next = new Set(selected)
+              if (e.target.checked) next.add(t.id)
+              else next.delete(t.id)
+              select(next)
               edit(null)
             }} />
             <span className="truncate">{t.text}</span>{t.id > seen && <small>{tr("New")}</small>}

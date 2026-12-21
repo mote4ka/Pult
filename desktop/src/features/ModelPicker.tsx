@@ -15,14 +15,18 @@ export function effortName(value: string) {
   return label ? tr(label) : value
 }
 
-export function generation(chat: Conversation, models: Model[]) {
+type Selection = Pick<Conversation, 'id' | 'model' | 'effort'>
+
+export function generation(chat: Selection, models: Model[]) {
   const model = chat.model ? models.find(m => m.id === chat.model) : models.find(m => m.default) ?? models[0]
   const effort = chat.model ? chat.effort : model?.preferred ?? null
   const allowed = !!model && (effort ? model.efforts.includes(effort) : model.efforts.length === 0)
   return { model, effort, allowed }
 }
 
-export function ModelPicker({ chat, models, disabled }: { chat: Conversation, models: Model[], disabled: boolean }) {
+export function ModelPicker({ chat, models, disabled, onPick }: {
+  chat: Selection, models: Model[], disabled: boolean, onPick?: (model: string, effort: string | null) => void,
+}) {
   const [menu, open] = useState<'models' | 'effort'>()
   const trigger = useRef<HTMLButtonElement>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -34,10 +38,10 @@ export function ModelPicker({ chat, models, disabled }: { chat: Conversation, mo
     return () => { document.removeEventListener('pointerdown', hide) }
   }, [])
   async function pick(choice: Model, reasoning: string | null) {
-    if (await save({ type: 'setModel', id: chat.id, model: choice.id, effort: reasoning })) {
-      open(undefined)
-      trigger.current?.focus()
-    }
+    if (onPick) onPick(choice.id, reasoning)
+    else if (!await save({ type: 'setModel', id: chat.id, model: choice.id, effort: reasoning })) return
+    open(undefined)
+    trigger.current?.focus()
   }
   return <div className="model-picker" ref={ref}>
     <button ref={trigger} className="plain pick" aria-label={tr("Select model")} title={tr("Model and reasoning effort")}

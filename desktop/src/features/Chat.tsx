@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Pencil, Plus, RotateCcw, Square, Undo2, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
 import { transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -16,7 +16,7 @@ import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
 import { Handoff } from './Handoff'
-import { recipient, Usage } from './Usage'
+import { Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
@@ -26,6 +26,12 @@ type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
 }
 
 const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null }
+
+function AccountChange({ from, to }: { from: string, to: string }) {
+  return <div className="account-change" role="note"><UserRoundCheck />
+    <span>{tr('Account changed from {0} to {1}.', from, to)}</span>
+  </div>
+}
 
 export function Chat({ theme, glass, effect, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
@@ -38,6 +44,8 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   const answer = job?.answer
   const [error, setError] = useState('')
   const [bundle, setBundle] = useState(noBundle)
+  const [switches, setSwitches] = useState<{ after: number, from: string, to: string }[]>([])
+  const accountName = (id: string) => profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const focusOnReady = useRef(true)
@@ -71,7 +79,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [rows, pending, answer, job?.steps, job?.preview])
+  }, [rows, pending, answer, job?.steps, job?.preview, switches])
 
   useLayoutEffect(() => {
     const field = input.current
@@ -136,6 +144,11 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
     if (switching && !await routing.choose(project, target, pin)) return
+    if (switching && profile && target.id !== profile.id) {
+      follow.current = true
+      const after = rows.at(-1)?.id ?? 0
+      setSwitches(prev => [...prev.filter(s => s.after === after), { after, from: profile.id, to: target.id }])
+    }
     const nextScope = JSON.stringify([nextKey, rules, targetStatus.version, lastSeen(rows, target.id, targetStatus.identity)])
     let approval: string | null = null
     if (context.trim()) {
@@ -217,7 +230,13 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
     }}>
       <div className="feed">
-        {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? tr("Archived profile")} />)}
+        {rows.map((t, i) => <Fragment key={t.id}>
+          {i > 0 && rows[i - 1]!.profile !== t.profile &&
+            <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
+          <Message turn={t} name={accountName(t.profile)} />
+        </Fragment>)}
+        {switches.filter(s => s.after === (rows.at(-1)?.id ?? 0)).map((s, i) =>
+          <AccountChange key={i} from={accountName(s.from)} to={accountName(s.to)} />)}
         {job && <article>
           <Files items={job.attachments} />
           {job.text && <div className="question">{job.text}</div>}
@@ -229,6 +248,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       </div>
     </section> : <div className="greeting">
       <h1>{tr("How can I help?")}</h1>
+      {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
     </div>}
     <div className="dock">
       {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
@@ -236,12 +256,8 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
-          <div className="flex items-center justify-between">
-            <small>{tr("Attachment for")} {account && recipient(account)}</small>
-            <button className="icon ml-auto" aria-label={tr("Edit context")} title={tr("Edit context")} onClick={() => review(profile)}><Pencil /></button>
-            <button disabled={active} className="icon" aria-label={tr("Remove context")} onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
-          </div>
-          <textarea readOnly aria-label={tr("Context")} value={attachment} />
+          <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{tr("Shared context")}</button>
+          <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
         </div>}
         {attachEnabled && <>
           <Files items={files} disabled={preparing} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />

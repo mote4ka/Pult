@@ -8,6 +8,7 @@ import { Wallpaper } from './features/Wallpaper'
 import { Snowfall } from './features/Snowfall'
 import { foreground, useThemes } from './state/themes'
 import { Sidebar, titleOf } from './features/Sidebar'
+import { LocalChat, useLocalChats } from './features/LocalChats'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
@@ -98,6 +99,9 @@ function Workspace() {
   const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const installer = useCliInstall(refreshUsage)
   const routing = useRouting(accounts, update)
+  const library = useLocalChats()
+  const local = library.selected
+  useEffect(() => { library.open() }, [projectId, chatId])
   useEffect(() => {
     if (!source) return
     const chats = new Set(source.chats.map(c => c.id))
@@ -110,10 +114,12 @@ function Workspace() {
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
   function setPool(value: boolean) {
+    library.open()
     setSetupId(null)
     showPool(value)
   }
   function guide(id: string) {
+    library.open()
     clearError()
     showSearch(false)
     setSetupId(id)
@@ -126,7 +132,7 @@ function Workspace() {
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   useEffect(() => {
-    if (!data || !project || setupId !== undefined || busy || dialog || preferences || searching) return
+    if (!data || !project || setupId !== undefined || busy || dialog || preferences || searching || local) return
     if (data.chats.some(c => c.turns > 0) || Array.from(routing.drafts.values()).some(hasDraft)) {
       setSetupId(null)
       return
@@ -136,7 +142,7 @@ function Workspace() {
     if (eligible.every(p => accounts[p.id]?.missingCli || accounts[p.id]?.login)) {
       guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
     } else setSetupId(null)
-  }, [data, project, setupId, accounts, busy, dialog, preferences, searching])
+  }, [data, project, setupId, accounts, busy, dialog, preferences, searching, local])
   const [composer, resetComposer] = useState(0)
   async function create(id: string, group?: string) {
     const { jobs, status } = useStreams.getState()
@@ -226,38 +232,49 @@ function Workspace() {
       { text: tr("New chat"), icon: SquarePen, run: () => create(project.id) },
       { text: tr("New project"), icon: Plus, run: () => open({ kind: 'newProject' }) },
       { text: tr("Search chats"), icon: Search, run: find },
-      { text: tr("Local Codex chats"), icon: SquareTerminal, run: () => open({ kind: 'localCodex' }) },
+      { text: tr("Local Codex chats"), icon: SquareTerminal, run: () => {
+        collapse(false); showSearch(false); library.expand(true)
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.local-search input')?.focus())
+      } },
       { text: tr("Accounts"), icon: Users, separate: true, run: () => setPool(true) },
       { text: tr("Settings"), icon: Settings2, run: () => showPreferences(true) },
     ])
   }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
-    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar library={library} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
-        <button onContextMenu={e => projectMenu(e, project)} className="plain location" title={tr("Rename project")} aria-label={tr("Rename project")} onClick={() => open({ kind: 'renameProject' })}>
-          <span className="truncate">{project.name}</span><Pencil />
-        </button>
-        {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
-        <div className="ml-auto flex items-center gap-1">
-          <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
-            <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
+        {local ? <>
+          <SquareTerminal /><strong className="truncate">{local.folder || 'Codex'}</strong>
+          <ChevronRight /><span className="truncate chat-title">{local.title || tr('Untitled chat')}</span>
+          <button className="icon ml-auto" title={tr('Refresh list')} aria-label={tr('Refresh list')} onClick={() => library.refresh()}><RefreshCw /></button>
+          <button className="icon" title={tr('Return to Pult chats')} aria-label={tr('Return to Pult chats')} onClick={() => library.open()}><MessageSquare /></button>
+        </> : <>
+          <button onContextMenu={e => projectMenu(e, project)} className="plain location" title={tr("Rename project")} aria-label={tr("Rename project")} onClick={() => open({ kind: 'renameProject' })}>
+            <span className="truncate">{project.name}</span><Pencil />
           </button>
-          {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />{tr("Chat")}</button>}
-          {!pool && chat && <button className="icon" title={tr("Task card")} aria-label={tr("Task card")} onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
-          <button className="icon" title={tr("Project note")} aria-label={tr("Project note")} onClick={() => open({kind:'note'})}><FileText /></button>
-          <button className="icon" aria-label={tr("Access")} title={tr("Access")} onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
-          <button className="icon" aria-label={tr("Refresh list")} title={tr("Refresh list")} onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
-          {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
-        </div>
+          {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
+          <div className="ml-auto flex items-center gap-1">
+            <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
+              <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
+            </button>
+            {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />{tr("Chat")}</button>}
+            {!pool && chat && <button className="icon" title={tr("Task card")} aria-label={tr("Task card")} onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
+            <button className="icon" title={tr("Project note")} aria-label={tr("Project note")} onClick={() => open({kind:'note'})}><FileText /></button>
+            <button className="icon" aria-label={tr("Access")} title={tr("Access")} onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
+            <button className="icon" aria-label={tr("Refresh list")} title={tr("Refresh list")} onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
+            {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
+          </div>
+        </>}
       </header>
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
+      {local ? <LocalChat key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes} />
+      : pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
         allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}
         choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
         enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}

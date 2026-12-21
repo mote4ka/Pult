@@ -170,6 +170,19 @@ pub struct Account {
 }
 
 impl Account {
+    // Choosing a recipient sends nothing. A send still authenticates again on its own pipe.
+    pub(crate) fn recent_for_switch(&self, identity: &str, version: &str, at: i64) -> bool {
+        self.ready
+            && !identity.is_empty()
+            && self.identity == identity
+            && self.version == version
+            && (0..120).contains(&at.saturating_sub(self.checked_at))
+            && !self
+                .windows
+                .iter()
+                .any(|w| w.reset.is_some_and(|reset| reset <= at))
+    }
+
     pub fn blocked(reason: &str) -> Self {
         Self {
             checked_at: now(),

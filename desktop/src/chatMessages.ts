@@ -1,4 +1,11 @@
 export const chatMessages = {
+  'Account changed from {0} to {1}.': ['Аккаунт изменён с «{0}» на «{1}».', '账号已从“{0}”切换到“{1}”。'],
+  'This Codex chat changed or is busy. Refresh the conversation.': ['Чат Codex изменился или занят. Обновите переписку.', '此 Codex 聊天已更改或正在忙碌。请刷新对话。'],
+  'Could not read local Codex history.': ['Не удалось прочитать локальную историю Codex.', '无法读取本地 Codex 历史记录。'],
+  'Sending requires the default Codex directory.': ['Для отправки нужен стандартный каталог Codex.', '发送消息需要默认的 Codex 目录。'],
+  'Replies use the local Codex account and appear in the original chat.': ['Ответы идут через локальный аккаунт Codex и появятся в исходном чате.', '回复将使用本地 Codex 账号，并显示在原始聊天中。'],
+  'Enable the default Codex profile and sign in to reply.': ['Чтобы ответить, включите основной профиль Codex и войдите в него.', '请启用默认 Codex 配置并登录后再回复。'],
+  'Return to Pult chats': ['Вернуться к чатам Pult', '返回 Pult 聊天'],
   'Local Codex chats': ['Локальные чаты Codex', '本地 Codex 聊天'],
   'Codex chats': ['Чаты Codex', 'Codex 聊天'],
   'Search by title': ['Поиск по названию', '按标题搜索'],

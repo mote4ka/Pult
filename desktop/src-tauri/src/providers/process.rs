@@ -46,7 +46,7 @@ impl Config {
     }
 
     // Explicitly browse the machine's Codex history, independently of Pult recipients.
-    pub(super) fn local_history(data: &Path) -> Result<Self> {
+    pub(crate) fn local_history(data: &Path) -> Result<Self> {
         let home = env::home_dir().ok_or(Failure("Не найдена домашняя папка."))?;
         let dir = env::var_os("CODEX_HOME")
             .map(PathBuf::from)
