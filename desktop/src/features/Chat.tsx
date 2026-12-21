@@ -2,7 +2,7 @@ import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowDownToLine, ArrowUp, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
-import { transmit, useConversation, useStreams } from '../state/streams'
+import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
 import type { Themes } from '../state/themes'
@@ -16,6 +16,7 @@ import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
 import { Handoff } from './Handoff'
+import { AccountSuggestion } from './AccountTools'
 import type { SharedSource } from '../state/contextBudget'
 import { WindowMeter } from './WindowMeter'
 import { Usage } from './Usage'
@@ -64,8 +65,12 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
   const [, redraw] = useState(0)
   const draft = routing.drafts.get(key) ?? blankDraft
   const { text, files, preparing, issue } = draft
+  const sending = !!job?.steering
   const attachEnabled = !!profile && !!account?.identity && !changed
-  const incompatible = selection.model?.images === false && files.some(f => f.kind === 'image')
+  const hasImages = files.some(f => f.kind === 'image')
+  const incompatible = selection.model?.images === false && hasImages
+  const unavailable = !profile || !!changed || !account?.ready || !selection.allowed || incompatible
+  const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
   const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
   const fresh = bundle.scope === scope && bundle.fresh
@@ -74,7 +79,10 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
   }, [scope, profile, changed, bundle.scope])
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
-  const canSend = selection.allowed && !active && !busy && account?.ready && !changed && !draft.preparing && !incompatible && (!!text.trim() || !!files.length) && chat.turns === rows.length
+  const hasInput = !!text.trim() || !!files.length
+  const canSend = !busy && !changed && !preparing && !incompatible && hasInput && (job
+    ? canSteer(job, profile?.id, account?.identity)
+    : selection.allowed && account?.ready && chat.turns === rows.length)
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
@@ -83,7 +91,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [rows, pending, answer, job?.steps, job?.preview, switches])
+  }, [rows, pending, answer, job?.steps, job?.preview, job?.additions, switches])
 
   useLayoutEffect(() => {
     const field = input.current
@@ -111,7 +119,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
 
   async function addFiles(selected: File[]) {
     const currentDraft = routing.drafts.get(key) ?? blankDraft
-    if (!selected.length || currentDraft.preparing || !attachEnabled) return
+    if (!selected.length || currentDraft.preparing || !attachEnabled || sending) return
     updateDraft({ preparing: true, issue: undefined })
     input.current?.focus()
     try {
@@ -129,7 +137,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
     const pasted = (event: Event) => void addFiles((event as CustomEvent<File[]>).detail)
     field.addEventListener('pult-files', pasted)
     return () => field.removeEventListener('pult-files', pasted)
-  }, [key, attachEnabled])
+  }, [key, attachEnabled, sending])
 
   useEffect(() => {
     function preventNavigation(event: DragEvent) {
@@ -176,8 +184,17 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
   }
 
   function send() {
-    if (!selection.model || !canSend || useStreams.getState().jobs[chat.id] || !data || !account || !profile) return
+    if (!canSend || !data || !account || !profile) return
     follow.current = true
+    if (job) {
+      setError('')
+      steer(chat.id, job, text, files, () => {
+        if (routing.drafts.get(key) === draft) updateDraft({ text: '', files: [], issue: undefined })
+      })
+      input.current?.focus()
+      return
+    }
+    if (!selection.model || useStreams.getState().jobs[chat.id]) return
     updateDraft({ text: '', files: [], issue: undefined })
     setError('')
     setBundle(noBundle)
@@ -229,6 +246,9 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
       {back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
+    {!active && !target && (!profile || account) && (unavailable || remaining <= 20) &&
+      <AccountSuggestion {...{ project, profiles, accounts, chat, current, review }}
+        disabled={busy || loading || !!preparing} images={hasImages} above={unavailable ? 0 : remaining} />}
     {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
       const area = e.currentTarget
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
@@ -255,7 +275,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
       {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
     </div>}
     <div className="dock">
-      {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
+      {(error || job?.steerError || failure) && <p role="alert" className="warning">{error || job?.steerError || failure}</p>}
       {account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
       <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
@@ -264,7 +284,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
           <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
         {attachEnabled && <>
-          <Files items={files} disabled={preparing} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
+          <Files items={files} disabled={preparing || sending} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
           {preparing && <small role="status">{tr('Preparing files…')}</small>}
           {files.length > 0 && <small className="file-notice">{tr('Only extracted text is sent from documents. GIFs use the first frame.')}</small>}
           {issue && <div className="file-issue warning" role="alert">{issue}
@@ -278,10 +298,10 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
             e.preventDefault()
             void addFiles(Array.from(e.clipboardData.files))
           }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed ? '' : text}
-          placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1}
+          placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
           disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
           onKeyDown={e => {
-            if (e.nativeEvent.isComposing || e.repeat && e.key === 'Escape') return
+            if (e.nativeEvent.isComposing || e.repeat) return
             if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
               e.preventDefault()
               stop()
@@ -291,15 +311,16 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
         <div className="editor-actions">
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
-          <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing} />
+          <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing || sending} />
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           <ModelPicker chat={chat} models={models} disabled={active} />
-          {active ? <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
-            <Square fill="currentColor" /></button> :
-            <button className="send" aria-label={tr("Send")} title={tr("Send")} disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
+          {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
+            <Square fill="currentColor" /></button>}
+          {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}
+            title={active ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
         </div>
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}

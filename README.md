@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.18.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.19.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -40,6 +40,10 @@ While a reply is in progress, you can switch projects, open Accounts, send a que
 - **Model and reasoning effort** are saved per chat. A new chat inherits the last manual choice. Opening an older chat preserves that default. Codex CLI supplies the available options.
 - **Replies** stream into the chat with LaTeX formulas, tables, task lists and code blocks. Copy the full reply or a single block.
 - **Attachments** can be pasted into the message field with Ctrl+V or ⌘V, dropped onto the chat or selected with the paperclip. Preview or remove files before sending. Each message accepts up to six images, UTF-8 files, PDFs with selectable text or DOCX documents. Pult extracts document text locally and sends it and the images to the selected account. Attaching a file gives no access to its folder.
+- **Long replies** can run past ten minutes. Pult stops waiting after ten minutes without activity on the current turn. Use **+** to review the interrupted question and any partial reply before continuing.
+- **Follow-ups** go to the running turn. Project chats support files and local Codex chats accept text. If Codex does not confirm delivery, check the chat before resending the draft.
+- **Image viewer** supports zoom and pan. The local database and backups can contain a JPEG preview up to 512 KiB per image. Earlier attachments open at thumbnail resolution.
+- **Accounts** shows model availability, quota charts for 24 hours or seven days, and eligible alternatives. You confirm each account switch.
 - **Progress** shows live Codex updates. Expand an operation to check its status, files and timing when available. Expand **Steps** after completion. The duration and token count, when available, appear beside the model. The total includes input context.
 
 <details>

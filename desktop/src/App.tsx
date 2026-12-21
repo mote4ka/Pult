@@ -15,6 +15,7 @@ import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { Setup, useCliInstall, useLogin } from './features/Setup'
 import { QuotaHistory, Usage, useAccounts } from './features/Usage'
+import { AccountSuggestion, ModelComparison } from './features/AccountTools'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
@@ -96,7 +97,7 @@ function Workspace() {
   const [review, setReview] = useState<{ chat: string, id: string, transfer?: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
-  const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
+  const { accounts, now, update, checking, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const installer = useCliInstall(refreshUsage)
   const routing = useRouting(accounts, update)
   const library = useLocalChats()
@@ -111,6 +112,7 @@ function Workspace() {
   }, [source, routing.drafts])
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, showPool] = useState(false)
+  const answering = useStreams(s => !!s.jobs[chatId])
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
   function setPool(value: boolean) {
@@ -310,12 +312,15 @@ function Workspace() {
           </div>
         </div>
         {!count && <div className="notice">{tr("No accounts available. Enable a profile in the pool or check project access.")}</div>}
+        {chat && <AccountSuggestion {...{ project, profiles, accounts, chat }} current={routing.resolve(project, profiles).current}
+          disabled={busy || answering} review={p => { setPool(false); chooseRecipient(p) }} />}
         <section aria-label={tr("Profiles")}>
           <div className="grid-row columns" aria-hidden="true"><span>{tr("Profile")}</span><span className="limits">{tr("Sign-in and limits")}</span><span>{tr("Subscription reminder")}</span><span>{tr("In project")}</span><span className="text-center">{tr("In pool")}</span></div>
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, p, true)} />)}
         </section>
         <p className="hint">{tr("The subscription date is only for reminders. You can sign in without it. Pult checks the recipient and limits before sending.")}</p>
-        <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} />
+        <ModelComparison {...{ project, profiles, accounts, chat, checking }} pending={login.pending} refresh={refreshUsage} />
+        <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} now={now} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2"><FileText />{tr("Project note")}</h2>

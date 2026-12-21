@@ -6,8 +6,8 @@ use std::{
     process::Stdio,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines},
+    process::{Child, Command},
 };
 
 pub(super) const BINARY: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
@@ -173,8 +173,8 @@ impl Config {
     }
 
     pub async fn version(&self) -> Result<String> {
-        self.version_at(&self.executable_path().ok_or(BROKEN)?)
-            .await
+        let bin = self.executable_path().ok_or(BROKEN)?;
+        super::timing::bounded("--version", self.version_at(&bin)).await
     }
 
     pub(super) async fn version_at(&self, bin: &Path) -> Result<String> {
@@ -206,11 +206,11 @@ impl Config {
         let bin = self.executable_path().ok_or(BROKEN)?;
         let mut child = self.program(&bin)?.args(args).spawn().map_err(|_| BROKEN)?;
         let input = child.stdin.take().ok_or(BROKEN)?;
-        let lines = BufReader::new(child.stdout.take().ok_or(BROKEN)?).lines();
+        let output = child.stdout.take().ok_or(BROKEN)?;
         Ok(Pipe {
-            child,
-            input,
-            lines,
+            child: Some(child),
+            input: Box::new(input),
+            lines: BufReader::new(Box::new(output) as Output).lines(),
         })
     }
 }
@@ -249,26 +249,51 @@ fn binary(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+type Output = Box<dyn AsyncRead + Unpin + Send + Sync>;
 pub struct Pipe {
-    child: Child,
-    input: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
+    child: Option<Child>,
+    input: Box<dyn AsyncWrite + Unpin + Send + Sync>,
+    lines: Lines<BufReader<Output>>,
 }
 impl Pipe {
+    #[cfg(test)]
+    pub(super) fn simulated() -> (Self, tokio::io::DuplexStream) {
+        let (client, server) = tokio::io::duplex(8192);
+        let (output, input) = tokio::io::split(client);
+        (
+            Self {
+                child: None,
+                input: Box::new(input),
+                lines: BufReader::new(Box::new(output) as Output).lines(),
+            },
+            server,
+        )
+    }
+
     pub async fn write(&mut self, data: Value) -> Result<()> {
         let mut line = data.to_string();
         line.push('\n');
-        self.input
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|_| BROKEN)
+        tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            self.input.write_all(line.as_bytes()),
+        )
+        .await
+        .map_err(|_| Failure("Codex CLI did not read the request in time."))?
+        .map_err(|_| BROKEN)
     }
 
     pub async fn read(&mut self) -> Result<Value> {
-        self.next(false).await
+        loop {
+            let msg = self.incoming().await?;
+            if !self.reject_unsupported(&msg, false).await? {
+                return Ok(msg);
+            }
+        }
     }
 
-    pub async fn next(&mut self, tools: bool) -> Result<Value> {
+    // Only Lines::next_line is polled in select! with follow-up input. Never
+    // cancel a partially written RPC error response to send a new request.
+    pub async fn incoming(&mut self) -> Result<Value> {
         loop {
             let line = self
                 .lines
@@ -279,29 +304,35 @@ impl Pipe {
             if line.trim().is_empty() {
                 continue;
             }
-            let msg: Value = serde_json::from_str(&line).map_err(|_| BAD_JSON)?;
-            if msg.get("method").is_some() && msg.get("id").is_some() {
-                if tools && msg["method"] == "item/tool/call" {
-                    return Ok(msg);
-                }
-                self.write(
-                    json!({"id":msg["id"],"error":{"code":-32601,"message":"Unsupported in Pult"}}),
-                )
-                .await?;
-                continue;
-            }
-            return Ok(msg);
+            return serde_json::from_str(&line).map_err(|_| BAD_JSON);
         }
     }
 
-    pub async fn finish(mut self) {
+    pub async fn reject_unsupported(
+        &mut self,
+        msg: &Value,
+        allow_project_call: bool,
+    ) -> Result<bool> {
+        if msg.get("method").is_none()
+            || msg.get("id").is_none()
+            || (allow_project_call && msg["method"] == "item/tool/call")
+        {
+            return Ok(false);
+        }
+        self.write(json!({"id":msg["id"],"error":{"code":-32601,"message":"Unsupported in Pult"}}))
+            .await?;
+        Ok(true)
+    }
+
+    pub async fn finish(self) {
         // Close the OS pipe before waiting. A flush alone does not signal EOF to Codex.
         drop(self.input);
-        if tokio::time::timeout(std::time::Duration::from_millis(1200), self.child.wait())
+        let Some(mut child) = self.child else { return };
+        if tokio::time::timeout(std::time::Duration::from_millis(1200), child.wait())
             .await
             .is_err()
         {
-            let _ = self.child.kill().await;
+            let _ = child.kill().await;
         }
     }
 }

@@ -74,6 +74,10 @@ export function Activity({ job }: { job: Running }) {
     </details> : null}
     <Steps steps={job.steps} live />
     {job.preview && <div className="step-note streaming-step">{job.preview}</div>}
+    {job.additions?.map((message, i) => <div key={i} className="follow-up">
+      <Files items={message.attachments} />
+      {message.text && <div className="question">{message.text}</div>}
+    </div>)}
     <div className="work-line">
       <span className="waiting" aria-hidden="true"><i /><i /><i /></span>
       <span role="status">{label}</span>

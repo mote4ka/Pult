@@ -14,6 +14,8 @@ pub(crate) enum Attachment {
         name: String,
         data: String,
         thumbnail: String,
+        #[serde(default)]
+        large: Option<String>,
     },
     Document {
         name: String,
@@ -26,6 +28,12 @@ pub(crate) struct Preview {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    // Stored in the existing preview JSON. History only deserializes the small
+    // thumbnail and the lookup key, never every large JPEG in the conversation.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    large: Option<String>,
 }
 
 impl Attachment {
@@ -35,7 +43,13 @@ impl Attachment {
         }
     }
     pub fn preview(&self) -> Preview {
+        let large = match self {
+            Self::Image { large, .. } => large.clone(),
+            Self::Document { .. } => None,
+        };
         Preview {
+            key: large.as_ref().map(|_| uuid::Uuid::new_v4().to_string()),
+            large,
             name: self.name().into(),
             thumbnail: match self {
                 Self::Image { thumbnail, .. } => Some(thumbnail.clone()),
@@ -83,10 +97,16 @@ pub(crate) fn validate(items: &[Attachment]) -> Result<()> {
         }
         match item {
             Attachment::Image {
-                data, thumbnail, ..
+                data,
+                thumbnail,
+                large,
+                ..
             } => {
                 image_bytes += image_size(data, 6 * 1024 * 1024)?;
                 image_size(thumbnail, 64 * 1024)?;
+                if let Some(url) = large {
+                    image_size(url, 512 * 1024)?;
+                }
             }
             Attachment::Document { text, .. } => {
                 if text.trim().is_empty() || text.contains('\0') {
@@ -121,6 +141,35 @@ pub(crate) fn input(prompt: &str, items: &[Attachment]) -> Vec<Value> {
     parts
 }
 
+fn lookup(previews: &str, key: &str) -> Result<String> {
+    let rows: Vec<Value> = serde_json::from_str(previews).map_err(|_| INVALID)?;
+    let url = rows
+        .iter()
+        .find(|row| row["key"] == key)
+        .and_then(|row| row["large"].as_str())
+        .ok_or(INVALID)?;
+    image_size(url, 512 * 1024)?;
+    Ok(url.into())
+}
+
+#[tauri::command]
+pub(crate) async fn preview_image(
+    state: tauri::State<'_, crate::storage::Store>,
+    turn: i64,
+    key: String,
+) -> Result<String> {
+    uuid::Uuid::parse_str(&key).map_err(|_| INVALID)?;
+    crate::worker(state, move |db| {
+        let previews: String = db.open()?.query_row(
+            "SELECT previews FROM turn_attachments WHERE turn=?1",
+            [turn],
+            |row| row.get(0),
+        )?;
+        lookup(&previews, &key)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +185,7 @@ mod tests {
                 name: "view.png".into(),
                 data: image.into(),
                 thumbnail: image.into(),
+                large: Some(image.into()),
             },
         ];
         validate(&items).unwrap();
@@ -146,6 +196,16 @@ mod tests {
             .contains(r#"hidden\n\"notes\""#));
         assert_eq!(data[3], json!({"type":"image","url":image}));
         assert_eq!(json!(items[0].preview()), json!({"name":"readme.md"}));
+        let stored = json!([items[1].preview()]).to_string();
+        let history: Vec<Preview> = serde_json::from_str(&stored).unwrap();
+        assert!(json!(history)[0].get("large").is_none());
+        assert_eq!(
+            lookup(&stored, history[0].key.as_deref().unwrap()).unwrap(),
+            image
+        );
+        assert!(lookup(&stored, "other").is_err());
+        let old: Preview = serde_json::from_value(json!({"name":"old","thumbnail":image})).unwrap();
+        assert!(old.key.is_none());
         for url in [
             "file:///tmp/foo",
             "https://example.org",

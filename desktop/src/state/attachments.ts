@@ -3,8 +3,8 @@ import type { MessageKey } from '../i18n'
 
 export type Upload =
   | { kind: 'document', name: string, text: string }
-  | { kind: 'image', name: string, data: string, thumbnail: string }
-export type FilePreview = { name: string, thumbnail?: string }
+  | { kind: 'image', name: string, data: string, thumbnail: string, large?: string }
+export type FilePreview = { name: string, thumbnail?: string, key?: string, data?: string }
 export type Draft = { text: string, files: Upload[], preparing?: boolean, issue?: string }
 
 export const blankDraft: Draft = { text: '', files: [] }
@@ -29,7 +29,7 @@ async function image(file: File): Promise<Upload> {
   const bitmap = await createImageBitmap(file)
   try {
     if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 40_000_000) throw new FileError(invalid)
-    function resize(limit: number, preview = false) {
+    function resize(limit: number, quality?: number) {
       const canvas = document.createElement('canvas')
       const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height))
       canvas.width = Math.max(1, Math.round(bitmap.width * scale))
@@ -40,13 +40,26 @@ async function image(file: File): Promise<Upload> {
       context.fillRect(0, 0, canvas.width, canvas.height)
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
       // Preserve crisp text on small screenshots. Re-encoding drops the original metadata.
-      if (!preview && file.type === 'image/png' && canvas.width * canvas.height < 2_500_000) {
+      if (!quality && file.type === 'image/png' && canvas.width * canvas.height < 2_500_000) {
         const png = canvas.toDataURL('image/png')
         if (png.length < 2 * mib) return png
       }
-      return canvas.toDataURL('image/jpeg', preview ? 0.72 : 0.92)
+      return canvas.toDataURL('image/jpeg', quality ?? 0.92)
     }
-    return { kind: 'image', name: file.name, data: resize(2048), thumbnail: resize(224, true) }
+    // Keep a readable, bounded JPEG for the viewer. The original and the
+    // model input are never copied into Pult's history or backups.
+    const data = resize(2048)
+    let large: string | undefined
+    if (Math.max(bitmap.width, bitmap.height) > 224) {
+      for (const limit of [1920, 1440, 1024, 640]) {
+        const jpeg = resize(limit, limit > 1024 ? .88 : .8)
+        if (jpeg.length <= 4 * Math.floor(512 * 1024 / 3)) {
+          large = jpeg
+          break
+        }
+      }
+    }
+    return { kind: 'image', name: file.name, data, thumbnail: resize(224, .72), large }
   } finally { bitmap.close() }
 }
 

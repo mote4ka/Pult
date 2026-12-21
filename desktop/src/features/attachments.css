@@ -26,7 +26,8 @@
 .file-chip .file-remove:hover { background: #101114; }
 .file-chip .file-remove svg { width: 14px; height: 14px; }
 .file-chip:focus-within { outline: 1px solid var(--mint); }
-.feed article > .file-strip { justify-content: flex-end; flex-wrap: wrap; }
+.follow-up { margin: 12px 0; }
+.follow-up .file-strip, .feed article > .file-strip { justify-content: flex-end; flex-wrap: wrap; }
 .compose .file-issue { display: flex; align-items: center; overflow-wrap: anywhere; justify-content: space-between; }
 .compose .file-notice { display: block; color: var(--dim); margin: 0 4px 6px; font-size: 12px; }
 .compose .file-strip + small { line-height: 1.4; }
@@ -36,7 +37,25 @@ dialog.file-preview {
   background: var(--surface); color: var(--ink); border: 1px solid var(--edge); border-radius: 14px;
 }
 .file-preview header { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 0 4px 8px; }
-.file-preview img { max-width: 100%; max-height: 76dvh; margin: auto; object-fit: contain; }
+dialog.image-viewer[open] {
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  display: grid; grid-template-rows: 56px minmax(0, 1fr) 56px; overflow: hidden; color: white;
+}
+.image-viewer::backdrop { background: rgb(0 0 0 / 84%); backdrop-filter: blur(3px); }
+.image-toolbar { display: flex; align-items: center; gap: 5px; padding: 0 14px; min-width: 0; }
+.image-toolbar span { margin-right: auto; font-size: 13px; font-weight: 500; }
+.image-toolbar button {
+  background: #ffffff21; border: 0; border-radius: 18px; height: 34px; min-width: 34px;
+  padding: 0 9px; color: white; font-size: 13px; font-variant-numeric: tabular-nums; flex: none;
+}
+.image-toolbar button:enabled:hover, .image-toolbar button[aria-pressed=true] { background: #ffffff40; }
+.image-stage {
+  display: flex; min-width: 0; min-height: 0; margin: 0 2vw; overflow: auto;
+  overscroll-behavior: contain; scrollbar-width: none;
+}
+.image-stage img { flex: none; margin: auto; max-width: none; max-height: none; touch-action: none; user-select: none; }
+.image-stage img:active { cursor: grabbing !important; }
 .file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 68dvh; overflow-y: auto; padding: 10px; font-size: 14px; }
 .file-preview::backdrop { background: #000a; }
 .step-list { display: grid; min-width: 0; gap: 4px; grid-template-columns: minmax(0, 1fr); margin: 6px 0 12px; }

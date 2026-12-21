@@ -3,7 +3,7 @@ import { ArrowUp, ChevronDown, ChevronRight, Image, RefreshCw, Search, Square } 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { locale, statusText, tr } from '../i18n'
 import { describe } from '../ipc/workspace'
-import { transmit, useStreams } from '../state/streams'
+import { canSteer, steer, transmit, useStreams } from '../state/streams'
 import type { Themes } from '../state/themes'
 import { Activity } from './Activity'
 import { Glass } from './Glass'
@@ -167,7 +167,9 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
     effort: thread.effort && original?.efforts.includes(thread.effort) ? thread.effort : original?.preferred ?? null,
   }
   const selection = generation({ id, ...choice }, models)
-  const canSend = !job && status === 'ready' && !!head && !thread.archived && account?.ready && selection.allowed && !!text.trim()
+  const canSend = !thread.archived && !!text.trim() && (job
+    ? canSteer(job, 'codex', account?.identity)
+    : status === 'ready' && !!head && account?.ready && selection.allowed)
   useEffect(() => {
     useStreams.setState(s => ({ view: { id, rows: [] }, status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined } }))
     return () => useStreams.setState({ view: undefined })
@@ -200,9 +202,17 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
       useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } })))
   }
   function send() {
-    if (!canSend || !selection.model || !account || !head || useStreams.getState().jobs[id]) return
-    change('')
+    if (!canSend || !account) return
     follow.current = true
+    if (job) {
+      steer(id, job, text, [], () => {
+        if (library.drafts.get(draftKey) === text) change('')
+      })
+      field.current?.focus()
+      return
+    }
+    if (!selection.model || !head || useStreams.getState().jobs[id]) return
+    change('')
     void transmit({
       chat: id, project: '', revision: 0, profile: 'codex', identity: account.identity, version: account.version,
       text, generation: { model: selection.model.id, effort: selection.effort }, context: '', approval: null, fresh: false,
@@ -240,13 +250,13 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
       </div>
     </div>
     {!thread.archived && <div className="dock">
-      {error && <p className="warning" role="alert">{error}</p>}
+      {(job?.steerError || error) && <p className="warning" role="alert">{job?.steerError || error}</p>}
       {!job && status === 'ready' && !head && <p className="warning">{tr('This Codex chat changed or is busy. Refresh the conversation.')}</p>}
       {account && !account.ready && <p className="warning">{statusText(account.reason) || tr('Enable the default Codex profile and sign in to reply.')}</p>}
       <div className="compose">
         {themes.glass && themes.theme === themes.active && <Glass theme={themes.theme} placement="dock" />}
         <textarea aria-label={tr('Message')} rows={1} maxLength={32000} value={text} ref={field}
-          disabled={!account?.identity} placeholder={job ? tr('Write a follow-up') : tr('Ask anything')}
+          disabled={!account?.identity} readOnly={!!job?.steering} placeholder={job ? tr('Write a follow-up') : tr('Ask anything')}
           onChange={event => change(event.target.value)} onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.repeat) return
             if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() }
@@ -255,8 +265,9 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
         <div className="editor-actions">
           <small className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>Codex</small>
           <ModelPicker chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
-          {job ? <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button> :
-            <button className="send" aria-label={tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
+          {job && <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button>}
+          {(!job || !!text.trim()) && <button className="send" aria-label={tr('Send')} aria-busy={!!job?.steering}
+            title={job ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
         </div>
       </div>
     </div>}

@@ -1,6 +1,7 @@
 import { locale, quotaText, statusText, tr } from '../i18n'
 import { age, clockChanged, localTime, maskAddress } from '../state/daily'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { QuotaCharts } from './QuotaCharts'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import type { QuotaJournal } from './quotaJournal'
@@ -17,6 +18,7 @@ export interface Model {
   preferred: string | null
 }
 export interface Status {
+  inspectionFailed?: boolean
   missingCli?: boolean
   models: Model[]
   identity: string
@@ -39,7 +41,7 @@ async function inspect(profile: string): Promise<Status> {
   } catch (e) {
     return {
       models: [], identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
-      reason: describe(e), checkedAt: 0, login: null,
+      reason: describe(e), checkedAt: 0, login: null, inspectionFailed: true,
     }
   }
 }
@@ -49,9 +51,26 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   const [now, setNow] = useState(() => new Date())
   const latest = useRef(raw)
   useEffect(() => { latest.current = raw }, [raw])
-  const [checks] = useState(() => new ProfileChecks(inspect, (id, value) => {
+  const [checking, setChecking] = useState(() => new Set<string>())
+  const [checks] = useState(() => new ProfileChecks(async id => {
+    setChecking(prev => new Set(prev).add(id))
+    try { return await inspect(id) }
+    finally {
+      setChecking(prev => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
+  }, (id, value) => {
     setAccounts(prev => {
       const current = prev[id]
+      // A failed probe is not a sign-out. Keep drafts and steering tied to
+      // the authenticated pipe, but never let stale quota authorize a new turn.
+      if (value.inspectionFailed && current?.identity) {
+        return { ...prev, [id]: { ...value, identity: current.identity, version: current.version,
+          models: current.models, user: current.user, space: current.space, plan: current.plan } }
+      }
       if (current && !current.stale && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
         return { ...prev, [id]: { ...current, stale: true } }
       }
@@ -116,7 +135,7 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
     return result
   }, [raw, masked, now])
   return {
-    now, accounts,
+    now, accounts, checking,
     update: (id: string, value: Status) => checks.update(id, value),
     refresh: (id?: string) => {
       setAccounts(prev => Object.fromEntries(Object.entries(prev).map(([key, status]) =>
@@ -172,28 +191,30 @@ export function Usage({ status: a, compact = false, now = Date.now() / 1000 }: {
   </div>
 }
 
-export function QuotaHistory({ journal, accounts, profiles }: {
-  journal: QuotaJournal, accounts: Accounts, profiles: Profile[],
+export function QuotaHistory({ journal, accounts, profiles, now }: {
+  journal: QuotaJournal, accounts: Accounts, profiles: Profile[], now: Date,
 }) {
-  const [, redraw] = useState(0)
+  useSyncExternalStore(journal.subscribe, journal.snapshot)
   const [open, setOpen] = useState(false)
-  const events = open ? profiles.flatMap(p => {
+  const series = open ? profiles.flatMap(p => {
     const identity = accounts[p.id]?.identity
     if (!p.enabled || !identity) return []
-    return journal.history(p.id, identity).map(e => ({ ...e, id: p.id, name: p.name }))
-  }).sort((a, b) => b.checkedAt - a.checkedAt) : []
+    return [{ id: p.id, name: p.name, samples: journal.samples(p.id, identity), events: journal.history(p.id, identity) }]
+  }) : []
+  const events = series.flatMap(p => p.events.map(e => ({ ...e, id: p.id, name: p.name })))
+    .sort((a, b) => b.checkedAt - a.checkedAt)
   return <details className="quota-settings" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>{tr("Quota history")}</summary>
+    <summary>{tr("Quota history")}<small className="quota-caption">{tr('Usage charts and alerts')}</small></summary>
     {open && <>
-      <small>{tr("Up to 20 recent events per profile. Choose thresholds and recovery alerts in notification settings.")}</small>
       {!journal.persistent && <p className="warning">{tr("Could not save history on this device.")}</p>}
+      <QuotaCharts series={series} now={Math.max(Math.floor(+now / 1000), Math.floor(Date.now() / 1000))} />
       <div className="flex items-center justify-between gap-3">
         <strong>{tr("Active profile history")}</strong>
-        {!!events.length && <button className="plain" onClick={() => {
-          journal.clearHistory()
-          redraw(n => n + 1)
-        }}>{tr("Clear history")}</button>}
+        {(events.length > 0 || series.some(s => s.samples.length > 0)) &&
+          <button className="plain" title={tr('Clear events and chart data for all profiles')}
+            onClick={() => journal.clearHistory()}>{tr("Clear history")}</button>}
       </div>
+      <small>{tr("Up to 20 recent events per profile. Choose thresholds and recovery alerts in notification settings.")}</small>
       {events.length ? <ol>{events.map((e, i) => <li key={e.id + ':' + e.checkedAt + ':' + i}>
         <small>{clock(e.checkedAt)}</small> <b>{e.name}</b> · {quotaText(e.message)}
       </li>)}</ol> : <small>{tr("No events yet for verified profiles.")}</small>}

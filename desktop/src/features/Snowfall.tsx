@@ -69,23 +69,42 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     let width = 0, height = 0, frame = 0, last = 0
-    let flakes: Flake[] = []
+    let ratio = 0
+    const flakes: Flake[] = []
     let previous: PointerEvent | undefined
 
-    const resize = () => {
-      const ratio = Math.min(window.devicePixelRatio || 1, 2)
-      width = window.innerWidth
-      height = window.innerHeight
-      canvas.width = width * ratio
-      canvas.height = height * ratio
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    // Resize and paint in the same frame. Setting either canvas dimension
+    // clears the bitmap, even during a drag with many resize events per frame.
+    const resize = (w: number, h: number, scale: number) => {
+      if (width === w && height === h && ratio === scale) return
+      previous = undefined
+      if (width !== w || height !== h) {
+        const count = Math.min(240, Math.ceil(w * h / 7900))
+        if (flakes.length > count) flakes.length = count
+        // Preserve the relative positions, motion and rotation of existing snow.
+        if (width && height) {
+          for (const f of flakes) {
+            f.x *= w / width
+            f.y *= h / height
+          }
+        }
+        while (flakes.length < count) {
+          flakes.push({
+            x: Math.random() * w, y: Math.random() * h, vx: 0, vy: 0,
+            depth: Math.random(), phase: Math.random() * turn,
+          })
+        }
+        width = w
+        height = h
+      }
+      ratio = scale
+      const pixelsX = Math.max(1, Math.round(width * ratio))
+      const pixelsY = Math.max(1, Math.round(height * ratio))
+      if (canvas.width !== pixelsX) canvas.width = pixelsX
+      if (canvas.height !== pixelsY) canvas.height = pixelsY
+      ctx.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0)
       ctx.fillStyle = ctx.strokeStyle = light ? '#7394bd' : '#f0f8ff'
       ctx.lineCap = 'round'
-      const count = Math.min(240, Math.ceil(width * height / 7900))
-      flakes = Array.from({ length: count }, () => ({
-        x: Math.random() * width, y: Math.random() * height, vx: 0, vy: 0,
-        depth: Math.random(), phase: Math.random() * turn,
-      }))
     }
     const move = (event: PointerEvent) => {
       if (previous && previous.pointerId === event.pointerId && event.timeStamp - previous.timeStamp < 150) {
@@ -94,8 +113,15 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       previous = event
     }
     const animate = (now: number) => {
-      const dt = Math.min(.05, (now - last) / 1000)
+      const dt = Math.max(0, Math.min(.05, (now - last) / 1000))
       last = now
+      const w = window.innerWidth, h = window.innerHeight
+      if (w <= 0 || h <= 0) {
+        previous = undefined
+        frame = requestAnimationFrame(animate)
+        return
+      }
+      resize(w, h, Math.min(window.devicePixelRatio || 1, 2))
       ctx.clearRect(0, 0, width, height)
       for (const f of flakes) {
         fall(f, dt, width, height)
@@ -115,13 +141,10 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       window.addEventListener('pointermove', move, { capture: true, passive: true })
       frame = requestAnimationFrame(animate)
     }
-    resize()
     visibility()
-    window.addEventListener('resize', resize)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       pause()
-      window.removeEventListener('resize', resize)
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [light])

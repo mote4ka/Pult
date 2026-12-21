@@ -12,7 +12,7 @@ import { QuotaJournal } from './quotaJournal'
 
 const Customization = lazy(() => import('./Customization').then(module => ({ default: module.Customization })))
 
-const defaults = { autoCheck: true, masked: false, warning: true, critical: true, recovery: true, subscription: true }
+const defaults = { autoCheck: true, masked: false, warning: true, critical: true, exhausted: true, recovery: true, subscription: true }
 type Settings = typeof defaults
 const key = 'daily-settings'
 
@@ -125,6 +125,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
             <h4>{tr("Account limits")}</h4>
             {option('warning',tr("20% remaining"))}
             {option('critical',tr("5% remaining"))}
+            {option('exhausted',tr("Quota exhausted (0%)"))}
             {option('recovery',tr("Quota available again"))}
             <h4>{tr("Subscription")}</h4>
             {option('subscription',tr("Three days before the subscription date"))}

@@ -1,5 +1,7 @@
-import { afterEach, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
+import { Files } from './Attachments'
 import { zipSync, strToU8 } from 'fflate'
 import { hasDraft, prepareFiles, type Upload } from '../state/attachments'
 import { draftKey } from '../state/routing'
@@ -7,7 +9,62 @@ import { recordAction } from '../state/streams'
 import { tr } from '../i18n'
 import { Steps } from './Activity'
 
-afterEach(cleanup)
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.mocked(invoke).mockReset()
+})
+
+function mockViewer() {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(800)
+}
+
+it('loads a large preview on demand, fits it and lets the user zoom and close', async () => {
+  mockViewer()
+  const thumbnail = 'data:image/jpeg;base64,AAAA'
+  const large = 'data:image/jpeg;base64,BBBB'
+  vi.mocked(invoke).mockResolvedValue(large)
+  render(<Files turn={23} items={[{ name: 'shot.png', thumbnail, key: 'preview-key' }]} />)
+  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByTitle('shot.png'))
+  expect(invoke).toHaveBeenCalledWith('preview_image', { turn: 23, key: 'preview-key' })
+  const photo = screen.getByAltText('shot.png')
+  await waitFor(() => expect(photo.getAttribute('src')).toBe(large))
+  Object.defineProperties(photo, { naturalWidth: { value: 1600 }, naturalHeight: { value: 800 } })
+  fireEvent.load(photo)
+  expect(photo.style.width).toBe('1200px')
+  expect(photo.style.height).toBe('600px')
+  fireEvent.click(screen.getByLabelText(tr('Zoom in')))
+  expect(photo.style.width).toBe('1500px')
+  fireEvent.click(screen.getByLabelText(tr('Actual size')))
+  expect(photo.style.width).toBe('1600px')
+  fireEvent.click(screen.getByLabelText(tr('Fit to window')))
+  expect(photo.style.width).toBe('1200px')
+  fireEvent.click(screen.getByLabelText(tr('Close')))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('enlarges legacy thumbnails and uses the sent image directly while a job is active', async () => {
+  mockViewer()
+  const item = { name: 'old.jpg', thumbnail: 'data:image/jpeg;base64,AAAA' }
+  const view = render(<Files items={[item]} turn={2} />)
+  fireEvent.click(screen.getByTitle(item.name))
+  const photo = screen.getByAltText(item.name)
+  Object.defineProperties(photo, { naturalWidth: { value: 224 }, naturalHeight: { value: 112 } })
+  fireEvent.load(photo)
+  expect(photo.style.width).toBe('1200px')
+  await act(async () => { screen.getByRole('dialog').dispatchEvent(new Event('cancel')) })
+  const data = 'data:image/png;base64,AAAA'
+  view.rerender(<Files items={[{ ...item, data }]} />)
+  fireEvent.click(screen.getByTitle(item.name))
+  expect(screen.getByAltText(item.name).getAttribute('src')).toBe(data)
+  expect(invoke).not.toHaveBeenCalled()
+})
 
 const existing: Upload = { kind: 'document', name: 'first.txt', text: 'one' }
 

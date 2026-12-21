@@ -1,0 +1,73 @@
+.account-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  background: color-mix(in srgb, var(--mint) 6%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--mint) 18%, var(--edge));
+  border-radius: 12px;
+  font-size: 13px;
+}
+.chat > .account-suggestion { margin: 0 20px 10px; padding-block: 4px; }
+.account-suggestion > svg, .account-suggestion button.plain, .model-available { color: var(--mint); }
+.account-suggestion > div { min-width: 0; flex: 1; display: flex; flex-wrap: wrap; column-gap: 12px; }
+.account-suggestion strong, .account-suggestion small { overflow-wrap: anywhere; }
+.account-suggestion small { font-size: 12px; align-self: center; }
+.account-suggestion button { flex: none; }
+.quota-caption { margin-inline-start: 12px; font-size: 12px; font-weight: 400; }
+.quota-tools, .quota-tools label { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.quota-tools label { min-width: 0; }
+.quota-tools select {
+  width: auto;
+  max-width: min(250px, 100%);
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: var(--panel);
+  border-color: var(--edge);
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+.model-rows { margin-top: 12px; max-height: 340px; overflow: auto; }
+.model-rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 14px; align-items: center; font-size: 13px; }
+.quota-settings .model-rows li small { display: block; min-width: 0; font-size: 12px; }
+.quota-charts { margin-top: 16px; }
+.quota-tools [role=group] { display: flex; gap: 2px; margin-left: auto; border: 1px solid var(--edge); border-radius: 10px; padding: 2px; }
+.quota-tools [role=group] button { padding: 4px 10px; font-variant-numeric: tabular-nums; }
+.quota-tools [role=group] button[aria-pressed=true] { background: var(--chosen); color: var(--ink); }
+.quota-plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin: 12px 0 6px; }
+.quota-plot {
+  min-width: 0;
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 12px 16px 10px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.quota-plot figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.quota-plot figcaption b { margin-left: auto; color: var(--mint); }
+.quota-plot figcaption small, .quota-charts > small { font-size: 12px; }
+.quota-charts > small { display: block; margin-top: 10px; }
+.quota-scale { display: grid; grid-template-columns: 39px minmax(0, 1fr); margin: 16px 0 10px; }
+.quota-scale > div:first-child, .quota-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
+.quota-scale > div:first-child { flex-direction: column; line-height: 1; margin-block: -5.5px; }
+.quota-axis { gap: 8px; margin-left: 39px; }
+.quota-trace { position: relative; height: 110px; color: var(--mint); cursor: crosshair; }
+.quota-trace:focus-visible { outline: 2px solid currentColor; outline-offset: 5px; }
+.quota-trace svg { display: block; width: 100%; height: 100%; overflow: visible; stroke-width: 2; }
+.quota-trace path:first-child { stroke-width: 1; }
+.quota-trace span {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  transform: translate(-50%, 50%);
+  border-radius: 50%;
+  border: 1.5px solid var(--panel);
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent);
+}
+@media (max-width: 900px) {
+  .chat > .account-suggestion { margin-inline: 12px; gap: 6px; padding-inline: 8px; }
+  .account-suggestion > svg { display: none; }
+}

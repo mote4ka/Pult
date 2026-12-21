@@ -1,4 +1,5 @@
 import { FileText, Paperclip, X } from 'lucide-react'
+import { ImageViewer } from './ImageViewer'
 import { useEffect, useRef, useState } from 'react'
 import { tr } from '../i18n'
 import type { FilePreview, Upload } from '../state/attachments'
@@ -18,7 +19,7 @@ export function PickFiles({ disabled, add }: { disabled: boolean, add: (files: F
   </>
 }
 
-function Preview({ item, close }: { item: FilePreview | Upload, close: () => void }) {
+function DocumentPreview({ item, close }: { item: Extract<Upload, { kind: 'document' }>, close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -30,13 +31,13 @@ function Preview({ item, close }: { item: FilePreview | Upload, close: () => voi
     <div><header><strong className="truncate">{item.name}</strong>
       <button type="button" className="icon" aria-label={tr('Close')} onClick={close}><X /></button>
     </header>
-    {'text' in item ? <pre>{item.text}</pre> :
-      <img src={'data' in item ? item.data : item.thumbnail} alt={item.name} />}
+    <pre>{item.text}</pre>
     </div>
   </dialog>
 }
 
-export function Files({ items, remove, disabled }: {
+export function Files({ items, remove, disabled, turn }: {
+  turn?: number
   items?: (Upload | FilePreview)[], remove?: (index: number) => void, disabled?: boolean
 }) {
   const [preview, show] = useState<FilePreview | Upload>()
@@ -56,6 +57,8 @@ export function Files({ items, remove, disabled }: {
           onClick={() => remove(index)}><X /></button>}
       </div>
     })}
-    {preview && items.includes(preview) && <Preview item={preview} close={() => show(undefined)} />}
+    {preview && items.includes(preview) && ('text' in preview
+      ? <DocumentPreview item={preview} close={() => show(undefined)} />
+      : <ImageViewer item={preview} turn={turn} close={() => show(undefined)} />)}
   </div>
 }

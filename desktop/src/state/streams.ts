@@ -14,7 +14,12 @@ interface Request {
 }
 
 type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
-export type Running = { started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number, operation: string, text: string, answer: string, rows: Turn[], profile: string }
+type Addition = { text: string, attachments?: FilePreview[] }
+export type Running = {
+  started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
+  operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
+  additions?: Addition[], steering?: Promise<void>, ending?: boolean, steerError?: string
+}
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
   jobs: Record<string, Running | undefined>
@@ -110,14 +115,47 @@ export function recordAction(steps: Step[], action: ToolAction) {
   return updated
 }
 
+function previews(files?: Upload[]): FilePreview[] | undefined {
+  return files?.map(file => file.kind === 'image'
+    ? { name: file.name, thumbnail: file.thumbnail, data: file.data } : { name: file.name })
+}
+
+export function canSteer(job: Running, profile: string | undefined, identity: string | undefined) {
+  return job.accepted && !job.ending && !job.steering && job.profile === profile && job.identity === identity
+}
+
+// Never convert a late follow-up into a fresh turn. The draft stays intact
+// until the CLI acknowledges the specific active turn.
+export function steer(id: string, job: Running, text: string, files: Upload[], confirmed: () => void) {
+  const current = useStreams.getState().jobs[id]
+  if (!current || current.operation !== job.operation || !canSteer(current, job.profile, job.identity)) return
+  function patch(update: Partial<Running>) {
+    useStreams.setState(s => {
+      const active = s.jobs[id]
+      if (active?.operation !== job.operation) return s
+      return { jobs: { ...s.jobs, [id]: { ...active, ...update } } }
+    })
+  }
+  const steering = invoke('steer_turn', { message: {
+    chat: id, operation: job.operation, profile: job.profile, identity: job.identity, text,
+    ...(files.length ? { attachments: files } : {}),
+  } }).then(() => {
+    confirmed()
+    patch({ additions: [...(current.additions ?? []), { text, attachments: previews(files) }] })
+  }, e => {
+    if (e === 'Codex received the follow-up, but Pult could not save it.') confirmed()
+    patch({ steerError: describe(e) })
+  }).finally(() => patch({ steering: undefined }))
+  patch({ steering, steerError: '' })
+}
+
 export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   const operation = crypto.randomUUID()
-  const attachments = request.attachments?.map(file => file.kind === 'image'
-    ? { name: file.name, thumbnail: file.thumbnail } : { name: file.name })
+  const attachments = previews(request.attachments)
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, started: Date.now(), steps: [], answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))
@@ -148,6 +186,13 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   } catch (e) {
     failure = describe(e)
   }
+  // IPC completion and the last steering acknowledgement can arrive in either order.
+  useStreams.setState(s => {
+    const job = s.jobs[id]
+    if (job?.operation !== operation) return s
+    return { jobs: { ...s.jobs, [id]: { ...job, ending: true } } }
+  })
+  await useStreams.getState().jobs[id]?.steering
   if (localHead !== undefined) {
     if (failure && !useStreams.getState().jobs[id]?.accepted) restore()
   } else {
@@ -167,7 +212,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     return {
       jobs: { ...s.jobs, [id]: undefined },
       view: visible ? { id, rows: result } : s.view,
-      errors: { ...s.errors, [id]: result.length > rows.length ? '' : failure },
+      errors: { ...s.errors, [id]: (result.length > rows.length ? '' : failure) || s.jobs[id]?.steerError || '' },
       status: { ...s.status, [id]: visible ? undefined : failure ? 'failed' : 'unread' },
     }
   })

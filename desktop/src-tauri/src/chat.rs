@@ -1,3 +1,5 @@
+pub(crate) mod steer;
+
 use crate::{
     context::{Approvals, Review},
     domain::{Failure, Result, Snapshot},
@@ -21,7 +23,6 @@ const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
 pub(crate) const STOP: Failure = Failure("Запрос остановлен.");
-const EXPIRED: Failure = Failure("Время ожидания CLI истекло. Проверьте подключение.");
 const DRIFT: &str =
     "В этом профиле был другой вход. Верните прежний аккаунт или добавьте отдельный профиль.";
 const UNAVAILABLE: Failure = Failure("Профиль выключен или закрыт для этого проекта.");
@@ -44,6 +45,7 @@ struct Running {
     profile: String,
     operation: String,
     stop: Option<oneshot::Sender<()>>,
+    input: Option<steer::Route>,
 }
 
 struct Registration<'a> {
@@ -96,6 +98,7 @@ impl Runtime {
                 profile: profile.into(),
                 operation: operation.into(),
                 stop: Some(stop),
+                input: None,
             },
         );
         Ok((
@@ -154,6 +157,18 @@ pub struct Request {
     fresh: bool,
 }
 
+fn message_text(text: &str) -> &str {
+    if text.trim().is_empty() {
+        crate::language::label(
+            "Describe the attached material.",
+            "Опиши прикреплённые материалы.",
+            "请描述所附材料。",
+        )
+    } else {
+        text
+    }
+}
+
 impl Request {
     fn authorize_context(&mut self, approvals: &Approvals) -> Result<()> {
         if self.context.is_empty() {
@@ -185,15 +200,7 @@ impl Request {
         {
             return Err(Failure("Проверьте текст сообщения, контекст и получателя."));
         }
-        let message = if self.text.trim().is_empty() {
-            crate::language::label(
-                "Describe the attached material.",
-                "Опиши прикреплённые материалы.",
-                "请描述所附材料。",
-            )
-        } else {
-            &self.text
-        };
+        let message = message_text(&self.text);
         Ok(if self.context.trim().is_empty() {
             message.to_owned()
         } else {
@@ -495,7 +502,7 @@ async fn inspect(cfg: &Config) -> Result<Account> {
     if !cfg.installed() {
         return Ok(Account::missing_cli());
     }
-    timeout(Duration::from_secs(40), async {
+    crate::providers::timing::measure("inspect_profile", async {
         let version = cfg.version().await?;
         let mut client = Client::connect(cfg, &[], false, None).await?;
         client.close(false).await;
@@ -503,7 +510,6 @@ async fn inspect(cfg: &Config) -> Result<Account> {
         Ok::<_, Failure>(client.status)
     })
     .await
-    .map_err(|_| EXPIRED)?
 }
 
 #[tauri::command]
@@ -653,26 +659,27 @@ pub async fn send_codex_thread(
     let (mut client, cwd) = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
-        res=timeout(Duration::from_secs(45), async {
+        res=crate::providers::timing::measure("send_codex_thread.prepare", async {
             let mut client = connect_for_send(&runtime, &cfg, &request, Some(id)).await?;
             let cwd = crate::providers::local::prepare_reply(&mut client, id, &head).await?;
             state.config("codex")?;
             state.bind_status("codex", &mut client.status)?;
             client.status.authorize(&request.identity)?;
             Ok::<_, Failure>((client, cwd))
-        })=>res.map_err(|_|EXPIRED)??,
+        })=>res?,
     };
     // Keep the original Codex project association. The CLI has already launched in
     // the isolated workdir and this turn gets no Pult file tools.
     cfg.cwd = cwd;
     let mut progress = Progress {
+        inbox: Some(runtime.listen(&request, &client.status, None)?),
         attachments: request.attachments,
         ..Default::default()
     };
     let result = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res=timeout(Duration::from_secs(600),client.chat(&cfg,Some(id),&prompt,&request.generation,&mut progress,&stream))=>res.unwrap_or(Err(EXPIRED)),
+        res = client.chat(&cfg, Some(id), &prompt, &request.generation, &mut progress, &stream) => res,
     };
     client.close(result.is_err()).await;
     result.map(|(answer, _)| answer)
@@ -698,7 +705,7 @@ pub async fn send_message(
     let mut client = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
-        res=timeout(Duration::from_secs(45),connect_for_send(&runtime,&cfg,&request,session.as_deref()))=>res.map_err(|_|EXPIRED)??,
+        res=crate::providers::timing::measure("send_message.prepare",connect_for_send(&runtime,&cfg,&request,session.as_deref()))=>res?,
     };
     if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
         let project = request.project.clone();
@@ -713,6 +720,7 @@ pub async fn send_message(
         ..Default::default()
     };
     let id = state.begin(&request)?;
+    progress.inbox = Some(runtime.listen(&request, &client.status, Some(id))?);
     if let Some(review) = request.review {
         progress.context_info.shared = review.shared;
     }
@@ -720,7 +728,7 @@ pub async fn send_message(
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut progress,&stream))=>res.unwrap_or(Err(EXPIRED)),
+        res = client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream) => res,
     };
     let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
@@ -731,7 +739,7 @@ pub async fn send_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn request() -> Request {
+    pub(super) fn request() -> Request {
         Request {
             chat: "first".into(),
             generation: Generation {

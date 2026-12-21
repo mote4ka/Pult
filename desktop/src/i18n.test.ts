@@ -37,6 +37,7 @@ it('formats application-owned strings and preserves arbitrary text and path segm
   expect(statusText('different error')).toBe('different error')
   expect(stepText('Чтение · Неделя/Проект')).toBe('Read · Неделя/Проект')
   expect(quotaText('5 ч · осталось 20%')).toBe('5 h · remaining 20%')
+  expect(quotaText('Неделя · лимит исчерпан')).toBe('Week · quota exhausted')
   expect(tr('You: {0}\nReply: {1}', '雪 {1}', 'тест')).toBe('You: 雪 {1}\nReply: тест')
   const date = new Date(2026, 2, 1)
   expect(until('2026-03-03', date)).toBe('In 2 days')

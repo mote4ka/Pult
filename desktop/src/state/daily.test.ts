@@ -23,6 +23,7 @@ it('deduplicates quota alerts by identity and period, and requires confirmed rec
   expect(run(sample(20))).toEqual(['warning'])
   expect(run(sample(18))).toEqual([])
   expect(run(sample(5))).toEqual(['critical'])
+  expect(run(sample(0))).toEqual(['exhausted'])
   expect(run(sample(0))).toEqual([])
   expect(run(undefined)).toEqual([])
   expect(run(sample(80, seconds))).toEqual([])

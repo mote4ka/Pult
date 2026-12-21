@@ -667,6 +667,140 @@ it('counts local calendar days across a year boundary', () => {
   expect(until('2027-01-21', date)).toBe('Через 21 день')
 })
 
+it('sends an in-flight follow-up once, waits for confirmation and retains a rejected draft', async () => {
+  const state = seed()
+  let finish!: () => void
+  let confirm!: () => void
+  let operation = ''
+  let count = 0
+  let probeFailed = false
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile' && probeFailed && args.profile === 'a') throw 'Codex quota check timed out.'
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile + '-login', user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'send_message') {
+      operation = args.request.operation
+      args.stream.onmessage({ kind: 'accepted' })
+      return new Promise<void>(resolve => { finish = resolve })
+    }
+    if (cmd === 'steer_turn') {
+      if (++count === 1) return new Promise<void>(resolve => { confirm = resolve })
+      throw 'Follow-up rejected'
+    }
+    if (cmd === 'cancel_turn') finish()
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model')
+  const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+  const enter = (value: string) => {
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+  }
+  enter('First message')
+  await screen.findByLabelText('Остановить')
+  probeFailed = true
+  fireEvent.click(screen.getByLabelText('Обновить список'))
+  await screen.findByText('Истекло время проверки лимитов Codex.')
+  expect(field.disabled).toBe(false)
+  fireEvent.paste(field, { clipboardData: { files: [new File(['body'], 'extra.txt')] } })
+  await screen.findByText('extra.txt')
+  enter('Also check this')
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(count).toBe(1)
+  expect(field.readOnly).toBe(true)
+  expect(field.value).toBe('Also check this')
+  expect(invoke).toHaveBeenCalledWith('steer_turn', { message: {
+    chat: 'atlas', profile: 'a', identity: 'a-login', operation, text: 'Also check this',
+    attachments: [{ kind: 'document', name: 'extra.txt', text: 'body' }],
+  } })
+  await act(async () => { confirm() })
+  await screen.findByText('Also check this')
+  expect(field.value).toBe('')
+  fireEvent.change(field, { target: { value: 'Keep this draft' } })
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await screen.findByText('Follow-up rejected')
+  expect(field.readOnly).toBe(false)
+  expect(field.value).toBe('Keep this draft')
+  fireEvent.click(screen.getByLabelText('Остановить'))
+  await waitFor(() => expect(screen.queryByLabelText('Остановить')).toBeNull())
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1)
+  expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation })
+  expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('allows recovery of a failed turn only after explicit selection and review', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 1
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [{ id: 1, profile: 'a', text: 'Old request', answer: 'Partial', state: 'failed',
+      error: 'No activity from Codex for 10 minutes. The request was stopped.' }]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Old request')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  const field = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(field.value).toBe('')
+  fireEvent.click(screen.getByText('Незавершённый запрос · выбрать вручную'))
+  expect(field.value).toContain('Old request')
+  expect(field.value).toContain('Partial')
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ shared: [] }) })
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('steers a native thread without resuming it twice or starting a project turn', async () => {
+  const state = seed()
+  state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+  let finish!: () => void
+  let operation = ''
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'list_codex_threads') return { data: [{ id: 'n', title: 'Local note', folder: 'Demo' }] }
+    if (cmd === 'read_codex_thread') return { head: 't1', data: [{ user: true, text: 'Original' }] }
+    if (cmd === 'send_codex_thread') {
+      operation = args.request.operation
+      args.stream.onmessage({ kind: 'accepted' })
+      return new Promise<void>(resolve => { finish = resolve })
+    }
+  }) as typeof invoke)
+  render(<App />)
+  fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+  fireEvent.click(await screen.findByText('Local note'))
+  await screen.findByText('Original')
+  const field = screen.getByLabelText('Сообщение')
+  fireEvent.change(field, { target: { value: 'First' } })
+  await waitFor(() => expect(screen.getByLabelText('Отправить').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await screen.findByLabelText('Остановить')
+  fireEvent.change(field, { target: { value: 'More details' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await screen.findByText('More details')
+  expect(invoke).toHaveBeenCalledWith('steer_turn', { message: {
+    chat: 'local:n', operation, profile: 'codex', identity: 'codex', text: 'More details',
+  } })
+  await act(async () => { finish() })
+  await waitFor(() => expect(screen.queryByLabelText('Остановить')).toBeNull())
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_codex_thread')).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
+})
+
 it('runs two chats independently, keeps drafts and only stops the current operation', async () => {
   const user = userEvent.setup()
   const state = seed()
@@ -1321,5 +1455,63 @@ describe('Context menus and project creation', () => {
     await user.type(name, 'Demo')
     await user.click(screen.getByText('Создать'))
     expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, folder: 'chosen', change: { type: 'createProject', name: 'Demo' } })
+  })
+})
+
+describe('Account tools', () => {
+  function mockPool() {
+    const state = seed()
+    state.chats[0]!.model = 'm'
+    state.chats[0]!.effort = 'high'
+    const checkedAt = Math.floor(Date.now() / 1000)
+    const status = (id: string): Status => ({
+      checkedAt, identity: 'login-' + id, version: '1', login: null, user: id, plan: 'Pro', space: '', reason: '',
+      ready: id !== 'a',
+      windows: [{ label: '5 ч', left: id === 'a' ? 0 : 73, reset: checkedAt + 600 }],
+      models: id === 'a' ? [] : [
+        { id: 'm', label: 'Model M', efforts: ['high'], preferred: 'high', default: true, images: true },
+      ],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    }) as typeof invoke)
+  }
+
+  it('offers a compatible account at zero quota and switches only after confirmation', async () => {
+    mockPool()
+    const user = userEvent.setup()
+    render(<App />)
+    const review = await screen.findByRole('button', { name: 'Проверить переход на «Личный»' })
+    expect(await screen.findByText('5 ч · лимит исчерпан')).toBeDefined()
+    await user.click(review)
+    expect(await screen.findByRole('dialog', { name: 'Перейти в Личный' })).toBeDefined()
+    expect(screen.getByText(/Модель после перехода · Model M · Высокий/)).toBeDefined()
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    await waitFor(() => expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b'))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
+  })
+
+  it('refreshes only the requested model list and removes stored points on clear', async () => {
+    mockPool()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(await screen.findByText('Доступность моделей'))
+    expect(await screen.findByText('Высокий · Поддерживает изображения')).toBeDefined()
+    expect(screen.getByText('Список моделей не подтверждён')).toBeDefined()
+    vi.mocked(invoke).mockClear()
+    await user.click(screen.getByLabelText('Проверить модели для «Личный»'))
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'inspect_profile')).toEqual([
+      ['inspect_profile', { profile: 'b' }],
+    ])
+    await user.click(screen.getByText('Журнал лимитов'))
+    expect(await screen.findByRole('slider')).toBeDefined()
+    await user.click(screen.getByText('Очистить журнал'))
+    expect(screen.queryByRole('slider')).toBeNull()
   })
 })

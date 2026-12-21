@@ -53,7 +53,7 @@ export const Message = memo(function Message({ turn: t, name }: { turn: Turn, na
     ...(t.text ? [copyItem(tr("Copy question"), t.text)] : []),
     ...(t.answer ? [copyItem(tr("Copy reply"), t.answer)] : []),
   ])}>
-    <Files items={t.attachments} />
+    <Files items={t.attachments} turn={t.id} />
     {t.text && <div className="question" title={new Date(t.created).toLocaleString(locale)}>{t.text}</div>}
     {t.context && <details><summary>{tr("Shared context")}</summary><p>{t.context}</p></details>}
     <div className="answer">

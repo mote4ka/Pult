@@ -3,6 +3,7 @@ pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
 pub(crate) mod local;
+pub(crate) mod timing;
 use crate::files::FileArea;
 pub use codex::sign_in;
 
@@ -26,6 +27,7 @@ pub struct Progress {
     pub attachments: Vec<crate::attachments::Attachment>,
     pub tokens: Option<i64>,
     pub files: Option<FileArea>,
+    pub(crate) inbox: Option<tokio::sync::mpsc::Receiver<crate::chat::steer::FollowUp>>,
 }
 
 impl Progress {
@@ -287,7 +289,11 @@ impl Client {
         if let Some(mut pipe) = self.pipe.take() {
             if stop {
                 if let Some(message) = self.interrupt.take() {
-                    let _ = pipe.write(message).await;
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        pipe.write(message),
+                    )
+                    .await;
                 }
             }
             pipe.finish().await;

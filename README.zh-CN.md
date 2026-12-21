@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.18.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.19.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -40,6 +40,10 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 - **模型与推理强度** 按聊天分别保存。新对话沿用上一次手动选择。打开旧聊天不会覆盖此默认值。可选列表由 Codex CLI 提供。
 - **回复** 以流式方式显示，支持 LaTeX 公式、表格、任务列表和代码块。可复制完整回复或单个代码块。
 - **附件** 可以通过 Ctrl+V 或 ⌘V 粘贴到输入框，也可以直接拖入聊天或点击回形针选择。发送前可预览或移除。每条消息最多添加 6 个文件，支持图片、UTF-8 文本、含文本层的 PDF 和 DOCX。Pult 在本地提取文档文字，并将文字和图片发送给所选账号。添加附件不会授予所在文件夹的访问权限。
+- **长时间回复** 可以超过十分钟。只有当前请求连续十分钟没有活动，Pult 才会停止等待。点击 **+**，可手动选择中断的问题和已保存的部分回复，检查后继续。
+- **补充消息** 可在 Codex 回复时发送。项目聊天支持文件，本地 Codex 聊天支持文本。若未收到确认，请先检查对话再重新发送草稿。
+- **图片查看器** 支持缩放和平移。本地数据库和备份可为每张图片保存最大 512 KiB 的 JPEG 预览。旧附件仍以缩略图打开。
+- **账号** 页面可比较模型、查看过去 24 小时或 7 天的额度使用图表，并选择符合条件的账号。切换前需要确认。
 - **工作进度** 实时显示 Codex 的进度说明和操作。展开操作可查看状态、相关文件及耗时（如有）。任务完成后可展开 **步骤**。模型旁会显示耗时以及客户端返回的词元数，统计包含输入上下文。
 
 <details>
