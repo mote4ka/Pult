@@ -17,6 +17,12 @@ const BUSY: Failure = Failure("Дождитесь окончания запро�
 const ACCESS: Failure =
     Failure("Не удалось открыть хранилище копий. Проверьте права и свободное место.");
 const INVALID: Failure = Failure("Копия повреждена или несовместима с этой версией Pult.");
+// Optional extension used by the agents builds since schema 5. Keep the
+// declaration identical for the sqlite_schema comparison during restore.
+const DOCUMENTS: &str = "CREATE TABLE IF NOT EXISTS local_documents (
+            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            section TEXT NOT NULL CHECK(section IN ('chat','agents')),
+            version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, section))";
 const TABLES: &[&str] = &[
     "workspace",
     "profiles",
@@ -238,14 +244,30 @@ impl Store {
                     .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
             )?;
         }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Deleting projects cascades into local_documents. Include it in the
+        // replacement whenever present, without changing ordinary workspaces.
+        let documents = tx
+            .prepare(
+                "SELECT 1 FROM main.sqlite_schema WHERE name='local_documents'
+             UNION ALL SELECT 1 FROM saved.sqlite_schema WHERE name='local_documents'",
+            )?
+            .exists([])?;
+        if documents {
+            tx.execute_batch(DOCUMENTS)?;
+            tx.execute_batch(&DOCUMENTS.replacen("local_documents", "saved.local_documents", 1))?;
+        }
+        let tables = TABLES
+            .iter()
+            .copied()
+            .chain(documents.then_some("local_documents"));
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
-            if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
+            if tx.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
                 return Err(INVALID);
             }
         }
-        verify(&db, "saved")?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        verify(&tx, "saved")?;
         let current: i64 =
             tx.query_row("SELECT revision FROM main.workspace WHERE id=1", [], |r| {
                 r.get(0)
@@ -264,10 +286,10 @@ impl Store {
         tx.execute("DELETE FROM main.chat_sessions", [])?;
         // Never restore filesystem grants from a backup.
         tx.execute("DELETE FROM main.project_files", [])?;
-        for table in TABLES.iter().rev() {
+        for table in tables.clone().rev() {
             tx.execute(&format!("DELETE FROM main.{table}"), [])?;
         }
-        for table in TABLES {
+        for table in tables {
             tx.execute(
                 &format!("INSERT INTO main.{table} SELECT * FROM saved.{table} ORDER BY rowid"),
                 [],
@@ -319,4 +341,56 @@ fn restores_v5_without_modifying_the_saved_copy() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version, 7);
+}
+
+#[test]
+fn restores_agent_memory_and_local_chat_even_into_a_clean_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    let db = store.open().unwrap();
+    let clean = store.backup().unwrap().remove(0);
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS local_documents (
+            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            section TEXT NOT NULL CHECK(section IN ('chat','agents')),
+            version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project, section));
+         INSERT INTO local_documents VALUES ('first','agents',3,'memory'),('first','chat',4,'history');",
+    )
+    .unwrap();
+    let saved = store
+        .backup()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id != clean.id)
+        .unwrap();
+    for reset in [
+        "UPDATE local_documents SET body='later'",
+        "DROP TABLE local_documents",
+    ] {
+        db.execute_batch(reset).unwrap();
+        store
+            .restore(&saved.id, store.workspace().unwrap().revision)
+            .unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM local_documents WHERE project='first' AND
+             ((section='agents' AND version=3 AND body='memory') OR
+              (section='chat' AND version=4 AND body='history'))",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+    store
+        .restore(&clean.id, store.workspace().unwrap().revision)
+        .unwrap();
+    assert!(!db
+        .prepare("SELECT 1 FROM local_documents")
+        .unwrap()
+        .exists([])
+        .unwrap());
 }
