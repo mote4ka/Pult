@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
 import { generate, useDocument } from './client'
-import { forReview, prepare, prompt, Queue, restore, states, task, type Plan, type Task } from './agents'
+import { forReview, prepare, prompt, Queue, restore, states, task, type Plan, type Task } from './queue'
 import { same, type LocalModel } from './routing'
 
 type Props = { project: string, models: LocalModel[], review: (text: string) => ReactNode }
