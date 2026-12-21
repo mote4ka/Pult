@@ -1,4 +1,4 @@
-//! Metadata for successful handoffs. Never store another copy of a prompt or a session key.
+//! Handoff usage and positions of confirmed follow-ups, without duplicating prompts or session keys.
 use crate::{domain::Result, providers::digest};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,37 @@ use std::collections::HashMap;
 pub struct Source {
     pub id: i64,
     pub shortened: bool,
+}
+
+// Only lengths and event positions are stored. The canonical question and
+// previews remain readable by older versions and by the handoff code.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct FollowUp {
+    pub after: u32,
+    pub length: usize,
+    pub files: usize,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timeline {
+    pub follow_ups: Vec<FollowUp>,
+    #[serde(default)]
+    pub step_offset: usize,
+}
+
+impl FollowUp {
+    pub fn record(&self, db: &Connection, turn: i64) -> Result<()> {
+        // This runs inside the same transaction as the confirmed text.
+        // An empty hash cannot provide a session cursor after interruption.
+        db.execute(
+            "INSERT INTO turn_context_info(turn,session_hash,info)
+             VALUES(?1,'',json_object('shared',json_array(),'followUps',json_array(json(?2))))
+             ON CONFLICT(turn) DO UPDATE SET info=json_insert(info,'$.followUps[#]',json(?2))",
+            params![turn, serde_json::json!(self).to_string()],
+        )?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -38,7 +69,9 @@ impl Info {
         let json = serde_json::to_string(self)
             .map_err(|_| crate::domain::Failure("Не удалось сохранить данные контекста."))?;
         db.execute(
-            "INSERT INTO turn_context_info(turn,session_hash,info) VALUES(?1,?2,?3)",
+            "INSERT INTO turn_context_info(turn,session_hash,info) VALUES(?1,?2,?3)
+             ON CONFLICT(turn) DO UPDATE SET session_hash=excluded.session_hash,
+                info=json_patch(turn_context_info.info,excluded.info)",
             params![turn, digest(session), json],
         )?;
         Ok(())
@@ -78,6 +111,38 @@ pub fn active(db: &Connection, chat: &str) -> Result<HashMap<i64, Info>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_up_metadata_survives_context_and_keeps_old_records_readable() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE turns(id INTEGER PRIMARY KEY)")
+            .unwrap();
+        db.execute("INSERT INTO turns VALUES(1)", []).unwrap();
+        db.execute_batch(include_str!("../migrations/008_context_info.sql"))
+            .unwrap();
+        for after in [1, 4] {
+            FollowUp {
+                after,
+                length: 3,
+                files: 1,
+            }
+            .record(&db, 1)
+            .unwrap();
+        }
+        let info = Info {
+            shared: vec![],
+            window: Some((20, 200)),
+        };
+        info.record(&db, 1, "session").unwrap();
+        let data: String = db
+            .query_row("SELECT info FROM turn_context_info", [], |row| row.get(0))
+            .unwrap();
+        let saved: Timeline = serde_json::from_str(&data).unwrap();
+        assert_eq!(saved.follow_ups.len(), 2);
+        assert_eq!(saved.follow_ups[1].after, 4);
+        let current: Info = serde_json::from_str(&data).unwrap();
+        assert_eq!(current.window, info.window);
+    }
 
     #[test]
     fn tracks_only_current_session_and_last_request() {

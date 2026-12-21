@@ -20,6 +20,8 @@ pub struct Page<T> {
     next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<Thread>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +31,7 @@ pub struct Thread {
     title: String,
     folder: String,
     updated_at: i64,
+    archived: bool,
     model: Option<String>,
     effort: Option<String>,
 }
@@ -73,10 +76,17 @@ fn thread(row: &Value) -> Option<Thread> {
             .collect::<Vec<_>>()
             .join(" "),
         folder: folder.into(),
+        archived: archived(row),
         updated_at: row["updatedAt"].as_i64().unwrap_or_default(),
         model: row["model"].as_str().map(String::from),
         effort: row["reasoningEffort"].as_str().map(String::from),
     })
+}
+
+fn archived(row: &Value) -> bool {
+    row["path"]
+        .as_str()
+        .is_some_and(|path| path.split(['/', '\\']).any(|s| s == "archived_sessions"))
 }
 
 fn message(item: &Value) -> Option<Message> {
@@ -185,6 +195,7 @@ pub async fn list_codex_threads(
                     data,
                     next_cursor,
                     head: None,
+                    metadata: None,
                 });
             }
             cursor = next_cursor;
@@ -210,9 +221,9 @@ pub async fn read_codex_thread(
             UNAVAILABLE,
         )
         .await?;
-        if thread(&meta["thread"]).is_none_or(|t| t.id != thread_id) {
-            return Err(UNAVAILABLE);
-        }
+        let metadata = thread(&meta["thread"])
+            .filter(|t| t.id == thread_id)
+            .ok_or(UNAVAILABLE)?;
         let page = rpc(
             pipe,
             3,
@@ -228,6 +239,7 @@ pub async fn read_codex_thread(
             data: messages(&page)?,
             next_cursor: page["nextCursor"].as_str().map(String::from),
             head: latest(&page),
+            metadata: Some(metadata),
         })
     })
     .await
@@ -257,11 +269,7 @@ pub(crate) async fn prepare_reply(
     )
     .await?;
     let row = &meta["thread"];
-    if thread(row).is_none_or(|t| t.id != id)
-        || row["status"]["type"] == "active"
-        || row["path"]
-            .as_str()
-            .is_some_and(|path| path.split(['/', '\\']).any(|s| s == "archived_sessions"))
+    if thread(row).is_none_or(|t| t.id != id) || row["status"]["type"] == "active" || archived(row)
     {
         return Err(UNAVAILABLE);
     }
@@ -331,6 +339,9 @@ mod tests {
             (t.title.as_str(), t.folder.as_str(), t.updated_at),
             ("A B", "sample", 123)
         );
+        assert!(!t.archived);
+        row["path"] = json!(r"C:\test\archived_sessions\chat.jsonl");
+        assert!(thread(&row).unwrap().archived);
         row["name"] = json!("Renamed");
         row["cwd"] = json!("/dev/work");
         assert_eq!(thread(&row).unwrap().title, "Renamed");

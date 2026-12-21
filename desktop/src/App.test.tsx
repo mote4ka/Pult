@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
+import { Steps } from './features/Activity'
 import { Usage, type Status } from './features/Usage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
@@ -378,7 +379,7 @@ describe('Workspace', () => {
   it('keeps the active model, reasoning level and draft scoped to their chat', async () => {
     const user = userEvent.setup()
     const state = seed()
-    useWorkspace.setState({ projectId: 'atlas', chatId: 'atlas' })
+    useWorkspace.getState().select('atlas', 'atlas')
     state.chats.push({ ...state.chats[0]!, id: 'sibling', title: 'Второй чат' })
     const models = [
       { id: 'one', label: 'One', default: true, efforts: ['low'], preferred: 'low' },
@@ -399,6 +400,7 @@ describe('Workspace', () => {
     }) as typeof invoke)
     render(<App />)
     await screen.findByText('One')
+    expect(useWorkspace.getState().chatId).toBe('atlas')
     await user.type(screen.getByLabelText('Сообщение'), 'черновик')
     await user.click(screen.getByLabelText('Выбрать модель'))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One' }))
@@ -674,6 +676,7 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
   let operation = ''
   let count = 0
   let probeFailed = false
+  let emit!: (event: unknown) => void
   vi.mocked(isTauri).mockReturnValue(true)
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
     if (cmd === 'workspace') return state
@@ -684,7 +687,9 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
     }
     if (cmd === 'send_message') {
       operation = args.request.operation
-      args.stream.onmessage({ kind: 'accepted' })
+      emit = args.stream.onmessage
+      emit({ kind: 'accepted' })
+      emit({ kind: 'commentary', value: 'Before follow-up' })
       return new Promise<void>(resolve => { finish = resolve })
     }
     if (cmd === 'steer_turn') {
@@ -714,11 +719,20 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
   expect(field.readOnly).toBe(true)
   expect(field.value).toBe('Also check this')
   expect(invoke).toHaveBeenCalledWith('steer_turn', { message: {
-    chat: 'atlas', profile: 'a', identity: 'a-login', operation, text: 'Also check this',
+    chat: 'atlas', profile: 'a', identity: 'a-login', operation, text: 'Also check this', afterStep: 1,
     attachments: [{ kind: 'document', name: 'extra.txt', text: 'body' }],
   } })
-  await act(async () => { confirm() })
+  await act(async () => {
+    emit({ kind: 'commentary', value: 'During acknowledgement' })
+    confirm()
+  })
   await screen.findByText('Also check this')
+  act(() => emit({ kind: 'action', value: { id: 'tool', kind: 'read', status: 'done', detail: 'after.md' } }))
+  const order = Array.from(document.querySelectorAll('.step-list > *'), node => node.textContent)
+  expect(order[0]).toBe('Before follow-up')
+  expect(order[1]).toContain('Also check this')
+  expect(order[2]).toBe('During acknowledgement')
+  expect(order[3]).toContain('after.md')
   expect(field.value).toBe('')
   fireEvent.change(field, { target: { value: 'Keep this draft' } })
   fireEvent.click(screen.getByLabelText('Отправить'))
@@ -730,6 +744,205 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1)
   expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation })
   expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('recovers the last interrupted request alone, keeping the next message and requiring approval', async () => {
+  const state = seed()
+  state.draftScope = 'restore'
+  state.chats[0]!.turns = 2
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [
+      { id: 1, profile: 'b', text: 'Previous question', answer: 'Unrelated', state: 'done' },
+      { id: 2, profile: 'a', text: 'Interrupted question', answer: 'Partial response', state: 'stopped', error: 'Запрос был прерван.' },
+    ]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  const shortcut = await screen.findByText('Проверить прерванный запрос для «Студия»')
+  await screen.findByText('Model')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Keep my draft' } })
+  fireEvent.click(shortcut)
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toContain('Interrupted question')
+  expect(preview.value).toContain('Partial response')
+  expect(preview.value).not.toContain('Unrelated')
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'approve_context')).toBe(false)
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(screen.getByDisplayValue('Keep my draft')).toBeDefined()
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ fresh: true, shared: [] }) })
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('reopens each chat with its own last sender even when the project pins another account', async () => {
+  const state = seed()
+  state.draftScope = 'accounts'
+  state.projects[0]!.pinned = 'a'
+  const chat = state.chats[0]!
+  const sibling = { ...chat, id: 'sibling', title: 'Второй чат' }
+  state.chats.push(sibling)
+  chat.title = 'Первый чат'
+  chat.turns = 1
+  chat.recipient = { id: 'b', identity: 'login-b' }
+  let login = 'login-b'
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'history') return [{ id: 1, profile: 'b', text: 'Question', answer: 'Answer', state: 'done' }]
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile === 'b' ? login : 'login-a', user: args.profile, plan: 'Pro', windows: [],
+    }
+  }) as typeof invoke)
+  const picker = () => screen.getByLabelText('Получатель') as HTMLSelectElement
+  const first = render(<App />)
+  await screen.findByText('Answer')
+  await screen.findByText('Model')
+  expect(picker().value).toBe('b')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Only for B' } })
+  fireEvent.click(screen.getAllByTitle('Atlas / Второй чат')[0]!)
+  expect(picker().value).toBe('a')
+  expect(screen.queryByDisplayValue('Only for B')).toBeNull()
+  fireEvent.click(screen.getAllByTitle('Atlas / Первый чат')[0]!)
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByDisplayValue('Only for B')
+  expect(picker().value).toBe('b')
+  second.unmount()
+  login = 'other-login'
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Model')
+  expect(picker().value).toBe('')
+  expect(screen.queryByDisplayValue('Only for B')).toBeNull()
+  expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).disabled).toBe(true)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'choose_profile')).toBe(false)
+})
+
+it('keeps a confirmed switch before the first send until a newer turn is recorded', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.draftScope = 'switch'
+  const status = (identity: string) => ({
+    models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+    ready: true, version: '1', identity, user: identity, plan: 'Pro', windows: [],
+  })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return status(args.profile)
+    if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    if (cmd === 'history') return [{ id: 1, profile: 'a', text: 'Question', answer: 'Answer', state: 'done' }]
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
+  await user.click(screen.getByRole('button', { name: 'Перейти' }))
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByText('Model')
+  expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
+  second.unmount()
+  state.chats[0]!.turns = 1
+  state.chats[0]!.recipient = { id: 'a', identity: 'a' }
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Answer')
+  expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('a')
+})
+
+it('restores a project draft on restart but hides it from a different login', async () => {
+  const state = seed()
+  state.draftScope = 'projects'
+  let identity = 'first'
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity, user: 'user', plan: 'Pro', windows: [],
+    }
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  fireEvent.click(screen.getByText('Forma'))
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'From Forma' } })
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByDisplayValue('From Forma')
+  expect(screen.getByText('Текст черновика восстановлен. Перед отправкой проверьте файлы и контекст.')).toBeDefined()
+  expect(useWorkspace.getState().projectId).toBe('forma')
+  second.unmount()
+  identity = 'other'
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Model')
+  expect(screen.queryByDisplayValue('From Forma')).toBeNull()
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('reopens a verified local draft once and protects it during update and restore', async () => {
+  const state = seed()
+  state.draftScope = 'native'
+  state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+  const metadata = { id: 'n', title: 'Local note', folder: 'Demo', archived: false }
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'list_codex_threads') return { data: [metadata] }
+    if (cmd === 'read_codex_thread') return { metadata, head: 't1', data: [{ user: true, text: 'Native history' }] }
+    if (cmd === 'check_update') return { version: '0.21.0', blocked: null }
+    if (cmd === 'list_backups') return [{ id: 'copy', created: 1710000000000, bytes: 1024 }]
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  fireEvent.click(screen.getByText('Локальные чаты Codex'))
+  fireEvent.click(await screen.findByText('Local note'))
+  await screen.findByText('Native history')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Native draft' } })
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByDisplayValue('Native draft')
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'read_codex_thread')).toHaveLength(2)
+  fireEvent.click(screen.getByLabelText('Вернуться к чатам Pult'))
+  fireEvent.click(screen.getByLabelText('Настройки'))
+  fireEvent.click(screen.getByText('Обновления'))
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+  const install = await screen.findByRole<HTMLButtonElement>('button', { name: 'Установить' })
+  expect(install.disabled).toBe(false)
+  const key = 'pult.draft.v1:native:["local:n","codex"]'
+  localStorage.removeItem(key)
+  fireEvent.click(install)
+  expect(install.disabled).toBe(true)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'install_update')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Управление черновиками' }))
+  const manager = within(screen.getByRole('dialog', { name: 'Черновики' }))
+  fireEvent.click(manager.getByRole('button', { name: 'Повторить' }))
+  expect(localStorage.getItem(key)).toBe('Native draft')
+  fireEvent.click(manager.getByRole('button', { name: 'Закрыть' }))
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Установить' }).disabled).toBe(false)
+  fireEvent.click(screen.getByText('Общие'))
+  fireEvent.click(screen.getByLabelText('Сохранять текст черновиков на этом устройстве'))
+  fireEvent.click(screen.getByText('Обновления'))
+  expect(screen.getByRole('button', { name: 'Установить' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByText('Резервные копии'))
+  await screen.findByLabelText('Сохранённые копии')
+  expect(screen.queryByText('Восстановить…')).toBeNull()
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_codex_thread', 'install_update', 'restore_workspace'].includes(cmd))).toBe(false)
 })
 
 it('allows recovery of a failed turn only after explicit selection and review', async () => {
@@ -1513,5 +1726,97 @@ describe('Account tools', () => {
     expect(await screen.findByRole('slider')).toBeDefined()
     await user.click(screen.getByText('Очистить журнал'))
     expect(screen.queryByRole('slider')).toBeNull()
+  })
+})
+
+describe('Draft management', () => {
+  function prepare() {
+    const data = seed()
+    data.draftScope = 'ui'
+    data.chats[0]!.title = 'Design'
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: id + '-login', user: 'user', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return data
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [data, status(args.choice.profile)]
+    }) as typeof invoke)
+    return data
+  }
+
+  it('keeps submissions in order when the last preview disappears', () => {
+    const additions = [{ after: 105, text: 'first' }, { after: 105, text: 'second', pending: true }]
+    const { rerender } = render(<Steps live offset={104} additions={additions} preview="note" />)
+    const order = () => Array.from(document.querySelectorAll('.step-list .question'), el => el.textContent)
+    expect(order()).toEqual(['first', 'second'])
+    rerender(<Steps live offset={104} additions={additions} />)
+    expect(order()).toEqual(['first', 'second'])
+    expect(screen.getByText('second').closest('.follow-up')?.getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('shows saved follow-ups between the right groups of steps on reopening a project', async () => {
+    const data = seed()
+    data.chats[0]!.turns = 1
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return data
+      if (cmd === 'history') return [{
+        id: 12, text: 'Start\n\nMore', profile: 'a', created: 1, state: 'done', answer: 'Done',
+        steps: ['Before', 'After'], timeline: { stepOffset: 3, followUps: [{ length: 4, files: 1, after: 4 }] },
+        attachments: [{ name: 'more.txt' }],
+      }]
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByText('More')
+    const rows = document.querySelectorAll('.feed .question, .feed .step-note, .feed .file-strip')
+    expect(Array.from(rows, item => item.textContent)).toEqual(['Start', 'Before', 'more.txt', 'More', 'After'])
+  })
+
+  it('hides other logins and restricted projects, and confirms a temporary account switch', async () => {
+    prepare()
+    localStorage.setItem('pult.draft.v1:ui:["atlas","a","old"]', 'different sign-in')
+    localStorage.setItem('pult.draft.v1:ui:["forma","b","b-login"]', 'forbidden project')
+    localStorage.setItem('pult.draft.v1:ui:["atlas","b","b-login"]', 'pending text')
+    render(<App />)
+    await screen.findByText('Model')
+    fireEvent.click(screen.getByRole('button', { name: 'Черновики' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Черновики' }))
+    await dialog.findByText('pending text')
+    expect(dialog.queryByText('different sign-in')).toBeNull()
+    expect(dialog.queryByText('forbidden project')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Открыть черновик в чате «Design» · Личный' }))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
+    fireEvent.click(dialog.getByText('Перейти'))
+    await screen.findByDisplayValue('pending text')
+    expect(invoke).toHaveBeenCalledWith('choose_profile', { choice: expect.objectContaining({
+      project: 'atlas', profile: 'b', identity: 'b-login', remember: false,
+    }) })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+  })
+
+  it('can remove files only, cancel a discard and then delete just the chosen draft', async () => {
+    prepare()
+    render(<App />)
+    await screen.findByText('Model')
+    const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'Keep my text' } })
+    fireEvent.paste(field, { clipboardData: { files: [new File(['document body'], 'demo.txt')] } })
+    await screen.findByText('demo.txt')
+    fireEvent.click(screen.getByRole('button', { name: 'Черновики' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Черновики' }))
+    fireEvent.click(dialog.getByText('Убрать вложения'))
+    fireEvent.click(dialog.getByText('Убрать вложения'))
+    expect(dialog.queryByText('demo.txt')).toBeNull()
+    expect(dialog.getByText('Текст сохранён на устройстве')).toBeTruthy()
+    fireEvent.click(dialog.getByLabelText('Удалить черновик'))
+    fireEvent.click(dialog.getByText('Отмена'))
+    expect(field.value).toBe('Keep my text')
+    fireEvent.click(dialog.getByLabelText('Удалить черновик'))
+    fireEvent.click(dialog.getByText('Удалить черновик'))
+    expect(field.value).toBe('')
+    expect(dialog.getByText('Черновиков нет')).toBeTruthy()
+    expect(localStorage.getItem('pult.draft.v1:ui:["atlas","a","a-login"]')).toBeNull()
   })
 })

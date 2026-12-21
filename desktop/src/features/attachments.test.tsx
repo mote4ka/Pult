@@ -96,6 +96,13 @@ it('reads only the main DOCX text and rejects XML declarations that introduce en
   await expect(prepareFiles([], [file('<!DOCTYPE doc>' + body)])).rejects.toThrow('book.docx')
 })
 
+it('keeps follow-ups ordered as the activity window advances', () => {
+  const { container } = render(<Steps live offset={15} steps={['Action', 'Comment']} preview="Streaming"
+    additions={[{ after: 12, text: 'Early' }, { after: 16, text: 'One' }, { after: 16, text: 'Two' }]} />)
+  expect(Array.from(container.querySelectorAll('.step-list > *'), node => node.textContent))
+    .toEqual(['Early', 'Action', 'One', 'Two', 'Comment', 'Streaming'])
+})
+
 it('updates activity in place, keeps old notes and distinguishes failures and interruptions', () => {
   const start = { id: 'tool', kind: 'read', status: 'running', detail: 'notes.txt' } as const
   const steps = recordAction(['Checking'], start)

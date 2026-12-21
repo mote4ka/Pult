@@ -23,6 +23,45 @@ fn legacy(store: &Store) -> Connection {
 }
 
 #[test]
+fn draft_scope_is_stable_and_separates_starter_chats() {
+    let (_first_dir, first) = fixture();
+    let (_other_dir, other) = fixture();
+    let snapshot = first.workspace().unwrap();
+    let scope = snapshot.draft_scope;
+    assert_eq!(scope, first.workspace().unwrap().draft_scope);
+    assert_ne!(scope, other.workspace().unwrap().draft_scope);
+    assert_eq!(scope.len(), 64);
+}
+
+#[test]
+fn each_chat_restores_only_its_last_bound_login_after_reopening() {
+    let (_dir, store) = fixture();
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "INSERT INTO profiles(id,name,provider,enabled) VALUES('plus','Plus','codex',1);
+         INSERT INTO profile_logins VALUES('codex','pro-login'),('plus','plus-login');
+         INSERT INTO chats(id,project) VALUES('other','first'),('empty','first'),('imported','first');
+         INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created,chat) VALUES
+         ('first','codex','pro-login','1','','','done','',7,'first'),
+         ('first','plus','plus-login','2','','','done','',7,'first'),
+         ('first','codex','pro-login','3','','','stopped','',7,'other'),
+         ('first','plus','unbound','4','','','done','',7,'imported');",
+    )
+    .unwrap();
+    drop(db);
+    let snapshot = store.workspace().unwrap();
+    let chat = |id: &str| snapshot.chats.iter().find(|c| c.id == id).unwrap();
+    let recipient = chat("first").recipient.as_ref().unwrap();
+    assert_eq!(recipient.id, "plus");
+    assert_eq!(recipient.identity, "plus-login");
+    assert!(!chat("first").interrupted);
+    assert_eq!(chat("other").recipient.as_ref().unwrap().id, "codex");
+    assert!(chat("other").interrupted);
+    assert!(chat("empty").recipient.is_none());
+    assert!(chat("imported").recipient.is_none());
+}
+
+#[test]
 fn pin_respects_explicit_access_even_for_direct_commands() {
     let (_dir, s) = fixture();
     let extra = s

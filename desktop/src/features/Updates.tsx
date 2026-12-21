@@ -84,14 +84,14 @@ function stageName(progress: Progress) {
   }
 }
 
-export function UpdatePanel({ updates, drafts, signingIn }: {
-  updates: Updates, drafts: boolean, signingIn: boolean,
+export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
+  updates: Updates, drafts: boolean, signingIn: boolean, canRestart?: () => boolean,
 }) {
   const { available, checked, checking, progress, error, locationError, check, install } = updates
   const running = useStreams(s => Object.values(s.jobs).some(Boolean))
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
-    drafts || document.querySelector('.compose .attachment') ? tr("Send or clear drafts and attachments in all chats first.") : ''
+    drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''
   return <section className="update-panel">
     <div className="update-version">
       <img src={mark} width={42} height={42} alt="" />
@@ -110,7 +110,10 @@ export function UpdatePanel({ updates, drafts, signingIn }: {
     {available && !checking && !progress && (locationError ? <p className="warning" role="status">{locationError}</p> : <>
       <p>{tr("Pult will verify the signature, back up your data and restart after installation.")}</p>
       {blocked && <p className="warning">{blocked}</p>}
-      <button className="primary" disabled={!!blocked} onClick={() => void install()}><ArrowDownToLine />{tr("Install")}</button>
+      <button className="primary" disabled={!!blocked} onClick={() => {
+        if (canRestart && !canRestart()) return
+        void install()
+      }}><ArrowDownToLine />{tr("Install")}</button>
     </>)}
   </section>
 }

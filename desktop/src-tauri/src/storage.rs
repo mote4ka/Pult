@@ -1,6 +1,6 @@
 use crate::domain::{
-    label, Change, ChatFolder, Conversation, Failure, Profile, Project, Result, Snapshot, Task,
-    Turn,
+    label, Change, ChatFolder, Conversation, Failure, Profile, Project, Recipient, Result,
+    Snapshot, Task, Turn,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
@@ -472,13 +472,23 @@ impl Store {
         }
         let chats = db
             .prepare(
-                "SELECT id, project, title, pinned, archived, model, effort, goal, decisions, next_step,
+                "SELECT c.id, c.project, c.title, c.pinned, c.archived, c.model, c.effort, c.goal, c.decisions, c.next_step,
                 (SELECT folder FROM chat_locations WHERE chat=c.id) AS group_id,
+                coalesce(t.state IN ('failed','stopped'),0) AS interrupted,
+                login.profile AS recipient, login.identity AS login_id,
                 (SELECT count(*) FROM turns WHERE chat=c.id) AS turns
-             FROM chats c ORDER BY updated DESC, rowid DESC",
+             FROM chats c
+             LEFT JOIN turns t ON t.id=(SELECT id FROM turns WHERE chat=c.id ORDER BY id DESC LIMIT 1)
+             LEFT JOIN profile_logins login ON login.profile=t.profile AND login.identity=t.identity
+             ORDER BY c.updated DESC, c.rowid DESC",
             )?
             .query_map([], |r| {
                 Ok(Conversation {
+                    recipient: match r.get("recipient")? {
+                        Some(id) => Some(Recipient { id, identity: r.get("login_id")? }),
+                        None => None,
+                    },
+                    interrupted: r.get("interrupted")?,
                     group:r.get("group_id")?,
                     task: Task{goal:r.get("goal")?, decisions:r.get("decisions")?, next:r.get("next_step")?},
                     id: r.get("id")?,
@@ -493,6 +503,8 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
+            // Different data directories can both contain the starter chat "first".
+            draft_scope: crate::providers::digest(&format!("{:?}", self.file)),
             chats,
             revision,
             imported,
@@ -508,13 +520,15 @@ impl Store {
         let turns = db
             .prepare(
                 "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, s.identity AS cursor
-             FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor
+             FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
+             LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
              WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
                 Ok(Turn {
+                    timeline: r.get::<_,Option<String>>("timeline")?.and_then(|v|serde_json::from_str(&v).ok()),
                     elapsed:r.get("elapsed")?,
                     tokens:r.get("tokens")?,
                     steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),

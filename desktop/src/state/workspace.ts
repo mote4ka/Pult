@@ -20,6 +20,32 @@ export function until(date: string, now = new Date()): string {
   return time.charAt(0).toUpperCase() + time.slice(1)
 }
 
+// Keep 0.19 navigation as a one-time fallback. A remembered selection never
+// grants access or changes the project's pinned recipient.
+function positionKey(scope?: string) {
+  return 'pult.position:' + (scope ?? 'default')
+}
+
+function read(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+function remember(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch { /* Navigation remains available when device storage is full. */ }
+}
+
+export function lastPosition(data: Snapshot) {
+  const name = positionKey(data.draftScope)
+  const projectId = read(name) ?? read('project') ?? ''
+  const chatId = read(name + ':' + projectId) ?? read('chat:' + projectId) ?? read('chat') ?? ''
+  if (!data.projects.some(p => p.id === projectId)) return { projectId: '', chatId: '' }
+  const found = data.chats.some(c => c.project === projectId && c.id === chatId && !c.archived)
+  return { projectId, chatId: found ? chatId : '' }
+}
+
 interface Workspace {
   data: Snapshot | null
   projectId: string
@@ -32,12 +58,12 @@ interface Workspace {
   save: (change: Change) => Promise<boolean>
 }
 export const useWorkspace = create<Workspace>((set, get) => ({
-  data: null, chatId: localStorage.getItem('chat') ?? '', projectId: localStorage.getItem('project') ?? '', busy: false, error: '',
+  data: null, chatId: '', projectId: '', busy: false, error: '',
   select: (id, chat) => {
-    const saved = chat ?? localStorage.getItem('chat:' + id) ?? ''
-    localStorage.setItem('project', id)
-    localStorage.setItem('chat', saved)
-    localStorage.setItem('chat:' + id, saved)
+    const name = positionKey(get().data?.draftScope)
+    const saved = chat ?? read(name + ':' + id) ?? read('chat:' + id) ?? ''
+    remember(name, id)
+    remember(name + ':' + id, saved)
     set({ projectId: id, chatId: saved, error: '' })
   },
   clearError: () => set({ error: '' }),
@@ -58,9 +84,9 @@ export const useWorkspace = create<Workspace>((set, get) => ({
       if (change.type === 'deleteChat' || change.type === 'deleteProject') {
         const { projectId, chatId } = get()
         for (const p of data.projects) {
-          const key = 'chat:' + p.id
-          const saved = localStorage.getItem(key)
-          if (saved && !next.chats.some(c => c.id === saved)) localStorage.removeItem(key)
+          const key = positionKey(data.draftScope) + ':' + p.id
+          const saved = read(key)
+          if (saved && !next.chats.some(c => c.id === saved)) remember(key, null)
         }
         if (!next.projects.some(p => p.id === projectId)) select(next.projects[0]!.id)
         else if (!next.chats.some(c => c.id === chatId)) select(projectId, '')
@@ -88,5 +114,8 @@ export const useWorkspace = create<Workspace>((set, get) => ({
 
 // A background completion may return a more recent snapshot while an edit is in progress.
 export function publish(next: Snapshot) {
-  useWorkspace.setState(s => !s.data || next.revision >= s.data.revision ? { data: next } : s)
+  useWorkspace.setState(s => {
+    if (!s.data) return { data: next, ...lastPosition(next) }
+    return next.revision >= s.data.revision ? { data: next } : s
+  })
 }

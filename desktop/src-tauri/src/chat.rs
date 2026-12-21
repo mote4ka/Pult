@@ -392,6 +392,13 @@ impl Store {
                 e.0,
             ),
         };
+        if progress.step_offset > 0 {
+            tx.execute(
+                "UPDATE turn_context_info SET info=json_set(info,'$.stepOffset',?2)
+                 WHERE turn=?1 AND json_type(info,'$.followUps')='array'",
+                params![id, progress.step_offset],
+            )?;
+        }
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
             params![id, state, answer, error],

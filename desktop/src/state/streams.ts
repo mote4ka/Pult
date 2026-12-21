@@ -14,11 +14,11 @@ interface Request {
 }
 
 type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
-type Addition = { text: string, attachments?: FilePreview[] }
+type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
 export type Running = {
   started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
   operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
-  additions?: Addition[], steering?: Promise<void>, ending?: boolean, steerError?: string
+  stepOffset?: number, additions?: Addition[], steering?: Promise<void>, ending?: boolean, steerError?: string
 }
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
@@ -109,7 +109,7 @@ function reveal(id: string, operation: string) {
 
 export function recordAction(steps: Step[], action: ToolAction) {
   const index = steps.findIndex(step => typeof step !== 'string' && step.id === action.id)
-  if (index < 0) return [...steps, action].slice(-100)
+  if (index < 0) return [...steps, action]
   const updated = steps.slice()
   updated[index] = action
   return updated
@@ -118,6 +118,18 @@ export function recordAction(steps: Step[], action: ToolAction) {
 function previews(files?: Upload[]): FilePreview[] | undefined {
   return files?.map(file => file.kind === 'image'
     ? { name: file.name, thumbnail: file.thumbnail, data: file.data } : { name: file.name })
+}
+
+// Count discarded rows too, so trimming the live log never moves a follow-up
+// past a newer tool call. Completing an earlier call does not add a row.
+function stepUpdate(job: Running, value: Step) {
+  const steps = typeof value === 'string'
+    ? [...job.steps, value.slice(0, 4000)] : recordAction(job.steps, value)
+  return {
+    steps: steps.slice(-100),
+    stepOffset: (job.stepOffset ?? 0) + Math.max(0, steps.length - 100),
+    ...(typeof value === 'string' ? { preview: '' } : {}),
+  }
 }
 
 export function canSteer(job: Running, profile: string | undefined, identity: string | undefined) {
@@ -136,20 +148,27 @@ export function steer(id: string, job: Running, text: string, files: Upload[], c
       return { jobs: { ...s.jobs, [id]: { ...active, ...update } } }
     })
   }
+  // Anchor at submission, even if Codex starts the next step before acknowledging.
+  const previous = current.additions ?? []
+  const visible = (current.stepOffset ?? 0) + current.steps.length + (current.preview ? 1 : 0)
+  const after = Math.max(visible, previous.at(-1)?.after ?? 0)
+  const message = { after, text, attachments: previews(files) }
+  function received(steerError = '') {
+    confirmed()
+    patch({ additions: [...previous, message], steerError })
+  }
   const steering = invoke('steer_turn', { message: {
     chat: id, operation: job.operation, profile: job.profile, identity: job.identity, text,
+    ...(!id.startsWith('local:') ? { afterStep: after } : {}),
     ...(files.length ? { attachments: files } : {}),
-  } }).then(() => {
-    confirmed()
-    patch({ additions: [...(current.additions ?? []), { text, attachments: previews(files) }] })
-  }, e => {
-    if (e === 'Codex received the follow-up, but Pult could not save it.') confirmed()
-    patch({ steerError: describe(e) })
+  } }).then(() => received(), e => {
+    if (e === 'Codex received the follow-up, but Pult could not save it.') received(describe(e))
+    else patch({ additions: current.additions, steerError: describe(e) })
   }).finally(() => patch({ steering: undefined }))
-  patch({ steering, steerError: '' })
+  patch({ steering, steerError: '', additions: [...previous, { ...message, pending: true }] })
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   const operation = crypto.randomUUID()
@@ -160,6 +179,10 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     errors: { ...s.errors, [id]: '' },
   }))
   const buffer = reveal(id, operation)
+  function acknowledge() {
+    delivered?.()
+    delivered = undefined
+  }
   let final: string | undefined
   let failure = ''
   let result = rows
@@ -169,20 +192,21 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       if (typeof event === 'string') { buffer.add(event); return }
       if (event.kind === 'text') { buffer.add(event.value); return }
       if (event.kind === 'answer') { buffer.reset(); return }
+      if (event.kind === 'accepted') acknowledge()
       useStreams.setState(state => {
         const job = state.jobs[id]
         if (job?.operation !== operation) return state
         const update = event.kind === 'accepted' ? { accepted: true }
-          : event.kind === 'action' ? { steps: recordAction(job.steps, event.value) }
           : event.kind === 'tokens' ? { tokens: event.value }
           : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
-          : { preview: '', steps: [...job.steps, event.value.slice(0, 4000)].slice(-100) }
+          : stepUpdate(job, event.value)
         return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
       })
     }
     const args = { stream, request: { ...request, operation } }
     if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
     else await invoke('send_message', args)
+    acknowledge()
   } catch (e) {
     failure = describe(e)
   }
@@ -200,9 +224,11 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       const snapshot = await workspace()
       publish(snapshot)
       if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
+        acknowledge()
         result = await history(id)
       } else if (failure) restore()
     } catch (e) {
+      if (failure && delivered) restore()
       failure ||= describe(e)
     }
   }

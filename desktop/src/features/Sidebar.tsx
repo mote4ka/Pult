@@ -8,13 +8,15 @@ import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import type { Draft } from '../state/attachments'
 import { emptyChat } from '../state/routing'
+import { DraftMark } from './Drafts'
+import { draftTargets } from '../state/draftAccess'
 import { useStreams } from '../state/streams'
 import { available, daysLeft, until, useWorkspace } from '../state/workspace'
 import { LocalSection, type LocalLibrary } from './LocalChats'
 import type { Dialog } from './Dialogs'
 
 type Props = {
-  library: LocalLibrary,
+  library: LocalLibrary, manageDrafts: () => void,
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
   drafts: Map<string, Draft>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
@@ -24,7 +26,7 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || tr("New chat")
 
-export function Sidebar({ library, accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ library, manageDrafts, accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const menu = useMenu()
   const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
@@ -39,6 +41,8 @@ export function Sidebar({ library, accounts, preferences, pick, drafts, data, no
     if (group) fold(prev => prev[group] ? { ...prev, [group]: false } : prev)
   }, [chat?.id, chat?.group])
   const status = useStreams(s => s.status)
+  const visibleDrafts = draftTargets(library.book, data, accounts)
+  const draftIds = new Set(visibleDrafts.map(item => item.id))
   const active = data.chats.filter(c => !c.archived && (
     (!library.selected && !pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
   ))
@@ -91,7 +95,7 @@ export function Sidebar({ library, accounts, preferences, pick, drafts, data, no
   function row(c: Conversation, nested = false) {
     const isCurrent = !library.selected && !pool && chat?.id === c.id &&
       (searching || (c.pinned ? !nested : nested === (expanded[c.project] ?? true)))
-    const state = status[c.id]
+    const state = status[c.id] ?? (c.interrupted ? 'failed' : undefined)
     const hint = state === 'running' ? tr("Reply in progress") : state === 'failed' ? tr("Reply interrupted") : tr("New reply")
     const name = titleOf(c)
     const group = data.projects.find(p => p.id === c.project)?.name ?? ''
@@ -99,6 +103,7 @@ export function Sidebar({ library, accounts, preferences, pick, drafts, data, no
       <button className="plain entry" aria-current={isCurrent ? 'page' : undefined}
         onClick={() => go(c)} title={group + ' / ' + name}>
         {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
+        {draftIds.has(c.id) && <DraftMark />}
         {state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>
       <button className="icon reveal" data-menu aria-label={tr("Chat actions for ") + name}
@@ -160,6 +165,9 @@ export function Sidebar({ library, accounts, preferences, pick, drafts, data, no
         <SquarePen />{tr("New chat")}<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />{tr("Search chats")}<kbd>{mod} K</kbd></button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />{tr("Accounts")}<span className="ml-auto">{data.profiles.length}</span></button>
+      {library.book.hasContent && <button className="plain draft-shortcut" aria-label={tr('Drafts')} onClick={manageDrafts}>
+        <Pencil />{tr('Drafts')}<span className="ml-auto">{library.book.drafts.length}</span>
+      </button>}
     </div>
     {searching && <div className="side-search">
       <input autoFocus id="chat-search" placeholder={tr("Chat, project or profile")} onKeyDown={navigate} aria-label={tr("Search chats")}
@@ -195,7 +203,7 @@ export function Sidebar({ library, accounts, preferences, pick, drafts, data, no
           <button className="icon ml-auto" aria-label={tr("New project")} title={tr("New project")} onClick={() => open({ kind: 'newProject' })}><Plus /></button>
         </div>
         {data.projects.map(folder)}
-        <LocalSection library={library} select={thread => { reset(); showChat(); library.open(thread) }} />
+        <LocalSection draftIds={draftIds} library={library} select={thread => { reset(); showChat(); library.open(thread) }} />
         {recent.length > 0 && <><h3>{tr("Recent")}</h3>{recent.slice(0, 15).map(c => row(c))}</>}
       </>}
     </nav>

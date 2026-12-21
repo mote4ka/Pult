@@ -42,6 +42,7 @@ pub struct Project {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub draft_scope: String,
     pub revision: i64,
     pub imported: bool,
     pub source_available: bool,
@@ -57,7 +58,15 @@ pub struct ChatFolder {
 }
 
 #[derive(Serialize, Debug)]
+pub struct Recipient {
+    pub id: String,
+    pub identity: String,
+}
+
+#[derive(Serialize, Debug)]
 pub struct Conversation {
+    pub recipient: Option<Recipient>,
+    pub interrupted: bool,
     pub group: Option<String>,
     pub task: Task,
     pub id: String,
@@ -80,6 +89,8 @@ pub struct Task {
 
 #[derive(Serialize)]
 pub struct Turn {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::context_log::Timeline>,
     pub elapsed: Option<i64>,
     pub tokens: Option<i64>,
     pub steps: Vec<crate::providers::Step>,

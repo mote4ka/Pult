@@ -30,6 +30,8 @@ export interface Project {
 export interface Task { goal: string, decisions: string, next: string }
 export interface Revision { branch: string, head: string, changes: number, stamp: string }
 export interface Conversation {
+  recipient?: { id: string, identity: string } | null
+  interrupted?: boolean
   group?: string | null
   task: Task
   id: string
@@ -42,6 +44,7 @@ export interface Conversation {
   effort: string | null
 }
 export interface Snapshot {
+  draftScope?: string
   chats: Conversation[]
   revision: number
   sourceAvailable: boolean
@@ -59,6 +62,7 @@ export interface ToolAction {
 }
 export type Step = string | ToolAction
 export interface Turn {
+  timeline?: { stepOffset: number, followUps: { after: number, length: number, files: number }[] }
   contextInfo?: import('../state/contextBudget').ContextInfo | null
   elapsed?: number | null
   tokens?: number | null

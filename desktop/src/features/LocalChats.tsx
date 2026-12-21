@@ -3,9 +3,11 @@ import { ArrowUp, ChevronDown, ChevronRight, Image, RefreshCw, Search, Square } 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { locale, statusText, tr } from '../i18n'
 import { describe } from '../ipc/workspace'
+import { localDraftKey, type DraftBook } from '../state/drafts'
 import { canSteer, steer, transmit, useStreams } from '../state/streams'
 import type { Themes } from '../state/themes'
 import { Activity } from './Activity'
+import { DraftIndicator, DraftMark } from './Drafts'
 import { Glass } from './Glass'
 import { Answer } from './Message'
 import { LocalTransfer, type Transfer } from './LocalTransfer'
@@ -14,16 +16,43 @@ import { recipient, type Status } from './Usage'
 import './local-chats.css'
 
 interface Thread { id: string, title: string, folder: string, updatedAt: number, model?: string | null, effort?: string | null }
-type Selected = Thread & { archived: boolean }
+type Selected = Thread & { archived: boolean, first?: Page<Message> }
 interface Message { user: boolean, text: string, images: number, truncated: boolean }
-interface Page<T> { data: T[], nextCursor: string | null, head?: string }
+interface Page<T> { data: T[], nextCursor: string | null, head?: string, metadata?: Thread & { archived: boolean } }
 const keyOf = (id: string) => 'local:' + id
 
-export function useLocalChats() {
+export function useLocalChats(book: DraftBook, account?: Status) {
   const [selected, select] = useState<(Selected & { version: number })>()
   const [expanded, expand] = useState(false)
+  const interacted = useRef(false)
+  const current = useRef(account)
+  useLayoutEffect(() => { current.current = account }, [account])
+  // Never replace a chat the user has started working in while Codex was loading.
+  useEffect(() => {
+    const stop = () => { interacted.current = true }
+    window.addEventListener('keydown', stop, true)
+    window.addEventListener('pointerdown', stop, true)
+    window.addEventListener('input', stop, true)
+    return () => {
+      window.removeEventListener('keydown', stop, true)
+      window.removeEventListener('pointerdown', stop, true)
+      window.removeEventListener('input', stop, true)
+    }
+  }, [])
+  useEffect(() => {
+    if (interacted.current || !account?.identity || account.inspectionFailed || account.stale) return
+    const threadId = book.lastThread(account.identity)
+    if (!threadId) return
+    let cancelled = false
+    void invoke<Page<Message>>('read_codex_thread', { threadId, cursor: null }).then(first => {
+      const row = first.metadata
+      if (cancelled || interacted.current || !row || row.id !== threadId || row.archived) return
+      interacted.current = true
+      select({ ...row, version: 0, first })
+    }).catch(() => { /* Keep the last project open if local history is unavailable. */ })
+    return () => { cancelled = true }
+  }, [book, account?.identity, account?.inspectionFailed, account?.stale])
   const [revision, bump] = useState(0)
-  const drafts = useRef(new Map<string, string>())
   const [choices, setChoices] = useState<Record<string, { model: string, effort: string | null }>>({})
   function pick(id: string, model: string, effort: string | null) {
     setChoices(prev => ({ ...prev, [id]: { model, effort } }))
@@ -31,22 +60,35 @@ export function useLocalChats() {
   function refresh(id?: string) {
     bump(n => n + 1)
     if (!id && selected) useStreams.setState(s => ({ errors: { ...s.errors, [keyOf(selected.id)]: '' } }))
-    select(prev => prev && (!id || prev.id === id) ? { ...prev, version: prev.version + 1 } : prev)
+    select(prev => prev && (!id || prev.id === id) ? { ...prev, version: prev.version + 1, first: undefined } : prev)
   }
   function open(row?: Selected) {
-    select(row && { ...row, version: 0 })
+    interacted.current = true
+    book.rememberThread(row && !row.archived ? row.id : undefined, account?.identity)
+    select(prev => row && { ...row, version: prev?.id === row.id ? prev.version + 1 : 0 })
   }
-  return { selected, open, expanded, expand, refresh, revision, choices, pick, drafts: drafts.current }
+  async function openDraft(threadId: string, identity: string) {
+    if (!identity || account?.identity !== identity) return false
+    const first = await invoke<Page<Message>>('read_codex_thread', { threadId, cursor: null })
+    const row = first.metadata
+    const latest = current.current
+    if (!row || row.id !== threadId || row.archived || !latest || latest.identity !== identity ||
+        latest.stale || latest.inspectionFailed) return false
+    open({ ...row, first })
+    return true
+  }
+  return { selected, open, openDraft, expanded, expand, refresh, revision, choices, pick, book }
 }
 export type LocalLibrary = ReturnType<typeof useLocalChats>
 
 // Each search and each opened chat has its own keyed instance. Discard late
 // responses when leaving it, including responses from pagination and retries.
-function usePages<T>(load: (cursor: string | null) => Promise<Page<T>>, delay = 0) {
-  const [pages, setPages] = useState<Page<T>[]>([])
-  const [request, setRequest] = useState<{ cursor: string | null }>({ cursor: null })
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+function usePages<T>(load: (cursor: string | null) => Promise<Page<T>>, delay = 0, first?: Page<T>) {
+  const [pages, setPages] = useState<Page<T>[]>(first ? [first] : [])
+  const [request, setRequest] = useState<{ cursor: string | null } | undefined>(first ? undefined : { cursor: null })
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(first ? 'ready' : 'loading')
   useEffect(() => {
+    if (!request) return
     let active = true
     const timer = window.setTimeout(async () => {
       try {
@@ -70,7 +112,8 @@ function usePages<T>(load: (cursor: string | null) => Promise<Page<T>>, delay = 
   return { pages, status, next, more }
 }
 
-function ThreadList({ archived, query, selected, select }: {
+function ThreadList({ archived, query, selected, select, draftIds }: {
+  draftIds: Set<string>,
   archived: boolean, query: string, selected?: string, select: (thread: Selected) => void,
 }) {
   const load = useCallback((cursor: string | null) =>
@@ -87,6 +130,7 @@ function ThreadList({ archived, query, selected, select }: {
         <button type="button" className="plain entry" title={name + '\n' + detail}
           aria-current={row.id === selected ? 'page' : undefined} onClick={() => select({ ...row, archived })}>
           <span className="truncate">{name}</span>
+          {draftIds.has(keyOf(row.id)) && <DraftMark />}
           {state && <span className={'thread-dot ' + state} aria-label={state === 'running' ? tr('Reply in progress') : state === 'failed' ? tr('Reply interrupted') : tr('New reply')} />}
         </button>
       </div>
@@ -110,7 +154,7 @@ const Entry = memo(function Entry({ item }: { item: Message }) {
   </article>
 })
 
-export function LocalSection({ library, select }: { library: LocalLibrary, select: (thread: Selected) => void }) {
+export function LocalSection({ library, select, draftIds }: { draftIds: Set<string>, library: LocalLibrary, select: (thread: Selected) => void }) {
   const [query, search] = useState('')
   const [archived, archive] = useState(false)
   const { expanded, expand, selected, revision } = library
@@ -131,19 +175,20 @@ export function LocalSection({ library, select }: { library: LocalLibrary, selec
         {[false, true].map(value => <button key={String(value)} className="plain" aria-pressed={archived === value}
           onClick={() => archive(value)}>{value ? tr('Archive') : tr('Recent')}</button>)}
       </div>
-      <ThreadList key={`${revision}:${archived}:${term}`} archived={archived} query={term} selected={selected?.id} select={select} />
+      <ThreadList draftIds={draftIds} key={`${revision}:${archived}:${term}`} archived={archived} query={term} selected={selected?.id} select={select} />
     </>}
   </div>
 }
 
-export function LocalChat({ thread, library, account, refresh, themes, transfer }: {
+export function LocalChat({ thread, library, account, refresh, themes, transfer, manageDrafts }: {
+  manageDrafts: () => void,
   transfer: Transfer,
   thread: Selected, library: LocalLibrary, account?: Status, refresh: (id: string) => void, themes: Themes,
 }) {
   const id = keyOf(thread.id)
   const load = useCallback((cursor: string | null) =>
     invoke<Page<Message>>('read_codex_thread', { threadId: thread.id, cursor }), [thread.id])
-  const { pages, status, next, more } = usePages(load)
+  const { pages, status, next, more } = usePages(load, 0, thread.first)
   const head = pages[0]?.head
   const loaded = useMemo(() => pages.slice().reverse().flatMap(page => page.data), [pages])
   const job = useStreams(s => s.jobs[id])
@@ -152,12 +197,12 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
   const field = useRef<HTMLTextAreaElement>(null)
   const offset = useRef(0)
   const follow = useRef(true)
-  const draftKey = JSON.stringify([id, account?.identity])
+  const draftKey = localDraftKey(id, account?.identity)
   const [, redraw] = useState(0)
-  const text = library.drafts.get(draftKey) ?? ''
+  const draft = library.book.entries.get(draftKey)
+  const text = draft?.text ?? ''
   function change(value: string) {
-    if (value) library.drafts.set(draftKey, value)
-    else library.drafts.delete(draftKey)
+    library.book.put(draftKey, value ? { text: value, files: [] } : undefined)
     redraw(n => n + 1)
   }
   const models = account?.models ?? []
@@ -206,19 +251,19 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
     follow.current = true
     if (job) {
       steer(id, job, text, [], () => {
-        if (library.drafts.get(draftKey) === text) change('')
+        if (library.book.entries.get(draftKey) === draft) change('')
       })
       field.current?.focus()
       return
     }
     if (!selection.model || !head || useStreams.getState().jobs[id]) return
-    change('')
+    const delivered = library.book.take(draftKey)
     void transmit({
       chat: id, project: '', revision: 0, profile: 'codex', identity: account.identity, version: account.version,
       text, generation: { model: selection.model.id, effort: selection.effort }, context: '', approval: null, fresh: false,
     }, [], () => { library.refresh(thread.id); refresh('codex') }, () => {
-      if (!library.drafts.has(draftKey)) change(text)
-    }, head)
+      if (!library.book.entries.has(draftKey)) change(text)
+    }, head, delivered)
   }
   return <div className="chat local-chat">
     <div className="route">
@@ -255,6 +300,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
       {account && !account.ready && <p className="warning">{statusText(account.reason) || tr('Enable the default Codex profile and sign in to reply.')}</p>}
       <div className="compose">
         {themes.glass && themes.theme === themes.active && <Glass theme={themes.theme} placement="dock" />}
+        {draft?.restored && <small className="file-notice">{tr('Draft text restored.')}</small>}
         <textarea aria-label={tr('Message')} rows={1} maxLength={32000} value={text} ref={field}
           disabled={!account?.identity} readOnly={!!job?.steering} placeholder={job ? tr('Write a follow-up') : tr('Ask anything')}
           onChange={event => change(event.target.value)} onKeyDown={event => {
@@ -264,6 +310,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer 
           }} />
         <div className="editor-actions">
           <small className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>Codex</small>
+          {draft && <DraftIndicator book={library.book} draftKey={draftKey} draft={draft} open={manageDrafts} />}
           <ModelPicker chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
           {job && <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button>}
           {(!job || !!text.trim()) && <button className="send" aria-label={tr('Send')} aria-busy={!!job?.steering}

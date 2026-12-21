@@ -14,14 +14,14 @@ type Props = {
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
   initialSources?: SharedSource[],
-  localText?: string,
+  localText?: string, recover?: number,
   accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) => Promise<void>,
 }
 
 export const pair = (row: Exchange) => tr("You: {0}\nReply: {1}", row.text, row.answer)
 const max = MAX_SHARED_CHARS
 
-export function Handoff({ chat, initial, initialSources, localText, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+export function Handoff({ chat, initial, initialSources, localText, recover, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
@@ -63,13 +63,14 @@ export function Handoff({ chat, initial, initialSources, localText, project, tar
   // An interrupted turn may have already performed actions. Its text is
   // always opt-in, including when starting a new session.
   const shareable = useMemo(() => rows.filter(t => t.state === 'done' ||
-    (t.state === 'failed' && (t.text.trim() || t.answer.trim()))), [rows])
+    (t.state === 'failed' || t.state === 'stopped') && (t.text.trim() || t.answer.trim())), [rows])
   function recent(fresh: boolean) {
     // An intentionally skipped old message stays opt-in, even on a later transfer.
     return new Set(completed.filter(t => fresh || t.id > seen).map(t => t.id))
   }
-  const [fresh, setFresh] = useState(startFresh)
-  const [selected, select] = useState(() => recent(startFresh))
+  // Only the explicit recovery shortcut selects an incomplete turn.
+  const [fresh, setFresh] = useState(recover !== undefined || startFresh)
+  const [selected, select] = useState(() => recover === undefined ? recent(startFresh) : new Set([recover]))
   const [note, setNote] = useState(false)
   const [includeLocal, setLocal] = useState(!!localText)
   const [pin, setPin] = useState(false)
@@ -95,13 +96,14 @@ export function Handoff({ chat, initial, initialSources, localText, project, tar
       <button className="icon" aria-label={tr("Close")} onClick={close} disabled={busy}><X /></button>
     </div>
     <Usage compact status={status} />
+    {recover !== undefined && <p className="warning">{tr('Check any file changes first. Review the text below, then write your next message. Nothing is sent automatically.')}</p>}
     {switching && !drift && (selection.allowed && selection.model
       ? <small>{tr('Model after switching')} · {selection.model.label}{selection.effort && ' · ' + effortName(selection.effort)}</small>
       : <p className="warning">{tr('Choose another model or reasoning effort after switching.')}</p>)}
     {drift && <p className="warning" role="alert">{tr("The recipient changed or is unavailable. Close this window and check the account.")}</p>}
     <fieldset disabled={busy || drift}>
       {seen > 0 ? <label className="check"><input type="checkbox" checked={fresh}
-        onChange={e => { setFresh(e.target.checked); select(recent(e.target.checked)); edit(null) }} />
+        onChange={e => { setFresh(e.target.checked); if (recover === undefined) { select(recent(e.target.checked)); edit(null) } }} />
         {tr("Start a new session")}</label> : <p>{tr("A new session will start.")}</p>}
       {seen > 0 && !fresh && <small>{tr("Resume from this account's last reply.")}</small>}
       {switching && project.pinned !== target.id && <label className="check">

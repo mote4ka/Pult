@@ -42,13 +42,27 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
   </details>
 }
 
-export function Steps({ steps, live = false }: { steps?: Step[], live?: boolean }) {
-  if (!steps?.length) return null
-  const list = <div className="step-list">
-    {steps.map((step, i) => typeof step === 'string'
-      ? <div key={i} className="step-note">{stepText(step)}</div>
-      : <ToolRow key={step.id} item={step} live={live} />)}
-  </div>
+export function Steps({ steps = [], live = false, additions, preview, offset = 0 }: {
+  steps?: Step[], live?: boolean, additions?: Running['additions'], preview?: string, offset?: number,
+}) {
+  if (!steps.length && !additions?.length && !preview) return null
+  const rows = steps.map((step, i) => typeof step === 'string'
+    ? <div key={'note:' + (offset + i)} className="step-note">{stepText(step)}</div>
+    : <ToolRow key={'tool:' + step.id} item={step} live={live} />)
+  if (preview) rows.push(<div key="preview" className="step-note streaming-step">{preview}</div>)
+  // A preview can disappear before it becomes a step. Clamp to the original
+  // rows, so two follow-ups after that preview stay in submission order.
+  const end = rows.length
+  for (let i = (additions?.length ?? 0) - 1; i >= 0; i--) {
+    const message = additions![i]!
+    const position = Math.min(end, Math.max(0, message.after - offset))
+    rows.splice(position, 0, <div key={'follow:' + i} className="follow-up" aria-busy={!!message.pending}>
+      <Files items={message.attachments} />
+      {message.text && <div className="question">{message.text}</div>}
+      {message.pending && <small className="follow-up-state" role="status">{tr('Waiting for Codex to confirm…')}</small>}
+    </div>)
+  }
+  const list = <div className="step-list">{rows}</div>
   return live ? list : <details className="work-steps">
     <summary><ChevronRight />{tr("Steps")} · {steps.length}</summary>
     {list}
@@ -72,12 +86,7 @@ export function Activity({ job }: { job: Running }) {
       ].filter(Boolean).join(' · ')}</span><ChevronRight className="tool-caret" /></summary>
       <Files items={job.attachments} />
     </details> : null}
-    <Steps steps={job.steps} live />
-    {job.preview && <div className="step-note streaming-step">{job.preview}</div>}
-    {job.additions?.map((message, i) => <div key={i} className="follow-up">
-      <Files items={message.attachments} />
-      {message.text && <div className="question">{message.text}</div>}
-    </div>)}
+    <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
     <div className="work-line">
       <span className="waiting" aria-hidden="true"><i /><i /><i /></span>
       <span role="status">{label}</span>

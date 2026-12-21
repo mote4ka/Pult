@@ -1,6 +1,8 @@
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Backups } from './Backups'
+import type { DraftBook } from '../state/drafts'
+import { useStreams } from '../state/streams'
 import { UpdatePanel, type Updates } from './Updates'
 import { ArrowDownToLine, Bell, Database, Palette, Settings2, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
@@ -42,15 +44,38 @@ const sections = [
 ] as const
 type Section = typeof sections[number]['title']
 
-export function Preferences({ settings, save, close, tray, drafts, themes, updates, signingIn }: {
+function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean }) {
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const [confirm, ask] = useState(false)
+  const count = book.drafts.length
+  return <>
+    <label className="check"><input type="checkbox" checked={book.enabled} disabled={pending || running || book.loadingFailed}
+      onChange={event => { ask(false); book.configure(event.currentTarget.checked) }} />
+      {tr('Save text drafts on this device')}</label>
+    <small>{tr('Project and local Codex drafts are saved without encryption. Files and shared context are excluded. Turning this off removes saved drafts and keeps open drafts in memory.')}</small>
+    {book.error && <p role="alert" className="warning">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
+    {(count > 0 || book.error) && <div className="flex items-center gap-2 flex-wrap">
+      {confirm ? <>
+        <span>{tr('Delete all draft text and unsent files from every chat?')}</span>
+        <button className="plain" disabled={pending} onClick={() => ask(false)}>{tr('Cancel')}</button>
+        <button disabled={pending || running} onClick={() => { book.clear(); ask(false) }}>{tr('Delete drafts')}</button>
+      </> : <button className="plain" disabled={pending || running} onClick={() => ask(true)}>{tr('Clear drafts ({0})', count)}</button>}
+    </div>}
+  </>
+}
+
+export function Preferences({ settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+  manageDrafts: () => void,
   updates: Updates, signingIn: boolean,
   themes: Themes,
-  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
+  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, book: DraftBook,
 }) {
   const { selection, system } = useLanguage()
   const [section, setSection] = useState<Section>("General")
   const [working, setPending] = useState(false)
   const pending = working || !!updates.progress
+  const draftLink = (book.hasContent || book.error) && <button className="plain draft-link"
+    disabled={pending} aria-label={tr('Manage drafts')} onClick={manageDrafts}>{tr('Manage drafts')}<span>{book.drafts.length}</span></button>
   const [editing, setEditing] = useState(false)
   const nav = useRef<HTMLElement>(null)
   const ref = useRef<HTMLDialogElement>(null)
@@ -111,6 +136,8 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
             <h4>{tr("Privacy")}</h4>
             {option('masked',tr("Hide account email addresses"))}
             <small>{tr("Email addresses in chats and notes stay visible.")}</small>
+            <DraftSettings book={book} pending={pending} />
+            {draftLink}
             <h4>{tr("Keyboard shortcuts")}</h4>
             <dl className="prefs-keys">
               {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'], [tr("Search"), 'K'], [tr("New chat"), 'N'],
@@ -132,11 +159,17 @@ export function Preferences({ settings, save, close, tray, drafts, themes, updat
             <p>{tr("Pult shows in-app notifications for enabled profiles only. Set subscription dates under Accounts.")}</p>
           </>}
           {section === "Updates" && <>
-            <UpdatePanel updates={updates} drafts={drafts} signingIn={signingIn} />
+            <UpdatePanel updates={updates} drafts={book.unsaved} signingIn={signingIn} canRestart={() => book.canRestart()} />
+            {book.hasContent && !book.unsaved && <small>{tr('Saved text drafts will be available after the update.')}</small>}
+            {draftLink}
             {option('autoCheck', tr("Automatically check for updates"))}
             <p>{tr("Pult checks GitHub at startup and every 6 hours. Download and installation start only when you click Install.")}</p>
           </>}
-          {section === "Backups" && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
+          {section === "Backups" && <>
+            <Backups drafts={book.error || book.hasContent || !!document.querySelector('.compose .attachment')}
+              pending={pending} setPending={setPending} />
+            {draftLink}
+          </>}
         </div>
         {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>{tr("Done")}</button></div>}
       </div>

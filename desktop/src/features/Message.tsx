@@ -1,5 +1,6 @@
 import { locale, statusText, tr, useLanguage } from '../i18n'
-import { lazy, memo, Suspense, useState } from 'react'
+import { Fragment, lazy, memo, Suspense, useState } from 'react'
+import { splitTimeline } from '../state/timeline'
 import { Check, Copy } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
 import { letterBlocks, Lettering } from './Lettering'
@@ -49,15 +50,24 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
 export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
   useLanguage()
   const menu = useMenu()
+  const timeline = splitTimeline(t)
+  const question = timeline?.text ?? t.text
   return <article onContextMenu={e => (t.text || t.answer) && menu(e, tr("Message actions"), [
     ...(t.text ? [copyItem(tr("Copy question"), t.text)] : []),
     ...(t.answer ? [copyItem(tr("Copy reply"), t.answer)] : []),
   ])}>
-    <Files items={t.attachments} turn={t.id} />
-    {t.text && <div className="question" title={new Date(t.created).toLocaleString(locale)}>{t.text}</div>}
+    <Files items={timeline?.attachments ?? t.attachments} turn={t.id} />
+    {question && <div className="question" title={new Date(t.created).toLocaleString(locale)}>{question}</div>}
     {t.context && <details><summary>{tr("Shared context")}</summary><p>{t.context}</p></details>}
     <div className="answer">
-      <Steps steps={t.steps} />
+      {timeline?.replies.map((reply, index, list) => <Fragment key={index}>
+        <Steps steps={t.steps?.slice(list[index - 1]?.after ?? 0, reply.after)} />
+        <div className="follow-up">
+          <Files items={reply.attachments} turn={t.id} />
+          {reply.text && <div className="question">{reply.text}</div>}
+        </div>
+      </Fragment>)}
+      <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
       {t.answer && <Answer text={t.answer} />}
       {t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">

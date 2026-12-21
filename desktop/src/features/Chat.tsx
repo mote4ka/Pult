@@ -9,6 +9,7 @@ import type { Themes } from '../state/themes'
 import { Files, PickFiles } from './Attachments'
 import { blankDraft, prepareFiles, type Draft } from '../state/attachments'
 import { Activity } from './Activity'
+import { DraftIndicator } from './Drafts'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
 import type { Conversation, Profile, Project } from '../ipc/workspace'
@@ -24,8 +25,8 @@ import type { Accounts } from './Usage'
 
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
-  target: Profile | undefined, review: (p?: Profile) => void,
-  transfer?: string,
+  target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
+  transfer?: string, manageDrafts: () => void,
   openImport: (() => void) | undefined,
 }
 
@@ -37,10 +38,10 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ theme, glass, effect, target, review, transfer, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
-  const { profile, current, back, changed } = routing.resolve(project, profiles)
+  const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files)
   const active = !!job
@@ -58,6 +59,8 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
   const selection = generation(chat, models)
   const seen = lastSeen(rows, current.id, current.identity)
   const lastReply = seen ? rows.find(t => t.id === seen) : undefined
+  const last = rows.at(-1)
+  const interrupted = last && last.state !== 'done' && (last.text.trim() || last.answer.trim()) ? last : undefined
   const key = draftKey(chat.id, current.id, current.identity)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
@@ -86,8 +89,8 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
-    if (account?.ready && !changed) routing.track(project.id, current)
-  }, [project.id, current.id, current.identity, account?.ready, changed])
+    if (account?.ready && !changed) routing.track(chat.id, current)
+  }, [chat.id, current.id, current.identity, account?.ready, changed])
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
@@ -111,10 +114,9 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
 
   function updateDraft(patch: Partial<Draft>) {
     const next = { ...(routing.drafts.get(key) ?? blankDraft), ...patch }
-    if (next.text || next.files.length || next.preparing || next.issue) routing.drafts.set(key, next)
-    else routing.drafts.delete(key)
-    if ('files' in patch || 'preparing' in patch) routing.refreshDrafts(n => n + 1)
-    else redraw(n => n + 1)
+    if ('text' in patch) next.restored = false
+    routing.book.put(key, next)
+    redraw(n => n + 1)
   }
 
   async function addFiles(selected: File[]) {
@@ -155,7 +157,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
     if (!target || !targetStatus) return
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
-    if (switching && !await routing.choose(project, target, pin)) return
+    if (switching && !await routing.choose(project, chat, target, pin)) return
     if (switching && profile && target.id !== profile.id) {
       follow.current = true
       const after = rows.at(-1)?.id ?? 0
@@ -195,7 +197,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
       return
     }
     if (!selection.model || useStreams.getState().jobs[chat.id]) return
-    updateDraft({ text: '', files: [], issue: undefined })
+    const delivered = routing.book.take(key)
     setError('')
     setBundle(noBundle)
     void transmit({
@@ -206,7 +208,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
     }, rows, () => refresh(profile.id), () => {
       if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
         updateDraft({ text, files })
-    })
+    }, undefined, delivered)
   }
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}
@@ -259,6 +261,18 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
           <Message turn={t} name={accountName(t.profile)} />
         </Fragment>)}
+        {interrupted && !active && !attachment && profile && !changed && !project.blocked.includes(profile.id) &&
+          <div className="resume-request">
+            <RotateCcw aria-hidden="true" />
+            <div>
+              <strong>{tr('Reply interrupted')}</strong>
+              <small>{tr('Check any file changes before continuing.')}</small>
+            </div>
+            <button type="button" className="plain" disabled={busy || loading || !account?.ready}
+              onClick={() => review(profile, interrupted.id)}>
+              {tr('Review interrupted request for {0}', profile.name)}
+            </button>
+          </div>}
         {switches.filter(s => s.after === (rows.at(-1)?.id ?? 0)).map((s, i) =>
           <AccountChange key={i} from={accountName(s.from)} to={accountName(s.to)} />)}
         {job && <article>
@@ -284,6 +298,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
           <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
         {attachEnabled && <>
+          {draft.restored && <small className="file-notice">{tr('Draft text restored. Check files and shared context before sending.')}</small>}
           <Files items={files} disabled={preparing || sending} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
           {preparing && <small role="status">{tr('Preparing files…')}</small>}
           {files.length > 0 && <small className="file-notice">{tr('Only extracted text is sent from documents. GIFs use the first frame.')}</small>}
@@ -297,7 +312,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
             if (!e.clipboardData.files?.length) return
             e.preventDefault()
             void addFiles(Array.from(e.clipboardData.files))
-          }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed ? '' : text}
+          }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
           placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
           disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
           onKeyDown={e => {
@@ -316,6 +331,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
+          {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           <ModelPicker chat={chat} models={models} disabled={active} />
           {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button>}
@@ -325,7 +341,7 @@ export function Chat({ theme, glass, effect, target, review, transfer, chat, pro
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {target && targetStatus && !active && !loading && <Handoff chat={chat} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat} recover={recover} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
       initialSources={target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}

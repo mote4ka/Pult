@@ -1,13 +1,33 @@
 import { hasDraft, type Draft } from './attachments'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import type { DraftBook } from './drafts'
 import { invoke } from '@tauri-apps/api/core'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { describe } from '../ipc/workspace'
 import type { Accounts, Status } from '../features/Usage'
 import { available, publish, useWorkspace } from './workspace'
 
-export type Target = { id: string, identity: string }
+export type Target = NonNullable<Conversation['recipient']>
 type Route = { current: Target, previous?: Target | undefined }
+
+// Only an explicit switch made after the last turn needs local storage.
+// Once a message is recorded the workspace supplies its verified recipient.
+function choiceKey(scope: string, chat: Conversation) {
+  return 'pult.recipient:' + scope + ':' + chat.id
+}
+
+function pendingChoice(scope: string | undefined, chat: Conversation): Target | undefined {
+  if (!scope) return
+  try {
+    const raw = localStorage.getItem(choiceKey(scope, chat))
+    if (!raw) return
+    const value = JSON.parse(raw)
+    if (value?.turns === chat.turns && typeof value.id === 'string' && value.id &&
+        typeof value.identity === 'string' && value.identity) {
+      return { id: value.id, identity: value.identity }
+    }
+  } catch { /* The last recorded turn still works without local storage. */ }
+}
 
 export const draftKey = (chat: string, profile: string, identity: string) =>
   JSON.stringify([chat, profile, identity])
@@ -21,14 +41,14 @@ export function emptyChat(c: Conversation, drafts: Map<string, Draft>) {
   return true
 }
 
-export function useRouting(accounts: Accounts, update: (id: string, status: Status) => void) {
+export function useRouting(accounts: Accounts, update: (id: string, status: Status) => void, book: DraftBook) {
   const [routes, setRoutes] = useState<Record<string, Route>>({})
-  const drafts = useRef(new Map<string, Draft>())
-  const [, refreshDrafts] = useState(0)
-  function resolve(project: Project, profiles: Profile[]) {
-    const saved = routes[project.id]
+  const scope = useWorkspace(s => s.data?.draftScope)
+  function resolve(project: Project, profiles: Profile[], chat: Conversation | undefined) {
+    const saved = chat && routes[chat.id]
     const fallback = project.pinned ?? profiles.find(p => available(project, p))?.id ?? ''
-    const current = saved?.current ?? { id: fallback, identity: accounts[fallback]?.identity ?? '' }
+    const current = saved?.current ?? (chat && (pendingChoice(scope, chat) ?? chat.recipient))
+      ?? { id: fallback, identity: accounts[fallback]?.identity ?? '' }
     const matches = (entry: Target) => profiles.find(p => p.id === entry.id && available(project, p))
     const profile = matches(current)
     const previous = saved?.previous
@@ -38,16 +58,16 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     return { current, profile, back, changed }
   }
 
-  function track(project: string, current: Target) {
+  function track(chat: string, current: Target) {
     if (!current.identity) return
-    setRoutes(prev => prev[project] ? prev : { ...prev, [project]: { current } })
+    setRoutes(prev => prev[chat] ? prev : { ...prev, [chat]: { current } })
   }
 
-  async function choose(project: Project, profile: Profile, remember: boolean) {
+  async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean) {
     const { data, busy } = useWorkspace.getState()
     const expected = accounts[profile.id]
     if (busy || !data || !expected?.ready || !available(project, profile)) return false
-    const { current } = resolve(project, data.profiles)
+    const { current } = resolve(project, data.profiles, chat)
     useWorkspace.setState({ busy: true, error: '' })
     try {
       const [snapshot, status] = await invoke<[Snapshot, Status]>('choose_profile', {
@@ -55,8 +75,15 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
           identity: expected.identity, version: expected.version, remember },
       })
       const target = { id: profile.id, identity: status.identity }
-      setRoutes(prev => ({ ...prev, [project.id]: { current: target,
-        previous: current.id === target.id ? prev[project.id]?.previous : current } }))
+      if (chat) {
+        setRoutes(prev => ({ ...prev, [chat.id]: { current: target,
+          previous: current.id === target.id ? prev[chat.id]?.previous : current } }))
+        if (scope) {
+          try {
+            localStorage.setItem(choiceKey(scope, chat), JSON.stringify({ ...target, turns: chat.turns }))
+          } catch { /* Keep the verified selection for this session. */ }
+        }
+      }
       update(profile.id, status)
       publish(snapshot)
       return true
@@ -65,7 +92,7 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
       return false
     } finally { useWorkspace.setState({ busy: false }) }
   }
-  return { resolve, track, choose, drafts: drafts.current, refreshDrafts }
+  return { resolve, track, choose, drafts: book.entries, book }
 }
 
 export type Routing = ReturnType<typeof useRouting>

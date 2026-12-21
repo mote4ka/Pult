@@ -24,6 +24,7 @@ pub struct Progress {
     pub context_info: crate::context_log::Info,
     pub partial: String,
     pub steps: Vec<Step>,
+    pub step_offset: usize,
     pub attachments: Vec<crate::attachments::Attachment>,
     pub tokens: Option<i64>,
     pub files: Option<FileArea>,
@@ -54,6 +55,7 @@ impl Progress {
         }
         if self.steps.len() > 100 {
             self.steps.remove(0);
+            self.step_offset += 1;
         }
     }
 }

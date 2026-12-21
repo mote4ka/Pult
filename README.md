@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.19.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.20.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -31,7 +31,8 @@ Expand **Local Codex chats** in the sidebar to search this computer’s history.
 
 While a reply is in progress, you can switch projects, open Accounts, send a question in another chat or draft a follow-up. A spinner marks a running request and a dot marks a new reply. Stop each chat independently.
 
-- **Projects** group chats, notes and account access rules. New chats open in the current project. Use the pencil next to another project or folder to start a chat there. Empty chats disappear from the sidebar when you leave them. Chats with drafts stay until you quit Pult.
+- **Projects** group chats, notes and account access rules. New chats open in the current project. Use the pencil next to another project or folder to start a chat there. Empty chats disappear from the sidebar when you leave them. Chats with drafts stay in the list.
+- **Drafts** in projects and local Codex chats are saved on this device without encryption by default. Turn saving off or clear drafts under **Settings → General → Privacy**. Drafts are excluded from backups. Reattach files and review shared context again after restarting. Open **Drafts** in the sidebar to return to a conversation, copy text or remove attachments. New project messages keep follow-ups between groups of steps after a restart.
 - **Right-click** a chat, project, folder or account for its actions. Copy a message, code block or selection. In the message field you can cut, copy, paste and select all.
 - **Delete** a chat or project from its menu. After confirmation Pult removes the local history, including archived chats in a deleted project. Local files and accounts are preserved. Archive a chat to hide it temporarily.
 - **Chat folders** are created with the folder-plus icon next to a project. Use **… → Move** to choose an existing folder or create one. Deleting a folder keeps its chats in the project.
@@ -40,8 +41,8 @@ While a reply is in progress, you can switch projects, open Accounts, send a que
 - **Model and reasoning effort** are saved per chat. A new chat inherits the last manual choice. Opening an older chat preserves that default. Codex CLI supplies the available options.
 - **Replies** stream into the chat with LaTeX formulas, tables, task lists and code blocks. Copy the full reply or a single block.
 - **Attachments** can be pasted into the message field with Ctrl+V or ⌘V, dropped onto the chat or selected with the paperclip. Preview or remove files before sending. Each message accepts up to six images, UTF-8 files, PDFs with selectable text or DOCX documents. Pult extracts document text locally and sends it and the images to the selected account. Attaching a file gives no access to its folder.
-- **Long replies** can run past ten minutes. Pult stops waiting after ten minutes without activity on the current turn. Use **+** to review the interrupted question and any partial reply before continuing.
-- **Follow-ups** go to the running turn. Project chats support files and local Codex chats accept text. If Codex does not confirm delivery, check the chat before resending the draft.
+- **Long replies** can run past ten minutes. Pult stops waiting after ten minutes without activity on the current turn. Click **Review interrupted request** below the last incomplete reply. Check the recipient, question and partial answer, then send your next message manually.
+- **Follow-ups** go to the running turn. Project chats support files and local Codex chats accept text. New actions appear below your follow-up in the live feed. If Codex does not confirm delivery, check the chat before resending the draft.
 - **Image viewer** supports zoom and pan. The local database and backups can contain a JPEG preview up to 512 KiB per image. Earlier attachments open at thumbnail resolution.
 - **Accounts** shows model availability, quota charts for 24 hours or seven days, and eligible alternatives. You confirm each account switch.
 - **Progress** shows live Codex updates. Expand an operation to check its status, files and timing when available. Expand **Steps** after completion. The duration and token count, when available, appear beside the model. The total includes input context.
@@ -71,7 +72,7 @@ Suppose you've discussed a range of names and want the second account to see onl
 3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. The attachment limit is 24,000 characters.
 4. Choose **Switch with context**. The conversation shows the account change. Click **Shared context** to review or edit the attachment. It goes to the recipient with your next message.
 
-Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Drafts are separate for each chat and account and last until you quit the app.
+Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Pult shows a saved draft only in its original chat with the same profile and sign-in.
 
 To switch accounts in a local Codex chat, load the earlier messages you need and choose **Continue in Pult**. Pick a project and recipient. Review the text in a new chat before sending your next question. The original thread and its files stay in Codex.
 

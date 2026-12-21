@@ -5,7 +5,7 @@ export type Upload =
   | { kind: 'document', name: string, text: string }
   | { kind: 'image', name: string, data: string, thumbnail: string, large?: string }
 export type FilePreview = { name: string, thumbnail?: string, key?: string, data?: string }
-export type Draft = { text: string, files: Upload[], preparing?: boolean, issue?: string }
+export type Draft = { text: string, files: Upload[], preparing?: boolean, issue?: string, restored?: boolean }
 
 export const blankDraft: Draft = { text: '', files: [] }
 export const hasDraft = (draft: Draft) => !!(draft.text.trim() || draft.files.length || draft.preparing)

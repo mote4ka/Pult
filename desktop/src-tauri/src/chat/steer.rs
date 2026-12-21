@@ -24,6 +24,8 @@ pub(crate) struct Message {
     profile: String,
     identity: String,
     text: String,
+    #[serde(default, rename = "afterStep")]
+    after_step: u32,
     #[serde(default)]
     attachments: Vec<Attachment>,
 }
@@ -100,6 +102,7 @@ impl FollowUp {
             identity: "login".into(),
             operation: "test".into(),
             text: "Please reply only with PULT_OK.".into(),
+            after_step: 0,
             attachments: vec![],
         };
         (
@@ -178,6 +181,12 @@ fn append(store: &Store, id: i64, message: &Message) -> Result<()> {
             params![id, Value::Array(files).to_string()],
         )?;
     }
+    crate::context_log::FollowUp {
+        after: message.after_step,
+        length: message.text.encode_utf16().count(),
+        files: message.attachments.len(),
+    }
+    .record(&tx, id)?;
     tx.commit()?;
     Ok(())
 }
@@ -255,6 +264,7 @@ mod tests {
             operation: request.operation.clone(),
             identity: request.identity.clone(),
             text: "new detail".into(),
+            after_step: 2,
             attachments: vec![Attachment::Document {
                 name: "notes.txt".into(),
                 text: "private body".into(),
@@ -288,9 +298,26 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].text, "hello\n\nnew detail");
         assert_eq!(history[0].attachments.len(), 1);
+        let marks = &history[0].timeline.as_ref().unwrap().follow_ups;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].after, 2);
+        assert_eq!(marks[0].length, 10);
+        assert_eq!(marks[0].files, 1);
         assert!(!serde_json::json!(history)
             .to_string()
             .contains("private body"));
+        let progress = crate::providers::Progress {
+            step_offset: 1,
+            steps: vec![crate::providers::Step::Note("Before".into())],
+            ..Default::default()
+        };
+        db.complete(id, &Err(super::super::STOP), &progress, 200)
+            .unwrap();
+        let turn = db.history(&request.chat).unwrap().remove(0);
+        let timeline = turn.timeline.unwrap();
+        assert_eq!(timeline.step_offset, 1);
+        assert_eq!(timeline.follow_ups[0].after, 2);
+        assert!(db.workspace().unwrap().chats[0].interrupted);
         runtime.cancel(&request.operation).unwrap();
         assert!(runtime.destination(&message()).is_err());
     }
