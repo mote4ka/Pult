@@ -85,6 +85,12 @@ pub struct Turn {
     pub steps: Vec<crate::providers::Step>,
     pub attachments: Vec<crate::attachments::Preview>,
     pub cursor: Option<String>,
+    #[serde(
+        rename = "contextInfo",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub context_info: Option<crate::context_log::Info>,
     pub id: i64,
     pub profile: String,
     pub text: String,

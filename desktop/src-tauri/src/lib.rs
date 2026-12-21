@@ -1,6 +1,7 @@
 mod attachments;
 mod chat;
 mod context;
+mod context_log;
 mod domain;
 mod files;
 mod language;

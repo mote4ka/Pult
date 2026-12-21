@@ -152,6 +152,7 @@ async fn two_profile_handoff() {
                             version: r.version.clone(),
                             fresh: false,
                             context: r.context.clone(),
+                            shared: vec![],
                             revision,
                             stamp: None,
                         },

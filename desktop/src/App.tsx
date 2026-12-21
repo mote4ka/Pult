@@ -93,7 +93,7 @@ function Workspace() {
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
   const [preferences, showPreferences] = useState(false)
-  const [review, setReview] = useState<{ chat: string, id: string }>()
+  const [review, setReview] = useState<{ chat: string, id: string, transfer?: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
   const { accounts, now, update, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
@@ -206,6 +206,16 @@ function Workspace() {
     clearError()
     setReview(p && chat ? { chat: chat.id, id: p.id } : undefined)
   }
+  async function prepareLocalTransfer(project: string, profile: string, text: string) {
+    if (!text || !await save({ type: 'createChat', project })) return false
+    const next = useWorkspace.getState()
+    const created = next.data?.chats.find(c => c.id === next.chatId && c.project === project)
+    if (!created || created.turns || created.archived || source?.chats.some(c => c.id === created.id)) return false
+    showSearch(false)
+    setPool(false)
+    setReview({ chat: created.id, id: profile, transfer: text })
+    return true
+  }
   if (!data || !project) return <div className="empty h-screen">
     <img src={mark} width={44} alt="" /><h2>Pult</h2>
     <p>{error || tr("Opening projects…")}</p>
@@ -273,7 +283,8 @@ function Workspace() {
       </header>
       {reminder}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
-      {local ? <LocalChat key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes} />
+      {local ? <LocalChat key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
+        transfer={{ data, accounts, project: project.id, prepare: prepareLocalTransfer }} />
       : pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
         allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}
         choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
@@ -313,7 +324,7 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} transfer={review?.chat === chat.id ? review.transfer : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={Array.from(routing.drafts.values()).some(hasDraft)} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}

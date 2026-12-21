@@ -59,6 +59,7 @@ export interface ToolAction {
 }
 export type Step = string | ToolAction
 export interface Turn {
+  contextInfo?: import('../state/contextBudget').ContextInfo | null
   elapsed?: number | null
   tokens?: number | null
   attachments?: FilePreview[]

@@ -310,6 +310,10 @@ aside :is(button, input):focus-visible { outline-offset: -2px; }
 .account-change { margin: 20px 0 5px; display: flex; align-items: center; gap: 8px; color: var(--quiet); font-size: 13px; font-weight: 450; overflow-wrap: anywhere; }
 .account-change::before, .account-change::after { content: ''; height: 1px; min-width: 10px; background: var(--edge); flex: 1; }
 .account-change svg { width: 15px; height: 15px; }
+.window-meter { display: inline-flex; gap: 5px; align-items: center; padding-inline: 5px; font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.window-meter[data-high=true] { color: var(--warning); }
+.window-meter svg { width: 16px; height: 16px; stroke-width: 2; }
+@media (max-width: 930px) { .window-meter > span { display: none; } }
 .editor-actions { display: flex; align-items: center; gap: 5px; }
 .editor-actions .attach { position: relative; color: var(--ink); }
 .attach svg { width: 21px; height: 21px; }

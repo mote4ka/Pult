@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.17.0 · 测试版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.18.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -68,6 +68,10 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 4. 点击 **携带上下文切换**。聊天中会显示账号切换记录。点击 **已分享的上下文** 可检查或编辑附件。附件会随下一条消息一起发送。
 
 每个账号在每个聊天中都有独立的会话。点击 **返回** 可继续使用上一个账号的会话。随时点击输入框旁的 **+** 即可选择上下文。草稿按聊天和账号分别保存，直到退出应用。
+
+若要在本地 Codex 聊天中换用其他账号，请先加载需要的历史消息，然后点击 **在 Pult 中继续**。选择项目和接收账号，在新聊天中检查已加载的文本，再发送下一个问题。原会话及其文件保留在 Codex 中。
+
+较长的对话会在本地缩短。预览会显示预计输入词元数，以及缩短或略过的问答数量。收到回复后，Pult 会标记已向该会话完整分享的问答和节选。手动修改后的内容不会被标记。若 Codex 提供上下文窗口大小，模型旁的指示器会显示上次请求使用的比例。
 
 ## 项目上下文
 

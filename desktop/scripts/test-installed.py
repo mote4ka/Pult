@@ -11,8 +11,9 @@ def verify(database, existing):
     if not database.is_file():
         return False
     with sqlite3.connect(database, timeout=1) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != 7:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 8:
             return False
+        assert db.execute("SELECT COUNT(*) FROM turn_context_info").fetchone() == (0,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert db.execute("SELECT id FROM chats").fetchone() == ("first",)

@@ -32,6 +32,7 @@ const TABLES: &[&str] = &[
     "chat_locations",
     "turn_details",
     "turn_attachments",
+    "turn_context_info",
 ];
 
 #[derive(Serialize)]
@@ -74,7 +75,7 @@ fn verify(db: &Connection, schema: &str) -> Result<()> {
         r.get(0)
     })?;
     let version: i64 = db.query_row(&format!("PRAGMA {schema}.user_version"), [], |r| r.get(0))?;
-    if version != 7
+    if version != 8
         || check != "ok"
         || db
             .prepare(&format!("PRAGMA {schema}.foreign_key_check"))?
@@ -238,6 +239,13 @@ impl Store {
                     .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
             )?;
         }
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 7 {
+            db.execute_batch(
+                &include_str!("../migrations/008_context_info.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -295,7 +303,7 @@ fn restores_v5_without_modifying_the_saved_copy() {
     };
     let db = store.open().unwrap();
     db.execute_batch(
-        "DROP TABLE chat_locations; DROP TABLE chat_folders;
+        "DROP TABLE turn_context_info; DROP TABLE chat_locations; DROP TABLE chat_folders;
         DROP TABLE turn_attachments; DROP TABLE project_files; DROP TABLE turn_details; PRAGMA user_version=5;",
     )
     .unwrap();
@@ -318,5 +326,5 @@ fn restores_v5_without_modifying_the_saved_copy() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
 }

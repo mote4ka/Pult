@@ -491,6 +491,7 @@ pub(super) async fn chat(
         }
         match msg["method"].as_str().unwrap_or_default() {
             "thread/tokenUsage/updated" if !turn.is_null() && p["turnId"] == turn => {
+                progress.context_info.observe(&p["tokenUsage"]);
                 if let Some(tokens) = usage.observe(&p["tokenUsage"]) {
                     emit(progress, Event::Tokens(tokens))?;
                 }

@@ -375,6 +375,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
+                progress.context_info.record(&tx, id, session)?;
                 tx.execute("INSERT INTO chat_sessions SELECT chat,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
                 ("done", answer.as_str(), "")
             }
@@ -712,6 +713,9 @@ pub async fn send_message(
         ..Default::default()
     };
     let id = state.begin(&request)?;
+    if let Some(review) = request.review {
+        progress.context_info.shared = review.shared;
+    }
     progress.attachments = std::mem::take(&mut request.attachments);
     let outcome = tokio::select! {
         biased;
@@ -767,6 +771,7 @@ mod tests {
                 version: r.version.clone(),
                 fresh: r.fresh,
                 context: r.context.clone(),
+                shared: vec![],
                 revision: 0,
                 stamp: None,
             };

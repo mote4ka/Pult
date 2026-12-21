@@ -382,7 +382,7 @@ impl Store {
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2..=7 => (),
+            2..=8 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Pult.",
@@ -403,6 +403,9 @@ impl Store {
         }
         if version < 7 {
             tx.execute_batch(include_str!("../migrations/007_attachments.sql"))?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("../migrations/008_context_info.sql"))?;
         }
         tx.commit()?;
         Ok(db)
@@ -501,6 +504,7 @@ impl Store {
 
     pub fn history(&self, chat: &str) -> Result<Vec<Turn>> {
         let db = self.open()?;
+        let mut context_info = crate::context_log::active(&db, chat)?;
         let turns = db
             .prepare(
                 "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
@@ -516,6 +520,7 @@ impl Store {
                     steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     attachments:r.get::<_,Option<String>>("previews")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     cursor: r.get("cursor")?,
+                    context_info: context_info.remove(&r.get::<_, i64>("id")?),
                     id: r.get("id")?,
                     profile: r.get("profile")?,
                     text: r.get("text")?,

@@ -5,19 +5,22 @@ import { describe, lastSeen } from '../ipc/workspace'
 import { ArrowRight, GitBranch, X } from 'lucide-react'
 import type { Conversation, Profile, Project, Revision, Turn } from '../ipc/workspace'
 import { useWorkspace } from '../state/workspace'
+import { estimateSharedTokens, MAX_SHARED_CHARS, planContext, sharedSources, type Exchange, type SharedSource } from '../state/contextBudget'
 import { Usage } from './Usage'
 import type { Status } from './Usage'
 
 type Props = {
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
-  accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number) => Promise<void>,
+  initialSources?: SharedSource[],
+  localText?: string,
+  accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) => Promise<void>,
 }
 
-const pair = (row: Turn) => tr("You: {0}\nReply: {1}", row.text, row.answer)
-const max = 24000
+export const pair = (row: Exchange) => tr("You: {0}\nReply: {1}", row.text, row.answer)
+const max = MAX_SHARED_CHARS
 
-export function Handoff({ chat, initial, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+export function Handoff({ chat, initial, initialSources, localText, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
@@ -47,29 +50,29 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   }, [project.id, project.folder, allowed, verify])
   async function confirm(text: string) {
     setConfirming(true)
-    try { await accept(text, fresh, pin, git?.stamp ?? null, revision) }
+    // Custom edits cannot be attributed to whole messages with certainty.
+    const sources = !text ? [] : edited === null ? plan.sources : edited === initial ? initialSources ?? [] : []
+    try { await accept(text, fresh, pin, git?.stamp ?? null, revision, sources) }
     finally { setConfirming(false) }
   }
   const completed = useMemo(() => rows.filter(t => t.state === 'done'), [rows])
   function recent(fresh: boolean) {
-    const ids = new Set<number>()
-    let size = 0
-    for (const t of completed.slice().reverse()) {
-      if (!fresh && t.id <= seen) break
-      size += pair(t).length + (ids.size ? 2 : 0)
-      if (size > max) break
-      ids.add(t.id)
-    }
-    return ids
+    // An intentionally skipped old message stays opt-in, even on a later transfer.
+    return new Set(completed.filter(t => fresh || t.id > seen).map(t => t.id))
   }
   const [fresh, setFresh] = useState(startFresh)
   const [selected, select] = useState(() => recent(startFresh))
   const [note, setNote] = useState(false)
+  const [includeLocal, setLocal] = useState(!!localText)
   const [pin, setPin] = useState(false)
   const [edited, edit] = useState<string | null>(initial || null)
-  const selectedText = useMemo(() => completed.filter(t => selected.has(t.id)).map(pair).join('\n\n'), [completed, selected])
-  const preview = !allowed ? '' : edited ?? [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', selectedText]
-    .filter(Boolean).join('\n\n')
+  const [shorten, setShorten] = useState(true)
+  const sent = useMemo(() => sharedSources(completed.find(t => t.id === seen)?.contextInfo?.shared), [completed, seen])
+  const prefix = [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', includeLocal ? localText : ''].filter(Boolean).join('\n\n')
+  const plan = useMemo(() => planContext(completed.filter(t => selected.has(t.id)), pair,
+    max - prefix.length - (prefix ? 2 : 0), shorten), [completed, selected, prefix, shorten])
+  const preview = !allowed ? '' : edited ?? [prefix, plan.text].filter(Boolean).join('\n\n')
+  const tokens = useMemo(() => estimateSharedTokens(preview), [preview])
   const over = preview.length > max
   useEffect(() => {
     const dialog = box.current!
@@ -99,12 +102,15 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
           : <span className={problem ? 'warning' : ''}>{problem || tr("Checking working tree…")}</span>}
         {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
-      {(project.note || task || git || completed.length > 0) && <>
+      {(localText || project.note || task || git || completed.length > 0) && <>
         <div className="flex items-center justify-between">
           <strong>{tr("What to share")}</strong>
-          <button className="plain" onClick={() => { select(new Set()); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
+          <button className="plain" onClick={() => { select(new Set()); setNote(false); setLocal(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
+          {localText && <label className="check">
+            <input type="checkbox" checked={includeLocal} onChange={e => { setLocal(e.target.checked); edit(null) }} />{tr('Loaded Codex messages')}
+          </label>}
           {project.note && <label className="check">
             <input type="checkbox" checked={note} onChange={e => { setNote(e.target.checked); edit(null) }} />{tr("Project note")}
           </label>}
@@ -120,14 +126,21 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
               select(next)
               edit(null)
             }} />
-            <span className="truncate">{t.text}</span>{t.id > seen && <small>{tr("New")}</small>}
+            <span className="truncate">{t.text}</span>
+            {fresh || t.id > seen ? <small>{tr("New")}</small> :
+              sent.has(t.id) && <small>{sent.get(t.id) ? tr('Shared excerpt') : tr('Shared in full')}</small>}
           </label>)}
         </div>
       </>}
+      {edited === null && selected.size > 0 && (!!plan.shortened || !!plan.omitted || over) && <>
+        <label className="check"><input type="checkbox" checked={shorten} onChange={e => setShorten(e.target.checked)} />
+          {tr('Shorten older exchanges to fit')}</label>
+        {shorten && <small role="status">{tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)}</small>}
+      </>}
       <textarea aria-label={tr("Context preview")} rows={4} value={preview}
         placeholder={tr("Add context or leave this blank")} onChange={e => edit(e.target.value)} />
-      <small className={over ? 'warning' : ''}>{preview.length} / {max} {tr("· Text will only be sent with your next message.")}</small>
-      {edited !== null && !!(project.note || task || git || completed.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
+      <small className={over ? 'warning' : ''}>{preview.length} / {max} {tokens > 0 && tr('· ≈ {0} input tokens', tokens)} {tr("· Text will only be sent with your next message.")}</small>
+      {edited !== null && !!(localText || project.note || task || git || completed.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
       </>}
     </fieldset>
     {error && <p role="alert" className="warning">{error}</p>}

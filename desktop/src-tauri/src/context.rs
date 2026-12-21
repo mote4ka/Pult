@@ -24,6 +24,8 @@ pub struct Review {
     pub version: String,
     pub fresh: bool,
     pub context: String,
+    #[serde(default)]
+    pub shared: Vec<crate::context_log::Source>,
     pub revision: i64,
     pub stamp: Option<String>,
 }
@@ -60,7 +62,24 @@ impl Approvals {
         {
             return Err(REVIEW);
         }
-        review.check(&db.open()?)?;
+        let connection = db.open()?;
+        review.check(&connection)?;
+        // Bind the receipt to this one-time approval. Source IDs describe
+        // reviewed text only and never fetch additional content for the model.
+        if !review.shared.is_empty() {
+            let mut query = connection.prepare(
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND chat=?2 AND state='done')",
+            )?;
+            let mut previous = 0;
+            for source in &review.shared {
+                if source.id <= previous
+                    || !query.query_row(params![source.id, review.chat], |r| r.get::<_, bool>(0))?
+                {
+                    return Err(REVIEW);
+                }
+                previous = source.id;
+            }
+        }
         if let Some(stamp) = &review.stamp {
             db.verify_repository(&review.project, stamp)?;
         }
@@ -123,9 +142,16 @@ mod tests {
             version: "1".into(),
             fresh: false,
             context: "confirmed".into(),
+            shared: vec![],
             revision: 0,
             stamp: None,
         };
+        let mut invalid = review();
+        invalid.shared.push(crate::context_log::Source {
+            id: 99,
+            shortened: false,
+        });
+        assert!(tokens.issue(&db, invalid).is_err());
         let first = tokens.issue(&db, review()).unwrap();
         assert!(tokens.take("other", &first).is_err());
         let approved = tokens.take("first", &first).unwrap();

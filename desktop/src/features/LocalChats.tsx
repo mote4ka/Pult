@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowUp, ChevronDown, ChevronRight, Image, RefreshCw, Search, Square } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { locale, statusText, tr } from '../i18n'
 import { describe } from '../ipc/workspace'
 import { transmit, useStreams } from '../state/streams'
@@ -8,6 +8,7 @@ import type { Themes } from '../state/themes'
 import { Activity } from './Activity'
 import { Glass } from './Glass'
 import { Answer } from './Message'
+import { LocalTransfer, type Transfer } from './LocalTransfer'
 import { generation, ModelPicker } from './ModelPicker'
 import { recipient, type Status } from './Usage'
 import './local-chats.css'
@@ -135,7 +136,8 @@ export function LocalSection({ library, select }: { library: LocalLibrary, selec
   </div>
 }
 
-export function LocalChat({ thread, library, account, refresh, themes }: {
+export function LocalChat({ thread, library, account, refresh, themes, transfer }: {
+  transfer: Transfer,
   thread: Selected, library: LocalLibrary, account?: Status, refresh: (id: string) => void, themes: Themes,
 }) {
   const id = keyOf(thread.id)
@@ -143,6 +145,7 @@ export function LocalChat({ thread, library, account, refresh, themes }: {
     invoke<Page<Message>>('read_codex_thread', { threadId: thread.id, cursor }), [thread.id])
   const { pages, status, next, more } = usePages(load)
   const head = pages[0]?.head
+  const loaded = useMemo(() => pages.slice().reverse().flatMap(page => page.data), [pages])
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
   const scroll = useRef<HTMLDivElement>(null)
@@ -212,6 +215,7 @@ export function LocalChat({ thread, library, account, refresh, themes }: {
       <span className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>
         {thread.archived ? tr('Read only') : account?.identity ? recipient(account) : tr('Enable the default Codex profile and sign in to reply.')}
       </span>
+      <LocalTransfer transfer={transfer} loaded={loaded} hasOlder={!!next} disabled={!!job || status !== 'ready'} />
     </div>
     <div className="archive local-scroll" tabIndex={0} ref={scroll} aria-busy={status === 'loading'} onScroll={event => {
       const node = event.currentTarget

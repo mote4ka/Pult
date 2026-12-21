@@ -16,16 +16,19 @@ import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
 import { Handoff } from './Handoff'
+import type { SharedSource } from '../state/contextBudget'
+import { WindowMeter } from './WindowMeter'
 import { Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
+  transfer?: string,
   openImport: (() => void) | undefined,
 }
 
-const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null }
+const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[] }
 
 function AccountChange({ from, to }: { from: string, to: string }) {
   return <div className="account-change" role="note"><UserRoundCheck />
@@ -33,7 +36,7 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ theme, glass, effect, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ theme, glass, effect, target, review, transfer, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles)
@@ -53,6 +56,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
   const models = account?.models ?? []
   const selection = generation(chat, models)
   const seen = lastSeen(rows, current.id, current.identity)
+  const lastReply = seen ? rows.find(t => t.id === seen) : undefined
   const key = draftKey(chat.id, current.id, current.identity)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
@@ -139,7 +143,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
     }
   }, [])
 
-  async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number) {
+  async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) {
     if (!target || !targetStatus) return
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
@@ -155,14 +159,14 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       try {
         approval = await invoke<string>('approve_context', { review: {
           project: project.id, chat: chat.id, profile: target.id, version: targetStatus.version,
-          identity: targetStatus.identity, context, fresh: startFresh, stamp, revision,
+          identity: targetStatus.identity, context, shared: sources, fresh: startFresh, stamp, revision,
         } })
       } catch (e) {
         useWorkspace.setState({ error: describe(e) })
         return
       }
     }
-    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval })
+    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources })
     setError('')
     review()
   }
@@ -257,7 +261,7 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
           <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{tr("Shared context")}</button>
-          <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
+          <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
         {attachEnabled && <>
           <Files items={files} disabled={preparing} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
@@ -290,7 +294,8 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
           <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing} />
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
-            onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}
+            onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
+          {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           <ModelPicker chat={chat} models={models} disabled={active} />
           {active ? <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button> :
@@ -299,7 +304,8 @@ export function Chat({ theme, glass, effect, target, review, chat, project, prof
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
+      initialSources={target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}
   </div>

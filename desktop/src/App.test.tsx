@@ -82,6 +82,54 @@ describe('Workspace', () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
   })
 
+  it('reviews a text-only local handoff in a new project chat and sends only on explicit submit', async () => {
+    let state = seed()
+    state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+    state.projects[0]!.blocked = ['a']
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: id + '-login', user: id, space: '', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'list_codex_threads') return { data: [{ id: 'native', title: 'Local note', folder: 'Demo' }] }
+      if (cmd === 'read_codex_thread') return { nextCursor: 'more', data: [
+        { user: true, text: 'Original', images: 1 }, { user: false, text: 'Local answer' },
+      ] }
+      if (cmd === 'apply_change') {
+        state = { ...state, revision: 4, chats: [...state.chats, { ...state.chats[0]!, id: 'copy' }] }
+        return state
+      }
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+      if (cmd === 'approve_context') return 'grant'
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await screen.findByText('Local answer')
+    fireEvent.click(screen.getByText('Продолжить в Pult'))
+    expect(await screen.findByText(/Ранние сообщения не загружены/)).toBeTruthy()
+    const target = screen.getByLabelText('Получатель') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(target.options, o => o.value)).toEqual(['', 'b']))
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.click(screen.getByText('Создать чат и проверить текст'))
+    const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+    expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
+    fireEvent.change(preview, { target: { value: 'Edited excerpt' } })
+    fireEvent.click(screen.getByText('Перейти с контекстом'))
+    await screen.findByText('Переданный контекст')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+    fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Continue' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
+      request: expect.objectContaining({ chat: 'copy', project: 'atlas', identity: 'b-login', context: 'Edited excerpt', approval: 'grant' }),
+    })))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_codex_thread')).toBe(false)
+  })
+
   it('resumes the selected local thread with its last turn and native identity, never a project', async () => {
     const state = seed()
     state.profiles.push({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
@@ -500,6 +548,48 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   await user.keyboard('{Escape}')
   await screen.findByRole('button', { name: 'Отправить' })
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
+})
+
+it('shows only this login’s receipts and approves source IDs for unedited excerpts only', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 4
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: args.profile, user: args.profile, space: '', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [
+      { id: 1, profile: 'b', text: 'initial', answer: 'one', state: 'done' },
+      { id: 2, profile: 'a', cursor: 'other', text: 'prior login', answer: 'two', state: 'done',
+        contextInfo: { shared: [{ id: 1, shortened: false }], window: [85, 100] } },
+      { id: 3, profile: 'a', cursor: 'a', text: 'own', answer: 'three', state: 'done',
+        contextInfo: { shared: [{ id: 1, shortened: true }], window: [124, 500] } },
+      { id: 4, profile: 'b', text: 'recent', answer: 'x'.repeat(25000), state: 'done' },
+    ]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  expect((await screen.findByRole('meter')).getAttribute('aria-valuenow')).toBe('25')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  await screen.findByText('Передан фрагмент')
+  expect(screen.queryByText('Передано полностью')).toBeNull()
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toContain('[…]')
+  expect(preview.value).not.toContain('initial')
+  expect(preview.value.length).toBeLessThanOrEqual(24000)
+  const toggle = screen.getByLabelText('Сокращать ранние сообщения, чтобы уложиться в лимит')
+  fireEvent.click(toggle)
+  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByText('Применить'))
+  fireEvent.click(await screen.findByText('Переданный контекст'))
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ shared: [{ id: 4, shortened: true }] }) })
+  fireEvent.change(screen.getByLabelText('Предпросмотр контекста'), { target: { value: 'edited' } })
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ context: 'edited', shared: [] }) })
 })
 
 it('restores scoped drafts and only proposes completed turns newer than the target cursor', async () => {

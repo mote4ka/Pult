@@ -20,6 +20,7 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Progress {
+    pub context_info: crate::context_log::Info,
     pub partial: String,
     pub steps: Vec<Step>,
     pub attachments: Vec<crate::attachments::Attachment>,
