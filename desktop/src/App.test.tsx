@@ -41,6 +41,41 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('opens Codex Web in place without CLI, hides it for dialogs and returns to the same chat', async () => {
+    const user = userEvent.setup()
+    vi.mocked(isTauri).mockReturnValue(true)
+    const state = seed()
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return { missingCli: true, ready: false, models: [], identity: '', windows: [] }
+    }) as typeof invoke)
+    const rect = new DOMRect(250, 50, 950, 730)
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    const calls = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'codex_web').map(([, args]) => args)
+    try {
+      render(<App />)
+      await user.click(await screen.findByRole('button', { name: 'Codex Web' }))
+      await waitFor(() => expect(calls().at(-1)).toMatchObject({
+        action: 'layout', bounds: { x: 250, y: 50, width: 950, height: 730 },
+      }))
+      await user.click(screen.getByLabelText('Обновить страницу'))
+      await waitFor(() => expect(calls().at(-1)).toMatchObject({ action: 'reload' }))
+      await user.click(screen.getByLabelText('Настройки'))
+      await waitFor(() => expect(calls().at(-1)).toMatchObject({ bounds: null }))
+      await user.click(screen.getByLabelText('Закрыть'))
+      await waitFor(() => expect(calls().at(-1)).toMatchObject({ bounds: { width: 950 } }))
+      await user.click(screen.getByRole('button', { name: 'Чат' }))
+      await waitFor(() => expect(calls().at(-1)).toMatchObject({ bounds: null }))
+      expect(screen.getByLabelText('Сообщение')).toBeDefined()
+      expect(invoke).not.toHaveBeenCalledWith('login_profile', expect.anything())
+      expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
+    } finally {
+      bounds.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([false, true])('retains a fresh session and files after rejection, with follow-up %s', async followup => {
     const user = userEvent.setup()
     const state = seed()

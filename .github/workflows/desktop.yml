@@ -81,6 +81,9 @@ jobs:
       - run: cargo +stable fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo +stable clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Verify Codex Web in the main window without signing in
+        if: github.event_name == 'workflow_dispatch' && inputs.build == 'Test all platforms'
+        run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example inline_web
       - name: Build Windows executable and per-user installer
         if: runner.os == 'Windows'
         run: |
@@ -181,6 +184,11 @@ jobs:
           else
             npm run build:rpm
           fi
+      - name: Prepare the Fedora inline WebView check
+        if: github.event_name == 'workflow_dispatch' && inputs.build == 'Test all platforms'
+        run: |
+          cargo +stable build --locked --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --example inline_web
+          cp src-tauri/target/release/examples/inline_web scripts/inline-web-probe
       - name: Inspect RPM and checksum
         run: |
           cd src-tauri/target/release/bundle/rpm

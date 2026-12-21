@@ -11,6 +11,7 @@ import { Sidebar, titleOf } from './features/Sidebar'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
+import { CodexWeb } from './features/CodexWeb'
 import { Chat } from './features/Chat'
 import { Setup, useCliInstall, useLogin } from './features/Setup'
 import { QuotaHistory, Usage, useAccounts } from './features/Usage'
@@ -106,18 +107,26 @@ function Workspace() {
     }
   }, [source, routing.drafts])
   const [dialog, openDialog] = useState<Dialog | null>(null)
-  const [pool, showPool] = useState(false)
+  const [page, setPage] = useState<'chat' | 'pool' | 'web'>('chat')
+  const pool = page === 'pool'
+  const web = page === 'web'
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
   function setPool(value: boolean) {
     setSetupId(null)
-    showPool(value)
+    setPage(value ? 'pool' : 'chat')
+  }
+  function showWeb() {
+    clearError()
+    setSetupId(null)
+    setReview(undefined)
+    setPage('web')
   }
   function guide(id: string) {
     clearError()
     showSearch(false)
     setSetupId(id)
-    showPool(true)
+    setPage('pool')
   }
   const [collapsed, collapse] = useState(false)
   const [searching, showSearch] = useState(false)
@@ -232,9 +241,10 @@ function Workspace() {
   }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
-    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, web, showWeb, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
+    {web ? <CodexWeb collapsed={collapsed} expand={() => collapse(false)} back={() => setPool(false)} /> :
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
@@ -297,7 +307,7 @@ function Workspace() {
         <Repository project={project} />
       </> : chat ? <Chat theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
-    </main>
+    </main>}
     {preferences && <Preferences updates={updates} signingIn={!!login.pending} themes={themes} drafts={Array.from(routing.drafts.values()).some(hasDraft)} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
   </div>

@@ -1,5 +1,6 @@
 mod attachments;
 mod chat;
+mod codex_web;
 mod context;
 mod domain;
 mod files;
@@ -109,9 +110,44 @@ fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
 }
 
 pub fn run() {
+    let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
+        workspace,
+        codex_web::codex_web,
+        list_backups,
+        updates::check_update,
+        updates::install_update,
+        theme::export_theme,
+        backup_workspace,
+        restore_workspace,
+        tray::connect_tray,
+        language::configure_language,
+        link_repository,
+        files::link_files,
+        files::pick_project_folder,
+        repository_status,
+        approve_context,
+        apply_change,
+        history,
+        inspect_profile,
+        providers::installer::install_codex_cli,
+        login_profile,
+        choose_profile,
+        send_message,
+        cancel_turn
+    ]);
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
+        .on_page_load(|view, page| {
+            // A workspace reload discards the React tab and its IPC channel.
+            if view.label() == "main"
+                && matches!(page.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                if let Some(child) = view.get_webview("codex-web") {
+                    let _ = child.close();
+                }
+            }
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<updates::Updates>().installing() {
@@ -137,30 +173,10 @@ pub fn run() {
             app.manage(tray::Tray::new(available));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            workspace,
-            list_backups,
-            updates::check_update,
-            updates::install_update,
-            theme::export_theme,
-            backup_workspace,
-            restore_workspace,
-            tray::connect_tray,
-            language::configure_language,
-            link_repository,
-            files::link_files,
-            files::pick_project_folder,
-            repository_status,
-            approve_context,
-            apply_change,
-            history,
-            inspect_profile,
-            providers::installer::install_codex_cli,
-            login_profile,
-            choose_profile,
-            send_message,
-            cancel_turn
-        ])
+        .invoke_handler(move |invoke| {
+            // A child shares the native window label, never the local webview label.
+            invoke.message.webview_ref().label() == "main" && commands(invoke)
+        })
         .run(tauri::generate_context!())
         .expect("Pult failed to start");
 }

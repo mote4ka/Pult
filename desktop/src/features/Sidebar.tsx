@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
-  Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
+  Folder, FolderOpen, FolderPlus, Globe, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
 import type { Accounts } from './Usage'
@@ -15,14 +15,14 @@ import type { Dialog } from './Dialogs'
 type Props = {
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
   drafts: Map<string, Draft>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
-  searching: boolean, showSearch: (value: boolean) => void,
+  web: boolean, showWeb: () => void, searching: boolean, showSearch: (value: boolean) => void,
   collapse: () => void, open: (dialog: Dialog) => void,
   showPool: () => void, showChat: () => void, create: (id: string, group?: string) => void, locked: boolean,
 }
 
 export const titleOf = (chat: Conversation) => chat.title || tr("New chat")
 
-export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ accounts, preferences, pick, drafts, data, now, project, chat, pool, web, showWeb, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const menu = useMenu()
   const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
@@ -38,7 +38,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
   }, [chat?.id, chat?.group])
   const status = useStreams(s => s.status)
   const active = data.chats.filter(c => !c.archived && (
-    (!pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
+    (!pool && !web && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
   ))
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
@@ -87,7 +87,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
     showChat()
   }
   function row(c: Conversation, nested = false) {
-    const isCurrent = !pool && chat?.id === c.id &&
+    const isCurrent = !pool && !web && chat?.id === c.id &&
       (searching || (c.pinned ? !nested : nested === (expanded[c.project] ?? true)))
     const state = status[c.id]
     const hint = state === 'running' ? tr("Reply in progress") : state === 'failed' ? tr("Reply interrupted") : tr("New reply")
@@ -157,6 +157,7 @@ export function Sidebar({ accounts, preferences, pick, drafts, data, now, projec
       <button className="plain" onClick={() => { reset(); expand(prev => ({ ...prev, [project.id]: true })); create(project.id) }}>
         <SquarePen />{tr("New chat")}<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />{tr("Search chats")}<kbd>{mod} K</kbd></button>
+      <button className="plain" aria-pressed={web} onClick={() => { reset(); showWeb() }}><Globe />Codex Web</button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />{tr("Accounts")}<span className="ml-auto">{data.profiles.length}</span></button>
     </div>
     {searching && <div className="side-search">

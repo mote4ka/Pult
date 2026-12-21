@@ -1,5 +1,11 @@
 // The English source is the key. Each pair contains Russian and Simplified Chinese.
 export const messages = {
+  "Codex Web home": ["На главную Codex Web", "Codex Web 主页"],
+  "Reload page": ["Обновить страницу", "重新加载页面"],
+  "The site requested another window. Stay in this tab and choose another sign-in method.": ["Сайт запросил новое окно. Выберите способ входа в этой вкладке.", "网站请求打开新窗口。请选择可在此标签页中完成的登录方式。"],
+  "This destination is blocked.": ["Переход на этот сайт заблокирован.", "已阻止访问此网站。"],
+  "Could not open Codex Web inside Pult.": ["Не удалось открыть Codex Web внутри Pult.", "无法在 Pult 中打开 Codex Web。"],
+  "Loading Codex Web…": ["Загружаем Codex Web…", "正在加载 Codex Web…"],
   "Expires": ["Окончание", "到期"],
   "Renews": ["Продление", "续订"],
   "Unpin": ["Открепить", "取消置顶"],

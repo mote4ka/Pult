@@ -17,6 +17,9 @@ export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 sleep 2
 data=/home/tester/pult-ci
 runuser -u tester -- dbus-run-session -- python3 /checks/scripts/test-installed.py "$app" "$data"
+if [[ -x /checks/scripts/inline-web-probe ]]; then
+  runuser -u tester -- dbus-run-session -- /checks/scripts/inline-web-probe
+fi
 package=$(rpm -qp --qf '%{NAME}' ./*.rpm)
 profile=/home/tester/.local/share/app.pult.desktop/profiles/fixture
 runuser -u tester -- mkdir -p "$profile"

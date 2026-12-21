@@ -536,3 +536,9 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .prose input[type=checkbox] { margin-right: .4em; accent-color: var(--mint); }
 .prose ul ul { list-style-type: circle; }
 .prose ol ol { list-style-type: lower-alpha; }
+
+.web-page > .web-slot { flex: 1; min-height: 0; max-width: none; display: grid; place-items: center; }
+.web-page .topline { border-bottom: 1px solid var(--edge); gap: 9px; }
+.web-page .topline > svg { color: var(--mint); }
+.web-page .topline strong { white-space: nowrap; color: var(--ink); }
+.web-page > .warning { padding: 6px 0; }
