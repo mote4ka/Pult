@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react'
+import { measureDrifts } from './snowdrifts'
+import type { Point, Powder, Snowdrift } from './snowdrifts'
 
-type Point = { x: number, y: number }
 type Flake = Point & { vx: number, vy: number, depth: number, phase: number }
 const turn = Math.PI * 2
 
@@ -25,14 +26,15 @@ export function scatter(flakes: Flake[], from: Point, to: Point) {
   }
 }
 
-export function fall(f: Flake, dt: number, width: number, height: number) {
+export function fall(f: Flake, dt: number, width: number, height: number, drifts?: Snowdrift[]) {
+  const before = f.y
   const drag = Math.exp(-3.3 * dt)
   f.vx *= drag
   f.vy *= drag
   f.phase += dt * (.55 + f.depth)
   f.x += (f.vx + 5 + Math.sin(f.phase) * (7 + 11 * f.depth)) * dt
   f.y += (f.vy + 22 + 48 * f.depth) * dt
-  if (f.y > height + 8) {
+  if (f.y > height + 8 || drifts?.some(drift => drift.catchFlake(f.x, before, f.y, f.depth))) {
     f.y = -8
     f.x = Math.random() * width
     f.vx = f.vy = 0
@@ -45,10 +47,10 @@ function draw(ctx: CanvasRenderingContext2D, f: Flake) {
   ctx.globalAlpha = .26 + f.depth * .55
   ctx.beginPath()
   if (f.depth < .91) {
-    ctx.arc(f.x, f.y, .7 + f.depth * 1.65, 0, turn)
+    ctx.arc(f.x, f.y, .55 + f.depth * 1.32, 0, turn)
     ctx.fill()
   } else {
-    const radius = 3.5 + (f.depth - .91) * 28
+    const radius = 2.8 + (f.depth - .91) * 22
     for (let i = 0; i < 6; i++) {
       const angle = f.phase * .45 + turn * i / 6
       const x = Math.cos(angle) * radius, y = Math.sin(angle) * radius
@@ -62,6 +64,24 @@ function draw(ctx: CanvasRenderingContext2D, f: Flake) {
   }
 }
 
+function drawPowder(ctx: CanvasRenderingContext2D, powder: Powder[], dt: number) {
+  for (let i = powder.length - 1; i >= 0; i--) {
+    const p = powder[i]!
+    p.life -= dt
+    if (p.life <= 0) {
+      powder.splice(i, 1)
+      continue
+    }
+    p.vy += 360 * dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    ctx.globalAlpha = Math.min(.9, p.life * 2)
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, .45 + p.life, 0, turn)
+    ctx.fill()
+  }
+}
+
 export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
@@ -71,6 +91,11 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
     let width = 0, height = 0, frame = 0, last = 0
     let ratio = 0
     const flakes: Flake[] = []
+    const powder: Powder[] = []
+    const cache = new WeakMap<Element, Snowdrift>()
+    let drifts: Snowdrift[] = []
+    let dirty = true
+    const invalidate = () => { dirty = true }
     let previous: PointerEvent | undefined
 
     // Resize and paint in the same frame. Setting either canvas dimension
@@ -79,7 +104,8 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       if (width === w && height === h && ratio === scale) return
       previous = undefined
       if (width !== w || height !== h) {
-        const count = Math.min(240, Math.ceil(w * h / 7900))
+        dirty = true
+        const count = Math.min(440, Math.ceil(w * h / 5300))
         if (flakes.length > count) flakes.length = count
         // Preserve the relative positions, motion and rotation of existing snow.
         if (width && height) {
@@ -105,11 +131,17 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       ctx.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0)
       ctx.fillStyle = ctx.strokeStyle = light ? '#7394bd' : '#f0f8ff'
       ctx.lineCap = 'round'
+      ctx.lineWidth = .85
     }
     const move = (event: PointerEvent) => {
-      if (previous && previous.pointerId === event.pointerId && event.timeStamp - previous.timeStamp < 150) {
-        scatter(flakes, previous, event)
+      if (event.target instanceof Element && event.target.closest('dialog')) {
+        previous = undefined
+        return
       }
+      const start = previous && previous.pointerId === event.pointerId && event.timeStamp - previous.timeStamp < 150
+        ? previous : event
+      scatter(flakes, start, event)
+      for (const drift of drifts) drift.sweep(start, event, powder)
       previous = event
     }
     const animate = (now: number) => {
@@ -122,22 +154,38 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
         return
       }
       resize(w, h, Math.min(window.devicePixelRatio || 1, 2))
+      if (dirty) {
+        drifts = measureDrifts(canvas, cache, width, height)
+        dirty = false
+      }
       ctx.clearRect(0, 0, width, height)
+      for (const drift of drifts) drift.paint(ctx, light)
       for (const f of flakes) {
-        fall(f, dt, width, height)
+        fall(f, dt, width, height, drifts)
         draw(ctx, f)
       }
+      drawPowder(ctx, powder, dt)
       frame = requestAnimationFrame(animate)
     }
+    // Batch layout reads into a single frame when the workspace changes.
+    const changes = new MutationObserver(invalidate)
     const pause = () => {
       cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('scroll', invalidate, true)
+      changes.disconnect()
       previous = undefined
     }
     const visibility = () => {
       pause()
       if (document.hidden) return
       last = performance.now()
+      dirty = true
+      changes.observe(canvas.parentElement!, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'aria-pressed'],
+      })
+      changes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-frame', 'style'] })
+      window.addEventListener('scroll', invalidate, { capture: true, passive: true })
       window.addEventListener('pointermove', move, { capture: true, passive: true })
       frame = requestAnimationFrame(animate)
     }

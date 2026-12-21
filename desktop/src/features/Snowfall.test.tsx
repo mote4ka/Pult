@@ -1,7 +1,22 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fall, scatter, Snowfall } from './Snowfall'
+import { measureDrifts, Snowdrift, type Powder } from './snowdrifts'
 import { useThemes } from '../state/themes'
+
+class Outline {
+  heights = [0]
+  moveTo() {}
+  lineTo(x: number, y: number) { this.heights[x] = -y }
+}
+
+function canvasContext() {
+  vi.stubGlobal('Path2D', Outline)
+  return {
+    setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+    save: vi.fn(), restore: vi.fn(), scale: vi.fn(), translate: vi.fn(),
+  }
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -25,6 +40,62 @@ it('pushes flakes away from both sides of a fast swipe, then lets them drift dow
   const edge = { ...top, y: 409 }
   fall(edge, .016, 400, 400)
   expect(edge.y).toBeLessThan(0)
+})
+
+it('builds a bounded layer on downward impacts, sweeps only the touched stretch and lets it refill', () => {
+  const ctx = canvasContext()
+  vi.spyOn(Math, 'random').mockReturnValue(.4)
+  const drift = new Snowdrift(300, 5)
+  drift.place(20, 200, 300)
+  const profile = () => {
+    drift.paint(ctx as unknown as CanvasRenderingContext2D, false)
+    return (ctx.fill.mock.calls.at(-1)![0] as Outline).heights
+  }
+  const before = profile()
+  expect(drift.catchFlake(4, 192, 202, 1)).toBe(false)
+  expect(drift.catchFlake(170, 202, 192, 1)).toBe(false)
+  expect(drift.catchFlake(170, 190, 192, 1)).toBe(false)
+  const flake = { x: 170, y: 198, vx: 0, vy: 0, depth: 1, phase: 0 }
+  fall(flake, .05, 400, 400, [drift])
+  expect(flake.y).toBeLessThan(0)
+  expect(profile()[50]).toBeGreaterThan(before[50]!)
+  for (let x = 20; x < 320; x += 3) drift.catchFlake(x, 192, 202, 1)
+  const full = profile()
+  expect(Math.max(...full)).toBeLessThanOrEqual(5)
+  expect(drift.catchFlake(170, 192, 202, 1)).toBe(false)
+  const powder: Powder[] = []
+  drift.sweep({ x: 110, y: 198 }, { x: 230, y: 201 }, powder)
+  const cleared = profile()
+  expect(cleared[50]).toBe(0)
+  expect(cleared[12]).toBe(full[12])
+  expect(cleared[88]).toBe(full[88])
+  expect(powder.length).toBeGreaterThan(0)
+  expect(powder.every(p => p.vx > 0 && p.vy < 0)).toBe(true)
+  expect(drift.catchFlake(170, 198, 202, 1)).toBe(true)
+  expect(profile()[50]).toBeGreaterThan(0)
+})
+
+it('tracks a moving ledge, clips it to chat history and preserves its snow offscreen', () => {
+  const view = render(<div>
+    <canvas /><div className="archive"><div className="feed"><div className="question" /></div></div>
+  </div>)
+  const canvas = view.container.querySelector('canvas')!
+  const archive = view.container.querySelector('.archive')!
+  const bubble = view.container.querySelector('.question')!
+  vi.spyOn(archive, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 200))
+  const bounds = vi.spyOn(bubble, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 125, 210, 36))
+  const cache = new WeakMap<Element, Snowdrift>()
+  const measure = () => measureDrifts(canvas, cache, 400, 500)
+  const [ledge, floor] = measure()
+  expect(ledge).not.toBe(floor)
+  bounds.mockReturnValue(new DOMRect(12, 80, 210, 36))
+  expect(measure()).toEqual([floor])
+  bounds.mockReturnValue(new DOMRect(22, 240, 240, 36))
+  expect(measure()[0]).toBe(ledge)
+  vi.spyOn(Math, 'random').mockReturnValue(.1)
+  expect(ledge!.catchFlake(122, 120, 126, .5)).toBe(false)
+  expect(ledge!.catchFlake(122, 235, 241, .5)).toBe(true)
+  view.unmount()
 })
 
 it('suspends animation on hide, power saver and reduced motion and cleans up on unmount', () => {
@@ -52,6 +123,7 @@ it('suspends animation on hide, power saver and reduced motion and cleans up on 
   fireEvent(document, new Event('visibilitychange'))
   expect(cancel).toHaveBeenLastCalledWith(81)
   expect(remove).toHaveBeenCalledWith('pointermove', expect.any(Function), true)
+  expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function), true)
   hidden = false
   fireEvent(document, new Event('visibilitychange'))
   expect(request).toHaveBeenCalledTimes(2)
@@ -69,8 +141,8 @@ it('suspends animation on hide, power saver and reduced motion and cleans up on 
 })
 
 it('keeps the same snow during a resize burst, zero-size minimize and display scale changes', () => {
-  const arc = vi.fn()
-  const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), arc, fill: vi.fn() }
+  const ctx = canvasContext()
+  const { arc } = ctx
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
   const request = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -89,8 +161,9 @@ it('keeps the same snow during a resize burst, zero-size minimize and display sc
     request.mock.calls.at(-1)![0](0)
   }
   paint()
-  expect(arc).toHaveBeenCalledTimes(2)
+  expect(arc).toHaveBeenCalledTimes(3)
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([30, 25])
+  expect(arc.mock.calls[0]![2]).toBeCloseTo(.88)
   random.mockReturnValue(.5)
   size(300, 240)
   size(180, 80)
@@ -109,12 +182,12 @@ it('keeps the same snow during a resize burst, zero-size minimize and display sc
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([45, 20])
   size(360, 80)
   paint()
-  expect(arc).toHaveBeenCalledTimes(4)
+  expect(arc).toHaveBeenCalledTimes(6)
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([90, 20])
-  expect(arc.mock.calls[2]!.slice(0, 2)).toEqual([180, 40])
+  expect(arc.mock.calls[3]!.slice(0, 2)).toEqual([180, 40])
   size(90, 80)
   paint()
-  expect(arc).toHaveBeenCalledTimes(1)
+  expect(arc).toHaveBeenCalledTimes(2)
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([22.5, 20])
   view.unmount()
 })
