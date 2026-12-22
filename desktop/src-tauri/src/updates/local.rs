@@ -33,7 +33,7 @@ pub(crate) struct Receipt {
     installer: bool,
 }
 
-fn version(path: &Path) -> Result<Version> {
+pub(super) fn version(path: &Path) -> Result<Version> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let root = [b'\\' as u16, 0];
     let mut handle = 0;
@@ -199,6 +199,7 @@ pub(crate) async fn install_local_update(
             return Err(CHANGED);
         }
         let _idle = db.backup_for_update()?;
+        let _watch = super::watch::arm(&db, &actual.version)?;
         if actual.installer {
             // Tauri NSIS handles replacement and relaunch in a separate process.
             std::process::Command::new(&path)

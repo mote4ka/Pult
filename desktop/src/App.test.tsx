@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.mocked(isTauri).mockReturnValue(false)
   localStorage.clear()
   localStorage.setItem('theme', 'standard')
+  localStorage.setItem('pult.release.seen', import.meta.env.VITE_PULT_VERSION)
   useStreams.setState({ jobs: {}, status: {}, errors: {}, view: undefined })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }

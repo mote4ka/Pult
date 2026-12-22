@@ -26,6 +26,17 @@ mod macos;
 
 #[cfg(windows)]
 pub(crate) mod local;
+#[cfg(windows)]
+pub(crate) mod watch;
+
+#[tauri::command]
+pub(crate) fn startup_ready(store: State<'_, Store>) -> Result<()> {
+    #[cfg(windows)]
+    watch::ready(&store)?;
+    #[cfg(not(windows))]
+    let _ = store;
+    Ok(())
+}
 
 fn check_location() -> Result<()> {
     #[cfg(target_os = "macos")]
@@ -221,6 +232,8 @@ pub(crate) async fn install_update(
         let _ = progress.send(Progress::Backup);
         let _idle = db.backup_for_update()?;
         let _ = progress.send(Progress::Install);
+        #[cfg(windows)]
+        let _watch = watch::arm(&db, &expected_version)?;
         install(update, bytes)?;
         app.restart()
     })

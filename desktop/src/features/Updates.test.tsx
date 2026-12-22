@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { invoke } from '@tauri-apps/api/core'
 import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
-import { UpdatePanel, useUpdates } from './Updates'
+import { Startup, newer } from './ReleaseNotes'
+import { PendingUpdate, UpdatePanel, useUpdates } from './Updates'
 import { useWorkspace } from '../state/workspace'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true, Channel: class {} }))
@@ -111,4 +112,41 @@ it('requires a selected native file, idle chats and saved drafts before local in
   rerender(panel(false, true))
   await act(async () => { fireEvent.click(apply()) })
   expect(invoke).toHaveBeenLastCalledWith('install_local_update', { sha256: local.sha256 })
+})
+
+it('shows changes once after an upgrade and skips first installation or downgrade', () => {
+  vi.mocked(invoke).mockResolvedValue(undefined)
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  localStorage.setItem('pult.release.seen', '0.22.0')
+  const view = render(<Startup fresh={false} />)
+  expect(screen.getByRole('dialog')).toBeDefined()
+  fireEvent.click(button('Готово'))
+  view.unmount()
+  render(<Startup fresh={false} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(newer('0.25.0-beta.12','0.25.0-beta.9')).toBe(true)
+  expect(newer('0.25.0-beta.12','0.25.0')).toBe(false)
+  localStorage.removeItem('pult.release.seen')
+  render(<Startup fresh />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('defers the exact chosen build until jobs and draft checks allow a restart', async () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useUpdates(false))
+  const build = { name:'Pult.exe', version:'1.0.0', sha256:'test', installer:false }
+  act(() => { result.current.setLocal(build); result.current.schedule(build.sha256) })
+  useStreams.setState({ jobs:{ one:{} as never } })
+  let safe = false
+  const gate = () => <PendingUpdate updates={result.current} ready={() => safe} />
+  const view = render(gate())
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  act(() => useStreams.setState({ jobs:{} }))
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(invoke).not.toHaveBeenCalled()
+  safe = true
+  view.rerender(gate())
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(invoke).toHaveBeenCalledWith('install_local_update', { sha256:'test' })
 })

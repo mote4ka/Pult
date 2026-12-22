@@ -5,6 +5,7 @@ import { ArrowDownToLine, RefreshCw } from 'lucide-react'
 import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
+import { ReleaseNotes } from './ReleaseNotes'
 import mark from '../../mark.svg'
 
 export const localUpdates = /windows/i.test(navigator.userAgent)
@@ -17,6 +18,7 @@ const label = (version: string) => version.replace('-beta.', tr(" · Beta "))
 export const currentBuild = () => label(import.meta.env.VITE_PULT_VERSION)
 
 export function useUpdates(automatic: boolean) {
+  const [scheduled, schedule] = useState('')
   const [local, setLocal] = useState<LocalBuild>()
   const [update, setUpdate] = useState<AvailableUpdate | null>(null)
   const available = update?.version ?? null
@@ -61,6 +63,7 @@ export function useUpdates(automatic: boolean) {
 
   async function install() {
     if (active.current || !available || locationError) return
+    schedule('')
     active.current = true
     setError('')
     setProgress({ stage: 'download', percent: 0 })
@@ -80,11 +83,13 @@ export function useUpdates(automatic: boolean) {
     if (active.current) return
     active.current = true
     setError('')
+    schedule('')
     setProgress({ stage: build ? 'confirmLocal' : 'pickLocal' })
     try {
       if (build) {
         await invoke('install_local_update', { sha256: build.sha256 })
       } else {
+        schedule('')
         setLocal(undefined)
         const chosen = await invoke<LocalBuild | null>('pick_local_update')
         if (chosen) setLocal(chosen)
@@ -96,7 +101,8 @@ export function useUpdates(automatic: boolean) {
       setProgress(undefined)
     }
   }
-  return { available, checking, checked, error, locationError, progress, check, install, local, localAction, setLocal }
+  const target = local?.sha256 || (!locationError && available) || ''
+  return { scheduled: !!scheduled && scheduled === target, target, schedule, available, checking, checked, error, locationError, progress, check, install, local, localAction, setLocal }
 }
 export type Updates = ReturnType<typeof useUpdates>
 
@@ -111,9 +117,31 @@ function stageName(progress: Progress) {
   }
 }
 
+export function PendingUpdate({ updates, ready }: { updates: Updates, ready: () => boolean }) {
+  const tasks = useAgents(s => s.tasks.length)
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const busy = useWorkspace(s => s.busy)
+  useEffect(() => {
+    if (!updates.scheduled || tasks || running || busy || updates.checking || updates.progress) return
+    const timer = setTimeout(() => {
+      if (!ready() || document.querySelector('.compose .attachment')) return
+      updates.schedule('')
+      if (updates.local) void updates.localAction(updates.local)
+      else void updates.install()
+    }, 750)
+    return () => clearTimeout(timer)
+  }, [updates, ready, tasks, running, busy])
+  if (!updates.scheduled) return null
+  return <div className="reminder" role="status">
+    <strong>{tr('Update queued · Keep Pult open')} · {updates.local?.version ?? updates.available}</strong>
+    <button onClick={() => updates.schedule('')}>{tr('Cancel')}</button>
+  </div>
+}
+
 export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
   updates: Updates, drafts: boolean, signingIn: boolean, canRestart?: () => boolean,
 }) {
+  const [notes, show] = useState(false)
   const { available, checked, checking, progress, error, locationError, check, install, local, localAction } = updates
   const background = useAgents(s => s.tasks.length > 0)
   const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || background
@@ -124,6 +152,8 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
     <div className="update-version">
       <img src={mark} width={42} height={42} alt="" />
       <div><h4>Pult</h4><small>{tr("Version")} {currentBuild()}</small></div>
+      <button className="plain" onClick={() => show(true)}>{tr("What's new")}</button>
+      {notes && <ReleaseNotes close={() => show(false)} />}
       <button disabled={checking || !!progress} onClick={() => void check()}><RefreshCw />{tr("Check now")}</button>
     </div>
     <div role="status">
@@ -134,6 +164,9 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
         value={progress.stage === 'download' && progress.percent ? progress.percent : undefined} /> :
         checked && !checking && <small>{tr("Last checked ·")} {checked.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</small>}
     </div>
+    {updates.target && !progress && (running || updates.scheduled) && <button
+      disabled={checking} onClick={() => updates.schedule(updates.scheduled ? '' : updates.target)}>
+      {updates.scheduled ? tr('Cancel') : tr('Update after tasks finish')}</button>}
     {error && <p className="warning" role="alert">{error}</p>}
     {(localUpdates || local) && <div className="local-update">
       <h4>{tr('Local update')}</h4>

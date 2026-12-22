@@ -6,7 +6,8 @@ import { DraftsDialog } from './features/Drafts'
 import { ContextMenus, useMenu } from './features/ContextMenu'
 import { useWorkspaceMenus } from './features/WorkspaceMenus'
 import { Download, Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
-import { localUpdates, useUpdates } from './features/Updates'
+import { Startup } from './features/ReleaseNotes'
+import { PendingUpdate, localUpdates, useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { Snowfall } from './features/Snowfall'
 import { AgentQueue } from './features/AgentQueue'
@@ -331,7 +332,8 @@ function Workspace() {
         {localUpdates && !pool && <button className="icon" title={tr('Local update')} aria-label={tr('Local update')}
           onClick={() => showPreferences('Updates')}><Download /></button>}
       </header>
-      {updates.local && !pool && <div className="reminder" role="status">
+      <PendingUpdate updates={updates} ready={() => !login.pending && !book.unsaved && book.canRestart()} />
+      {updates.local && !updates.scheduled && !pool && <div className="reminder" role="status">
         <strong>Pult {updates.local.version}</strong>
         <button className="plain" onClick={() => showPreferences('Updates')}>{tr('Update and restart')}</button>
         <button className="icon ml-auto" aria-label={tr('Cancel')} disabled={!!updates.progress} onClick={() => updates.setLocal(undefined)}>×</button>
@@ -397,6 +399,7 @@ function Workspace() {
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     </ClassicPicker.Provider>
+    <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
     {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}

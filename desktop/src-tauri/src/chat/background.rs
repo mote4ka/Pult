@@ -134,7 +134,11 @@ pub(crate) async fn start_agent(
         review: request.review.take(),
         request,
     };
-    let mut cmd = Command::new(std::env::current_exe().map_err(|_| LOST)?);
+    let store = state.inner().clone();
+    let path = tauri::async_runtime::spawn_blocking(move || crate::companion::prepare(&store))
+        .await
+        .map_err(|_| LOST)??;
+    let mut cmd = Command::new(path);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
     let mut child = cmd

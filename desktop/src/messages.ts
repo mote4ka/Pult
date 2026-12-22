@@ -803,4 +803,10 @@ export const messages = {
   "The background queue is full.": ["Очередь фоновых задач заполнена.", "后台任务队列已满。"],
   "Background agent disconnected. Check the task list and chat before retrying.": ["Связь с фоновым агентом потеряна. Перед повтором проверьте список задач и чат.", "后台代理已断开连接。重试前请检查任务列表和聊天。"],
   "The request was rejected or expired.": ["Запрос отклонён или устарел.", "请求已被拒绝或过期。"],
+  "What's new": ["Что нового","更新内容"],
+  "Update after tasks finish": ["Обновить после завершения задач","任务结束后更新"],
+  "Update queued · Keep Pult open": ["Обновление запланировано · Оставьте Pult открытым","更新已排队 · 请保持 Pult 打开"],
+  "Updates can wait for active tasks. On Windows, Pult checks the new launch and can restore the previous EXE.": ["Обновление может дождаться завершения задач. В Windows Pult проверяет запуск и может вернуть предыдущий EXE.","更新可等待任务完成。在 Windows 中，Pult 会检查启动状态，并可恢复旧版程序。"],
+  "Could not prepare the separate Pult process.": ["Не удалось подготовить отдельный процесс Pult.","无法准备独立的 Pult 进程。"],
+  "Open settings": ["Открыть настройки","打开设置"],
 } as const satisfies Record<string, readonly [string, string]>

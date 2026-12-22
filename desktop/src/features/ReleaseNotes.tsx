@@ -1,0 +1,51 @@
+import { useEffect, useRef, useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { tr, type MessageKey } from '../i18n'
+import mark from '../../mark.svg'
+
+const key = 'pult.release.seen'
+const version = import.meta.env.VITE_PULT_VERSION
+const changes: [string, MessageKey][] = [
+  ['0.24.1', 'Updates can wait for active tasks. On Windows, Pult checks the new launch and can restore the previous EXE.'],
+]
+
+function parts(v: string) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(v)
+  return match ? [...match.slice(1,4).map(Number), Number(match[4] ?? Infinity)] : []
+}
+export function newer(a: string, b: string) {
+  const x = parts(a), y = parts(b)
+  if (!x.length || !y.length) return false
+  const i = x.findIndex((value, index) => value !== y[index])
+  return i >= 0 && x[i]! > y[i]!
+}
+
+export function Startup({ fresh }: { fresh: boolean }) {
+  const [previous] = useState(() => {
+    try { return localStorage.getItem(key) } catch { return version }
+  })
+  const [open, show] = useState(() => !fresh && (previous ? newer(version, previous) : true))
+  useEffect(() => {
+    if (isTauri()) void invoke('startup_ready').catch(() => {})
+    if (!open) {
+      try { localStorage.setItem(key, version) } catch { /* Optional local preference. */ }
+    }
+  }, [open])
+  return open ? <ReleaseNotes previous={previous} close={() => show(false)} /> : null
+}
+
+export function ReleaseNotes({ close, previous }: { close: () => void, previous?: string | null }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return <dialog ref={dialog} className="release-notes" aria-labelledby="release-title" onCancel={close}>
+    <img src={mark} width="44" height="44" alt="" />
+    <h2 id="release-title">{tr("What's new")} · Pult {version}</h2>
+    {changes.filter(([v]) => !previous || v === version.split('-')[0] || newer(v,previous)).map(([v, item]) =>
+      <p key={item}><strong>{v}</strong> {tr(item)}</p>)}
+    <button className="primary" autoFocus onClick={close}>{tr('Done')}</button>
+  </dialog>
+}

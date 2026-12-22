@@ -550,3 +550,9 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .prose input[type=checkbox] { margin-right: .4em; accent-color: var(--mint); }
 .prose ul ul { list-style-type: circle; }
 .prose ol ol { list-style-type: lower-alpha; }
+
+dialog.release-notes { max-width: min(460px, 94vw); padding: 26px; }
+.release-notes h2 { margin: 14px 0; font-size: 20px; }
+.release-notes p { line-height: 1.55; margin: 12px 0; white-space: normal; }
+.release-notes strong { color: var(--mint); margin-right: 6px; }
+.release-notes .primary { margin: 18px 0 0 auto; display: block; }

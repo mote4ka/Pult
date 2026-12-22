@@ -2,6 +2,7 @@ mod analytics;
 mod attachments;
 mod changes;
 mod chat;
+mod companion;
 mod context;
 mod context_log;
 mod domain;
@@ -128,6 +129,11 @@ fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> taur
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-update-watch")) {
+        updates::watch::run();
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-agent")) {
         chat::background::main();
         return;
@@ -168,6 +174,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             workspace,
             list_backups,
+            updates::startup_ready,
             updates::check_update,
             updates::install_update,
             #[cfg(windows)]
