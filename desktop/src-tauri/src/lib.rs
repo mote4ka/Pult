@@ -1,3 +1,4 @@
+mod analytics;
 mod attachments;
 mod changes;
 mod chat;
@@ -40,6 +41,15 @@ async fn worker<T: Send + 'static>(
 #[tauri::command]
 async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
     worker(state, |db| db.workspace()).await
+}
+
+#[tauri::command]
+async fn usage_report(
+    state: State<'_, Store>,
+    start: i64,
+    end: i64,
+) -> Result<Vec<analytics::UsageRow>> {
+    worker(state, move |db| db.usage_report(start, end)).await
 }
 
 #[tauri::command]
@@ -118,7 +128,14 @@ fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> taur
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-agent")) {
+        chat::background::main();
+        return;
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.manage(updates::local::Selection::default());
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .on_window_event(|window, event| {
@@ -153,6 +170,10 @@ pub fn run() {
             list_backups,
             updates::check_update,
             updates::install_update,
+            #[cfg(windows)]
+            updates::local::pick_local_update,
+            #[cfg(windows)]
+            updates::local::install_local_update,
             theme::export_theme,
             backup_workspace,
             restore_workspace,
@@ -167,6 +188,7 @@ pub fn run() {
             approve_context,
             apply_change,
             history,
+            usage_report,
             attachments::preview_image,
             changes::preview_change,
             providers::local::list_codex_threads,
@@ -177,6 +199,9 @@ pub fn run() {
             providers::installer::install_codex_cli,
             login_profile,
             choose_profile,
+            chat::background::start_agent,
+            chat::queue::agent_tasks,
+            chat::queue::cancel_agent,
             send_message,
             cancel_turn
         ])

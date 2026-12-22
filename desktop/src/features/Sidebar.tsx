@@ -1,4 +1,5 @@
 import { tr } from '../i18n'
+import { useAgents } from '../state/agents'
 import { useEffect, useRef, useState } from 'react'
 import { ShieldAlert, Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
   Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
@@ -40,7 +41,9 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, dr
     const group = chat?.group
     if (group) fold(prev => prev[group] ? { ...prev, [group]: false } : prev)
   }, [chat?.id, chat?.group])
-  const status = useStreams(s => s.status)
+  const service = useAgents(s => s.tasks)
+  const status = { ...useStreams(s => s.status) }
+  for (const task of service) status[task.chat] = 'running'
   const waiting = useStreams(s => Object.entries(s.jobs).filter(([, job]) => job?.permission).map(([id]) => id).join(' '))
   const visibleDrafts = draftTargets(library.book, data, accounts)
   const draftIds = new Set(visibleDrafts.map(item => item.id))

@@ -49,6 +49,18 @@ impl Change {
     }
 }
 
+pub(crate) fn receive(id: String, patch: String) {
+    if patch.len() > BYTES || uuid::Uuid::parse_str(&id).is_err() {
+        return;
+    }
+    if let Ok(mut cache) = CACHE.lock() {
+        if cache.len() >= PREVIEWS {
+            cache.pop_front();
+        }
+        cache.push_back((id, patch));
+    }
+}
+
 #[tauri::command]
 pub(crate) fn preview_change(id: String) -> Option<String> {
     CACHE

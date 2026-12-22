@@ -1,21 +1,24 @@
 import { useState } from 'react'
 import { ArrowRightLeft, RefreshCw } from 'lucide-react'
 import { quotaText, tr } from '../i18n'
-import type { Conversation, Profile, Project } from '../ipc/workspace'
+import type { Forecasts } from './forecast'
+import type { Conversation, Profile, Project, Turn } from '../ipc/workspace'
 import { canUse } from '../state/workspace'
 import type { Target } from '../state/routing'
 import type { Accounts, Model } from './Usage'
 import { effortName, generation } from './ModelPicker'
-import { nextAccount, verified } from './accountChoice'
+import { nextAccount, projected, verified } from './accountChoice'
 import './account-tools.css'
 
 type Pool = { project: Project, profiles: Profile[], accounts: Accounts }
 
-export function AccountSuggestion({ project, profiles, accounts, chat, current, review, disabled, images, above = 0 }: Pool & {
+export function AccountSuggestion({ project, profiles, accounts, chat, current, review, disabled, images, above = 0, forecasts = {}, rows, compare }: Pool & {
+  forecasts?: Forecasts, rows?: Turn[], compare?: boolean,
   chat: Conversation, current: Target, review: (p: Profile) => void, disabled: boolean, images?: boolean, above?: number,
 }) {
-  const best = nextAccount(project, chat, profiles, accounts, current, Math.floor(Date.now() / 1000), images)
-  if (!best || best.left <= above) return null
+  const best = nextAccount(project, chat, profiles, accounts, current, Math.floor(Date.now() / 1000), images, forecasts, rows, above)
+  const active = accounts[current.id]
+  if (!best || (compare && active && best.score <= projected(active, forecasts[current.id]))) return null
   const { profile, model, effort, left, label } = best
   const remaining = left < 1 ? '<1' : Math.floor(left)
   return <div className="account-suggestion">
@@ -23,6 +26,8 @@ export function AccountSuggestion({ project, profiles, accounts, chat, current, 
     <div>
       <strong>{tr('Suggested account')} · {profile.name}</strong>
       <small>{model.label}{effort && ' · ' + effortName(effort)} · {tr('{0}% left · {1}', remaining, quotaText(label))}</small>
+      {best.resume && <small>{tr('This account has context from this chat.')}</small>}
+      {best.score < left && <small>{tr('Estimated minimum before reset or in one hour · {0}%', Math.floor(best.score))}</small>}
     </div>
     <button className="plain" disabled={disabled} onClick={() => review(profile)}
       aria-label={tr('Review switch to {0}', profile.name)}>{tr('Review switch')}</button>

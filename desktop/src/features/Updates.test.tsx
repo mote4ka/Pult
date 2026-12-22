@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
+import { useAgents } from '../state/agents'
+import { useStreams } from '../state/streams'
 import { UpdatePanel, useUpdates } from './Updates'
 import { useWorkspace } from '../state/workspace'
 
@@ -8,6 +10,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true, C
 afterEach(() => {
   cleanup()
   useWorkspace.setState({ busy: false })
+  useAgents.setState({ tasks: [] })
+  useStreams.setState({ jobs: {} })
   vi.resetAllMocks()
   vi.useRealTimers()
 })
@@ -77,4 +81,34 @@ it('reports a failed check, retries and never offers to downgrade', async () => 
   await screen.findByText('У вас последняя версия')
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByText('Установить')).toBeNull()
+})
+
+it('requires a selected native file, idle chats and saved drafts before local installation', async () => {
+  const local = { version: '0.24.0', sha256: 'a'.repeat(64), name: 'Pult_0.24.0_x64-setup.exe', installer: true }
+  const { result } = renderHook(() => useUpdates(false))
+  vi.mocked(invoke).mockResolvedValueOnce(local).mockResolvedValueOnce(undefined)
+  await act(() => result.current.localAction())
+  const panel = (drafts: boolean, saved: boolean) => <UpdatePanel updates={result.current} drafts={drafts}
+    signingIn={false} canRestart={() => saved} />
+  const { rerender } = render(panel(true, false))
+  const apply = () => button('Обновить и перезапустить')
+  expect(apply().disabled).toBe(true)
+  act(() => useStreams.setState({ jobs: { demo: {} as never } }))
+  rerender(panel(false, true))
+  expect(apply().disabled).toBe(true)
+  act(() => {
+    useStreams.setState({ jobs: {} })
+    useAgents.setState({ tasks: [{
+      operation: 'other', project: 'p', chat: 'demo', profile: 'codex',
+      running: false, started: 0, cancelled: false, turn: null,
+    }] })
+  })
+  expect(apply().disabled).toBe(true)
+  act(() => useAgents.setState({ tasks: [] }))
+  rerender(panel(false, false))
+  fireEvent.click(apply())
+  expect(invoke).toHaveBeenCalledTimes(1)
+  rerender(panel(false, true))
+  await act(async () => { fireEvent.click(apply()) })
+  expect(invoke).toHaveBeenLastCalledWith('install_local_update', { sha256: local.sha256 })
 })

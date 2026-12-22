@@ -1,3 +1,5 @@
+pub(crate) mod background;
+pub(crate) mod queue;
 pub(crate) mod steer;
 
 use crate::{
@@ -29,6 +31,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
+    pub(crate) workers: background::Workers,
     pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
@@ -137,7 +140,7 @@ impl Runtime {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     chat: String,
@@ -559,6 +562,7 @@ pub async fn login_profile(
 ) -> Result<()> {
     let _activity = state.activity(false)?;
     let cfg = state.login_config(&project, &profile)?;
+    let _profile = queue::profile_guard(&state, &profile, true)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
     let cached = runtime
         .cache
@@ -646,6 +650,7 @@ pub async fn send_codex_thread(
     stream: Channel<Event>,
 ) -> Result<String> {
     let _activity = state.activity(false)?;
+    let _profile = queue::profile_guard(&state, &request.profile, false)?;
     let id = request.chat.strip_prefix("local:").ok_or(STALE)?;
     uuid::Uuid::parse_str(id).map_err(|_| STALE)?;
     if request.profile != "codex"
@@ -702,9 +707,20 @@ pub async fn send_message(
     stream: Channel<Event>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
-    let started = std::time::Instant::now();
+    let _profile = queue::profile_guard(&state, &request.profile, false)?;
+    let _chat = queue::chat_guard(&state, &request.chat)?;
     let mut request = request;
     request.authorize_context(&approvals)?;
+    run_project(&state, &runtime, request, stream).await
+}
+
+async fn run_project(
+    state: &Store,
+    runtime: &Runtime,
+    mut request: Request,
+    stream: Channel<Event>,
+) -> Result<()> {
+    let started = std::time::Instant::now();
     let prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
@@ -713,14 +729,15 @@ pub async fn send_message(
     let mut client = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
-        res=crate::providers::timing::measure("send_message.prepare",connect_for_send(&runtime,&cfg,&request,session.as_deref()))=>res?,
+        res=crate::providers::timing::measure("send_message.prepare",connect_for_send(runtime,&cfg,&request,session.as_deref()))=>res?,
     };
     if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
         let project = request.project.clone();
+        let db = state.clone();
         tokio::select! {
             biased;
             _=&mut stop=>return Err(STOP),
-            res=crate::worker(state.clone(),move |db| db.verify_repository(&project,&stamp))=>res?,
+            res=tauri::async_runtime::spawn_blocking(move || db.verify_repository(&project,&stamp))=>res.map_err(|_| STALE)??,
         }
     }
     let mut progress = Progress {

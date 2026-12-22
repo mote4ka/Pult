@@ -324,7 +324,7 @@ pub struct Prompt {
     once: Vec<Right>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Answer {
     Once,
@@ -356,6 +356,13 @@ impl Drop for Registration<'_> {
 }
 
 impl Prompts {
+    pub(crate) fn disconnect(&self, operation: &str) {
+        if let Ok(mut active) = self.0.lock() {
+            // Dropping the sender rejects the outstanding prompt immediately.
+            active.retain(|_, pending| pending.operation != operation);
+        }
+    }
+
     // The webview can answer a prompt, never choose the project or category to grant.
     fn target(&self, id: &str, operation: &str) -> Result<(String, Right)> {
         let active = self.0.lock().map_err(|_| CLOSED)?;
@@ -415,6 +422,21 @@ impl Prompts {
 pub(crate) async fn answer_permission(
     state: State<'_, Store>,
     runtime: State<'_, crate::chat::Runtime>,
+    operation: String,
+    id: String,
+    decision: Answer,
+) -> Result<()> {
+    if let Some(proxy) = runtime.workers.get(&operation)? {
+        return proxy
+            .call(crate::chat::background::Control::Permission { id, decision })
+            .await;
+    }
+    resolve_permission(&state, &runtime, operation, id, decision).await
+}
+
+pub(crate) async fn resolve_permission(
+    state: &Store,
+    runtime: &crate::chat::Runtime,
     operation: String,
     id: String,
     decision: Answer,
@@ -612,6 +634,14 @@ mod tests {
                 assert!(prompts.answer(&id, "op", Answer::Once).is_err());
             });
         assert_eq!(choice.unwrap(), Answer::Once);
+        let before = tokio::time::Instant::now();
+        let (choice, ()) =
+            tokio::join!(prompts.ask("op", "first", prompt.clone(), &stream), async {
+                tokio::task::yield_now().await;
+                prompts.disconnect("op");
+            });
+        assert!(choice.is_err());
+        assert_eq!(before.elapsed(), Duration::ZERO);
         assert!(prompts.ask("op", "first", prompt, &stream).await.is_err());
         assert!(prompts.0.lock().unwrap().is_empty());
         assert!(prompts.answer("one", "op", Answer::Always).is_err());

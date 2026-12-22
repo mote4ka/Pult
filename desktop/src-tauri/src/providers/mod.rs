@@ -134,7 +134,7 @@ pub struct Model {
     pub images: bool,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Generation {
     pub model: String,

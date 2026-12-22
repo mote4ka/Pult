@@ -18,6 +18,8 @@ import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
 import { Handoff } from './Handoff'
+import { imminent, type Forecasts } from './forecast'
+import { stopAgent, useAgents } from '../state/agents'
 import { AccountSuggestion } from './AccountTools'
 import type { SharedSource } from '../state/contextBudget'
 import { WindowMeter } from './WindowMeter'
@@ -27,7 +29,7 @@ import type { Accounts } from './Usage'
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
-  transfer?: string, manageDrafts: () => void, openPermissions: () => void,
+  background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
 }
 
@@ -39,13 +41,15 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
-  const active = !!job
+  const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
+  const detached = service && !job
+  const active = !!job || !!service
   const pending = job?.operation
   const answer = job?.answer
   const [error, setError] = useState('')
@@ -74,6 +78,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
   const hasImages = files.some(f => f.kind === 'image')
   const incompatible = selection.model?.images === false && hasImages
   const unavailable = !profile || !!changed || !account?.ready || !selection.allowed || incompatible
+  const runningLow = forecasts[current.id]?.some(f => imminent(f, Date.now() / 1000))
   const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
   const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
@@ -84,7 +89,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
   const hasInput = !!text.trim() || !!files.length
-  const canSend = !busy && !changed && !preparing && !incompatible && hasInput && (job
+  const canSend = !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
     ? canSteer(job, profile?.id, account?.identity)
     : selection.allowed && account?.ready && chat.turns === rows.length)
   const loading = chat.turns !== rows.length && !error
@@ -183,6 +188,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
   }
 
   function stop() {
+    if (detached) { void stopAgent(service.operation); return }
     if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
   }
 
@@ -209,7 +215,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
     }, rows, () => refresh(profile.id), () => {
       if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
         updateDraft({ text, files })
-    }, undefined, delivered)
+    }, undefined, delivered, background)
   }
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}
@@ -246,13 +252,18 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
           {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
+      {(job?.background || service || (!active && background)) && <small className="agent-mode">{service?.cancelled ? tr('Stopping…') : detached ? tr('Running separately') : tr('Background mode')}</small>}
       {project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
       {back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
-    {!active && !target && (!profile || account) && (unavailable || remaining <= 20) &&
-      <AccountSuggestion {...{ project, profiles, accounts, chat, current, review }}
-        disabled={busy || loading || !!preparing} images={hasImages} above={unavailable ? 0 : remaining} />}
+    {detached && <div className="account-suggestion" role="status">{service.running
+      ? tr('An agent is working in a separate process. The saved reply will appear here when it finishes.')
+      : tr('This chat is queued in a separate process.')}</div>}
+    {!active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
+      <AccountSuggestion {...{ project, profiles, accounts, chat, current, review, forecasts, rows }}
+        disabled={busy || loading || !!preparing} images={hasImages} compare={!unavailable}
+        above={unavailable || runningLow ? 0 : remaining} />}
     {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
       const area = e.currentTarget
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
@@ -261,7 +272,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
         {rows.map((t, i) => <Fragment key={t.id}>
           {i > 0 && rows[i - 1]!.profile !== t.profile &&
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
-          <Message turn={t} name={accountName(t.profile)} />
+          <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
         </Fragment>)}
         {interrupted && !active && !attachment && profile && !changed && !project.blocked.includes(profile.id) &&
           <div className="resume-request">
@@ -317,7 +328,7 @@ export function Chat({ openPermissions, theme, glass, effect, manageDrafts, targ
             e.preventDefault()
             void addFiles(Array.from(e.clipboardData.files))
           }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
-          placeholder={active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
+          placeholder={detached || job?.queued ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
           disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.repeat) return

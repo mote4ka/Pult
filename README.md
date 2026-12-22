@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.22.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.24.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -13,7 +13,11 @@ Pult is a desktop app for using multiple Codex accounts in one window. Organize 
 1. Open the [latest build](https://github.com/mote4ka/Pult/releases/latest). For **Windows x64**, download the installer (`Pult-Setup.exe`) or the portable app (`Pult.exe`). For **macOS and Fedora**, follow the link in the release notes to the latest cross-platform build. On Apple Silicon, unzip `Pult-macOS.zip` and move `Pult.app` to Applications. The beta has not been notarized by Apple. On Fedora 44 x86_64, download the RPM and expand the Fedora installation instructions. Checksums are linked in the release notes.
 2. Open **Accounts → How to connect**. If Pult can't find [Codex CLI](https://github.com/openai/codex#installation), click **Install Codex CLI now**. Pult downloads and verifies the client for all profiles. Click **Sign in with ChatGPT**. To use another browser or browser profile, click **Copy link** and open the link on this computer. Pult waits up to 10 minutes for confirmation.
 3. Check the email address, workspace and available quota in **Accounts**. The first profile uses your existing Codex CLI sign-in.
-4. Click **New chat**. Click the model name next to the send arrow to choose a model and reasoning effort.
+4. Click **New chat**. Click the model beside the send arrow to adjust reasoning with the slider. Click the model name in the popover to switch models. **Settings → General** lets you restore the classic selector.
+
+In 0.24.0, turn on **Settings → General → Background agents** to keep project requests running after closing Pult. Two agents can work at once. Reopen Pult to check the queue, stop tasks or read saved replies. Keep Pult open for follow-ups and permissions. Since 0.23.1, **Settings → Updates** also accepts trusted local builds on Windows x64. Local builds have no publisher verification.
+
+In 0.23.0, **Accounts** shows local quota forecasts, project chat statistics and a subscription calendar. Enter monthly prices manually. Totals are shown separately by currency.
 
 **Language** follows your operating system by default. In **Settings → General → Language**, choose English, Russian or Simplified Chinese, or restore **System default**. Unsupported system languages use English. The setting is saved on this device. Changing it keeps your chat, drafts and project names intact.
 
@@ -112,7 +116,7 @@ Select **Create theme** to change colors, fonts, chat width, corner radii, opaci
 
 Drag the sidebar's right edge to resize it. Double-click to reset. Pult remembers the width after restart.
 
-[Preview the theme picker](test/previews/pult-themes.png). The selection applies to every project on this device. The default is dark graphite with a green accent. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
+[Preview the theme picker](test/previews/pult-themes.png). The selection applies to every project on this device. On first launch, choose a theme. Codex is preselected. Existing theme choices are preserved. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
 
 | Standard | Codex | Claude Code |
 | :---: | :---: | :---: |

@@ -247,3 +247,6 @@ button.plain.replay { padding-left: 6px; color: var(--mint); }
 .update-panel progress { margin-top: 10px; width: 100%; height: 9px; accent-color: var(--mint); }
 .update-panel p { margin: 12px 0 0; }
 .update-panel .primary { margin-top: 16px; }
+.update-panel .local-update { display: grid; gap: 10px; align-items: start; margin-top: 22px; min-width: 0; overflow-wrap: anywhere; }
+.update-panel .local-update h4, .update-panel .local-update p, .update-panel .local-update button { margin: 0; }
+.update-panel .local-update .primary { justify-self: start; }

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
-import { exportTheme, families, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
+import { defaultTheme, exportTheme, families, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
 import { tr } from '../i18n'
 import { inspectMedia } from '../state/themeMedia'
 
@@ -64,7 +64,7 @@ describe('advanced themes', () => {
     expect(parents.map(t => t.textContent)).toEqual([
       'Стандартная', 'Codex', 'Claude Code', 'Omarchy', 'Lucid', 'Text', 'Графит', 'Песок', 'Гавань',
     ])
-    if (family.id !== 'standard') click(family.parent.name)
+    if (family.id !== defaultTheme) click(family.parent.name)
     const group = screen.getByRole('group', { name: tr('{0} variants', family.parent.name) })
     expect(within(group).getAllByRole('button')).toHaveLength(4)
     for (const t of family.options) {

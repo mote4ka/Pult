@@ -1,6 +1,6 @@
 [package]
 name = "pult-desktop"
-version = "0.22.0"
+version = "0.24.0"
 description = "Local desktop workspace for Pult"
 edition = "2021"
 publish = false
@@ -40,6 +40,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 
 [target.'cfg(windows)'.dependencies]
 self-replace = "1.5.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.32", features = ["fs"] }

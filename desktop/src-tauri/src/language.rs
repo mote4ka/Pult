@@ -13,6 +13,11 @@ pub(crate) fn label(en: &'static str, ru: &'static str, zh: &'static str) -> &'s
     }
 }
 
+pub(crate) fn set_language(preference: &str, system: &str) -> bool {
+    let next = resolve(preference, system);
+    LANGUAGE.swap(next, Ordering::Relaxed) != next
+}
+
 pub(crate) fn starter_project() -> &'static str {
     label("My project", "Мой проект", "我的项目")
 }
@@ -38,10 +43,9 @@ fn resolve(preference: &str, system: &str) -> u8 {
 #[tauri::command]
 pub fn configure_language(_app: tauri::AppHandle, preference: String) -> String {
     let system = sys_locale::get_locale().unwrap_or_default();
-    let next = resolve(&preference, &system);
-    let _previous = LANGUAGE.swap(next, Ordering::Relaxed);
+    let _changed = set_language(&preference, &system);
     #[cfg(any(windows, target_os = "macos"))]
-    if _previous != next {
+    if _changed {
         if let Some(tray) = _app.tray_by_id("pult") {
             if let Ok(menu) = crate::tray::menu(&_app) {
                 let _ = tray.set_menu(Some(menu));

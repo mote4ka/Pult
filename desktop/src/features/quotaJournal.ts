@@ -1,3 +1,4 @@
+import { forecast, imminent } from './forecast'
 import { known, recovery } from './quota'
 import type { Status } from './Usage'
 
@@ -7,9 +8,9 @@ export const week = 7 * 86400
 // At the regular 15-minute cadence a week with both windows takes 1,344 samples.
 const maxSamples = 1536
 export type QuotaSample = { checkedAt: number, label: string, left: number, reset: number | null }
-type AlertOptions = { warning: boolean, critical: boolean, exhausted?: boolean, recovery: boolean }
+type AlertOptions = { forecast?: boolean, warning: boolean, critical: boolean, exhausted?: boolean, recovery: boolean }
 type Level = typeof levels[number]
-type Reading = Status['windows'][number] & { warned: Level[] }
+type Reading = Status['windows'][number] & { warned: Level[], forecastSent?: boolean }
 type Entry = { checkedAt: number, message: string }
 type RecordForProfile = {
   identity: string, checkedAt: number, windows: Reading[], history: Entry[], samples?: QuotaSample[]
@@ -119,7 +120,7 @@ export class QuotaJournal {
     if (options.recovery && recovered.length) {
       events.push({ kind: 'recovery', text: 'Лимит восстановлен · ' + recovered.join(' · ') })
     }
-    const windows = readings.map(({ label, left, reset }) => {
+    const windows: Reading[] = readings.map(({ label, left, reset }) => {
       const old = prior.windows.find(w => w.label === label)
       // A moved deadline alone can be a correction. With no deadline, re-arm
       // only once the remaining quota has actually risen above the low zone.
@@ -137,7 +138,15 @@ export class QuotaJournal {
         if (kind === 'exhausted') events.push({ kind, text: label + ' · лимит исчерпан' })
         else if (kind) events.push({ kind, text: label + ' · осталось ' + percent + '%' })
       }
-      return { label, left, reset: reset ?? (expired || renewed ? null : old?.reset ?? null), warned }
+      let forecastSent = !newPeriod && old?.forecastSent === true
+      if (options.forecast && !forecastSent && previous?.checkedAt !== checkedAt && !crossed.length) {
+        const estimate = forecast(previous?.samples ?? [], { label, left, reset, checkedAt })
+        if (estimate && imminent(estimate, checkedAt)) {
+          events.push({ kind: 'forecast', text: label + ' · возможное исчерпание в течение часа' })
+          forecastSent = true
+        }
+      }
+      return { label, left, reset: reset ?? (expired || renewed ? null : old?.reset ?? null), warned, forecastSent }
     })
     // A partial response must not erase the other window's warning flags.
     for (const old of previous?.windows ?? []) {
@@ -160,7 +169,7 @@ export class QuotaJournal {
   }
 }
 
-export type QuotaEvent = { kind: 'warning' | 'critical' | 'exhausted' | 'recovery', text: string }
+export type QuotaEvent = { kind: 'warning' | 'critical' | 'exhausted' | 'recovery' | 'forecast', text: string }
 
 function legacyMarkers(id: string, identity: string, readings: Status['windows']): Reading[] {
   return readings.flatMap(({ label }) => {

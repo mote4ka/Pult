@@ -17,7 +17,7 @@ pub(crate) const MAX_SHARED_CHARS: usize = 512_000;
 const REVIEW: Failure =
     Failure("Контекст изменился. Откройте «Контекст» и проверьте текст и получателя ещё раз.");
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
     pub project: String,

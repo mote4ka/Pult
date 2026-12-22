@@ -1,5 +1,5 @@
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
 import { PermissionsPanel } from './AgentPermissions'
 import { Backups } from './Backups'
 import type { DraftBook } from '../state/drafts'
@@ -11,11 +11,12 @@ import './preferences.css'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
 import type { Accounts, Status } from './Usage'
+import { estimates, fresh } from './forecast'
 import { QuotaJournal } from './quotaJournal'
 
 const Customization = lazy(() => import('./Customization').then(module => ({ default: module.Customization })))
 
-const defaults = { autoCheck: true, masked: false, warning: true, critical: true, exhausted: true, recovery: true, subscription: true }
+const defaults = { backgroundAgents: false, forecast: true, classicPicker: false, autoCheck: true, masked: false, warning: true, critical: true, exhausted: true, recovery: true, subscription: true }
 type Settings = typeof defaults
 const key = 'daily-settings'
 
@@ -136,6 +137,12 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
                 {Object.entries(languages).map(([id, name]) => <option lang={id} key={id} value={id}>{name}</option>)}
               </select>
             </label>
+            <h4>{tr('Background agents')}</h4>
+            {option('backgroundAgents', tr('Continue project tasks after closing Pult'))}
+            <small>{tr('Applies to new project requests. Up to two agents run at once with existing permissions. Further tasks wait in order. Closing the window disconnects live controls. Requests for new permissions cannot be approved while disconnected.')}</small>
+            <h4>{tr("Model and reasoning effort")}</h4>
+            {option('classicPicker', tr('Use the classic model selector'))}
+            <small>{tr('Turn this off to adjust reasoning with the Codex slider.')}</small>
             <h4>{tr("Privacy")}</h4>
             {option('masked',tr("Hide account email addresses"))}
             <small>{tr("Email addresses in chats and notes stay visible.")}</small>
@@ -147,13 +154,14 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
                 [tr("Settings"), ','], [tr("Close menu or stop reply"), 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>
-            {tray && <p>{tr("Choose “Hide window” in the tray menu to keep Pult running in the background. Closing the window quits the app.")}</p>}
+            {tray && <p>{tr("Use “Hide window” in the tray menu to keep live controls. Closing Pult leaves only background project tasks running.")}</p>}
           </>}
           {section === "Agent permissions" && <PermissionsPanel dirty={setPolicyDirty} pending={pending} working={setPending} />}
           {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}
           {section === "Notifications" && <>
             <h4>{tr("Account limits")}</h4>
+            {option('forecast', tr('Quota may run out within an hour'))}
             {option('warning',tr("20% remaining"))}
             {option('critical',tr("5% remaining"))}
             {option('exhausted',tr("Quota exhausted (0%)"))}
@@ -181,7 +189,7 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
   </dialog>
 }
 
-type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked' | 'autoCheck'> }
+type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked' | 'autoCheck' | 'classicPicker' | 'backgroundAgents'> }
 
 // Persist only period markers and the CLI's opaque account identifier, never message text or email.
 export function checkReminders(p: Profile, a: Status | undefined, now: Date, options: Settings, journal: QuotaJournal) {
@@ -199,7 +207,9 @@ export function checkReminders(p: Profile, a: Status | undefined, now: Date, opt
   }
   if (a && !a.stale) {
     const windows = a.windows.filter(w => w.reset === null || w.reset > +now / 1000)
-    for (const event of journal.observe(p.id, { ...a, windows }, options)) {
+    for (const event of journal.observe(p.id, { ...a, windows }, {
+      ...options, forecast: options.forecast && fresh(a, +now / 1000),
+    })) {
       alerts.push({ ...event, id: p.id, identity: a.identity })
     }
   }
@@ -208,6 +218,8 @@ export function checkReminders(p: Profile, a: Status | undefined, now: Date, opt
 
 export function useReminders(profiles: Profile[] | undefined, accounts: Accounts, settings: Settings, now: Date, defer: boolean) {
   const [journal] = useState(() => new QuotaJournal())
+  const revision = useSyncExternalStore(journal.subscribe, journal.snapshot)
+  const forecasts = useMemo(() => estimates(journal, accounts, Math.floor(+now / 1000)), [journal, revision, accounts, now])
   const [queue, enqueue] = useState<Alert[]>([])
   const [visible, setVisible] = useState(() => !document.hidden)
   useEffect(() => {
@@ -236,5 +248,5 @@ export function useReminders(profiles: Profile[] | undefined, accounts: Accounts
     <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.kind === 'subscription' ? item.text : quotaText(item.text)}</small></div>
     <button className="icon ml-auto" aria-label={tr("Dismiss notification")} onClick={dismiss}><X /></button>
   </div> : null
-  return { journal, reminder }
+  return { journal, reminder, forecasts }
 }

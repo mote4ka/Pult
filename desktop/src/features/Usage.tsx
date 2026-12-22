@@ -1,5 +1,6 @@
 import { locale, quotaText, statusText, tr } from '../i18n'
 import { age, clockChanged, localTime, maskAddress } from '../state/daily'
+import type { Forecasts } from './forecast'
 import { QuotaCharts } from './QuotaCharts'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -189,6 +190,31 @@ export function Usage({ status: a, compact = false, now = Date.now() / 1000 }: {
     {a.reason && <small className="warning">{statusText(a.reason)}</small>}
     {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, now)}</small>}
   </div>
+}
+
+export function QuotaForecast({ forecasts, profiles, accounts }: {
+  forecasts: Forecasts, profiles: Profile[], accounts: Accounts,
+}) {
+  const rows = profiles.flatMap(p => {
+    const status = accounts[p.id]
+    if (!p.enabled || !status?.ready || status.stale) return []
+    return status.windows.map(w => {
+      const prediction = forecasts[p.id]?.find(f => f.label === w.label)
+      const low = prediction && prediction.depletedAt < prediction.reset
+      return <li key={p.id + ':' + w.label} className="estimate-row">
+        <span><strong>{p.name}</strong> · {quotaText(w.label)}</span>
+        <span>{prediction ? tr('{0} pp/h', prediction.rate.toLocaleString(locale, { maximumFractionDigits: 1 })) : '—'}</span>
+        <span className={low ? 'warning' : ''}>{prediction
+          ? low ? tr('May run out around {0}', clock(prediction.depletedAt)) : tr('Likely to last until reset')
+          : tr('Not enough data')}</span>
+      </li>
+    })
+  })
+  return <details className="quota-settings">
+    <summary>{tr('Quota forecast')}<small className="quota-caption">{tr('At the current usage rate')}</small></summary>
+    <small>{tr('Estimates use the last two hours of checks in one quota period. At least three checks and two drops over 15 minutes are needed.')}</small>
+    {rows.length ? <ul className="estimate-list">{rows}</ul> : <small>{tr('Not enough data')}</small>}
+  </details>
 }
 
 export function QuotaHistory({ journal, accounts, profiles, now }: {

@@ -2,17 +2,22 @@ import { locale, statusText, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import mark from '../../mark.svg'
 
+export const localUpdates = /windows/i.test(navigator.userAgent)
+type LocalBuild = { name: string, version: string, sha256: string, installer: boolean }
+
 const interval = 6 * 60 * 60 * 1000
 type AvailableUpdate = { version: string, blocked: string | null }
-type Progress = { stage: 'download', percent: number } | { stage: 'verify' | 'backup' | 'install' }
+type Progress = { stage: 'download', percent: number } | { stage: 'verify' | 'backup' | 'install' | 'pickLocal' | 'confirmLocal' }
 const label = (version: string) => version.replace('-beta.', tr(" · Beta "))
 export const currentBuild = () => label(import.meta.env.VITE_PULT_VERSION)
 
 export function useUpdates(automatic: boolean) {
+  const [local, setLocal] = useState<LocalBuild>()
   const [update, setUpdate] = useState<AvailableUpdate | null>(null)
   const available = update?.version ?? null
   const locationError = update?.blocked ? statusText(update.blocked) : ''
@@ -71,12 +76,34 @@ export function useUpdates(automatic: boolean) {
       setProgress(undefined)
     }
   }
-  return { available, checking, checked, error, locationError, progress, check, install }
+  async function localAction(build?: LocalBuild) {
+    if (active.current) return
+    active.current = true
+    setError('')
+    setProgress({ stage: build ? 'confirmLocal' : 'pickLocal' })
+    try {
+      if (build) {
+        await invoke('install_local_update', { sha256: build.sha256 })
+      } else {
+        setLocal(undefined)
+        const chosen = await invoke<LocalBuild | null>('pick_local_update')
+        if (chosen) setLocal(chosen)
+      }
+    } catch (e) {
+      setError(typeof e === 'string' ? statusText(e) : tr("Could not install the update. Try again."))
+    } finally {
+      active.current = false
+      setProgress(undefined)
+    }
+  }
+  return { available, checking, checked, error, locationError, progress, check, install, local, localAction, setLocal }
 }
 export type Updates = ReturnType<typeof useUpdates>
 
 function stageName(progress: Progress) {
   switch (progress.stage) {
+    case 'pickLocal': return tr('Select a local build')
+    case 'confirmLocal': return tr('Confirm the local update in the system dialog.')
     case 'download': return progress.percent ? tr("Downloaded {0}%", progress.percent) : tr("Downloading update…")
     case 'verify': return tr("Verifying package signature…")
     case 'backup': return tr("Creating backup…")
@@ -87,8 +114,9 @@ function stageName(progress: Progress) {
 export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
   updates: Updates, drafts: boolean, signingIn: boolean, canRestart?: () => boolean,
 }) {
-  const { available, checked, checking, progress, error, locationError, check, install } = updates
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const { available, checked, checking, progress, error, locationError, check, install, local, localAction } = updates
+  const background = useAgents(s => s.tasks.length > 0)
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || background
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
     drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''
@@ -107,7 +135,24 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
         checked && !checking && <small>{tr("Last checked ·")} {checked.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</small>}
     </div>
     {error && <p className="warning" role="alert">{error}</p>}
-    {available && !checking && !progress && (locationError ? <p className="warning" role="status">{locationError}</p> : <>
+    {(localUpdates || local) && <div className="local-update">
+      <h4>{tr('Local update')}</h4>
+      <small>{tr('Choose a trusted Pult installer for an installed copy or a portable EXE for a portable copy. Publisher verification is unavailable for local builds.')}</small>
+      <div className="flex items-center flex-wrap gap-2">
+        <button disabled={checking || !!progress} onClick={() => void localAction()}>{tr('Select a local build')}</button>
+        {local && <button className="plain" disabled={!!progress} onClick={() => updates.setLocal(undefined)}>{tr('Cancel')}</button>}
+      </div>
+      {local && <>
+        <strong>{currentBuild()} → {local.version} · {local.name}</strong>
+        <small className="break-all">SHA-256 · {local.sha256}</small>
+        <small>{tr('Pult will check the selected file again, back up your database and restart.')}</small>
+        {blocked && <p className="warning">{blocked}</p>}
+        <button className="primary" disabled={!!blocked || checking || !!progress} onClick={() => {
+          if (!canRestart || canRestart()) void localAction(local)
+        }}><ArrowDownToLine />{tr('Update and restart')}</button>
+      </>}
+    </div>}
+    {available && !local && !checking && !progress && (locationError ? <p className="warning" role="status">{locationError}</p> : <>
       <p>{tr("Pult will verify the signature, back up your data and restart after installation.")}</p>
       {blocked && <p className="warning">{blocked}</p>}
       <button className="primary" disabled={!!blocked} onClick={() => {

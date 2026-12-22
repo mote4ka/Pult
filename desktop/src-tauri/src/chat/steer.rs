@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 pub(crate) const UNCONFIRMED: Failure =
     Failure("Codex did not confirm the follow-up. Check the conversation before resending.");
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Message {
     chat: String,
@@ -197,6 +197,13 @@ pub(crate) async fn steer_turn(
     runtime: State<'_, Runtime>,
     message: Message,
 ) -> Result<()> {
+    if let Some(proxy) = runtime.workers.get(&message.operation)? {
+        return proxy.call(super::background::Control::Steer(message)).await;
+    }
+    deliver(&state, &runtime, message).await
+}
+
+pub(super) async fn deliver(state: &Store, runtime: &Runtime, message: Message) -> Result<()> {
     let route = runtime.destination(&message)?;
     if (message.text.trim().is_empty() && message.attachments.is_empty())
         || message.text.encode_utf16().count() > 32000
@@ -216,7 +223,7 @@ pub(crate) async fn steer_turn(
         if !permitted(&state.open()?, &route.project, &message.profile, true)? {
             return Err(UNAVAILABLE);
         }
-        Some((state.inner().clone(), id))
+        Some((state.clone(), id))
     } else {
         if !message.attachments.is_empty() || message.profile != "codex" {
             return Err(STALE);

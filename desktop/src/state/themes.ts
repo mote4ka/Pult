@@ -196,8 +196,16 @@ export function resolveTheme(library: Library, id = library.active) {
   return { ...preset, accent, surface, side: tone(preset.side), editor: tone(preset.editor), bubble, look }
 }
 
+export const defaultTheme = 'codex'
+
+export function needsThemeChoice() {
+  try {
+    return !localStorage.getItem(key) && !localStorage.getItem('theme')
+  } catch { return false }
+}
+
 export function loadThemes(): Library {
-  const library: Library = { active: 'standard', custom: [] }
+  const library: Library = { active: defaultTheme, custom: [] }
   try {
     const legacy = localStorage.getItem('theme')
     if (presets.some(t => t.id === legacy)) library.active = legacy!

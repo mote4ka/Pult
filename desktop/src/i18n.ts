@@ -86,7 +86,7 @@ export function statusText(value: string) {
 
 export function quotaText(value: string) {
   // The quota journal uses stable provider labels for threshold deduplication.
-  return value.replace(/Лимит восстановлен · | · лимит исчерпан| · осталось | \(досрочно\)|Неделя|Основной|Второй|\d+ (?:ч|мин)/g, part => {
+  return value.replace(/ · возможное исчерпание в течение часа|Лимит восстановлен · | · лимит исчерпан| · осталось | \(досрочно\)|Неделя|Основной|Второй|\d+ (?:ч|мин)/g, part => {
     const duration = /^(\d+) (ч|мин)$/.exec(part)
     return duration ? tr(duration[2] === 'ч' ? '{0} h' : '{0} min', duration[1]!) : statusText(part)
   })

@@ -14,9 +14,11 @@ interface Request {
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Progress = { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+type Progress = { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
 type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
 export type Running = {
+  background?: boolean
+  queued?: boolean
   permission?: Prompt | null
   started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
   operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
@@ -27,7 +29,7 @@ interface Streams {
   jobs: Record<string, Running | undefined>
   status: Record<string, Status | undefined>
   errors: Record<string, string>
-  view?: { id: string, rows: Turn[] } | undefined
+  view?: { id: string, rows: Turn[], invalidate?: string } | undefined
 }
 export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {} }))
 const empty: Turn[] = []
@@ -38,6 +40,7 @@ export function useConversation(chat: Conversation, files?: string | null, polic
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
   const rows = useStreams(s => s.view?.id === id ? s.view.rows : empty)
+  const invalidate = useStreams(s => s.view?.id === id ? s.view.invalidate : undefined)
   useEffect(() => {
     useStreams.setState(s => ({
       view: { id, rows: s.jobs[id]?.rows ?? [] },
@@ -46,7 +49,7 @@ export function useConversation(chat: Conversation, files?: string | null, polic
     return () => useStreams.setState({ view: undefined })
   }, [id, files, policy])
   useEffect(() => {
-    if (job || rows.length === chat.turns) return
+    if (job || (!invalidate && rows.length === chat.turns)) return
     let cancelled = false
     void history(id).then(result => {
       if (!cancelled) useStreams.setState({ view: { id, rows: result } })
@@ -54,7 +57,7 @@ export function useConversation(chat: Conversation, files?: string | null, polic
       if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
     })
     return () => { cancelled = true }
-  }, [id, chat.turns, !!job, rows.length, files, policy])
+  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate])
   return { job, rows: job?.rows ?? rows, error }
 }
 
@@ -170,13 +173,14 @@ export function steer(id: string, job: Running, text: string, files: Upload[], c
   patch({ steering, steerError: '', additions: [...previous, { ...message, pending: true }] })
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
+  background = background && localHead === undefined
   const operation = crypto.randomUUID()
   const attachments = previews(request.attachments)
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, background, queued: background, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))
@@ -198,7 +202,8 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       useStreams.setState(state => {
         const job = state.jobs[id]
         if (job?.operation !== operation) return state
-        const update = event.kind === 'accepted' ? { accepted: true }
+        const update = event.kind === 'running' ? { queued: false }
+          : event.kind === 'accepted' ? { accepted: true, queued: false }
           : event.kind === 'permission' ? { permission: event.value }
           : event.kind === 'tokens' ? { tokens: event.value }
           : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
@@ -208,7 +213,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     }
     const args = { stream, request: { ...request, operation } }
     if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
-    else await invoke('send_message', args)
+    else await invoke(background ? 'start_agent' : 'send_message', args)
     acknowledge()
   } catch (e) {
     failure = describe(e)

@@ -35,6 +35,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(isTauri).mockReturnValue(false)
   localStorage.clear()
+  localStorage.setItem('theme', 'standard')
   useStreams.setState({ jobs: {}, status: {}, errors: {}, view: undefined })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -303,6 +304,60 @@ describe('Workspace', () => {
     expect(screen.queryByText('Создать копию')).toBeNull()
   })
 
+  it('loads project statistics on demand and keeps manually entered prices across visits', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'usage_report') return [
+        { project: 'atlas', chat: 'atlas', profile: 'a', requests: 2, timed: 1, elapsed: 90000, measured: 1, tokens: 75 },
+        { project: 'forma', chat: 'forma', profile: 'b', requests: 1, timed: 1, elapsed: 10000, measured: 1, tokens: 15 },
+      ]
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByLabelText('Сообщение')
+    await user.keyboard('{Control>}2{/Control}')
+    const summary = await screen.findByText('Статистика использования')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'usage_report')).toBe(false)
+    await user.click(summary)
+    await screen.findByText('90*')
+    await user.selectOptions(screen.getByLabelText('Фильтр по проекту'), 'atlas')
+    await user.selectOptions(screen.getByLabelText('Группировать по'), 'chat')
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('75*')).toBeDefined()
+    expect(table.getByText('00:01:30*')).toBeDefined()
+    await user.click(screen.getByText('Календарь подписок'))
+    const price = 'Стоимость в месяц для Студия'
+    await user.click(await screen.findByRole('button', { name: price }))
+    await user.type(screen.getByRole('textbox', { name: price }), '12,50')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    const calendar = screen.getByText('Календарь подписок')
+    await user.click(calendar)
+    await waitFor(() => expect(screen.queryByText('Расходы в месяц по указанным ценам')).toBeNull())
+    await user.click(calendar)
+    expect((await screen.findByRole('button', { name: price })).textContent).toContain('12,50')
+  })
+
+  it('offers Codex once on a clean start and keeps the chosen theme', async () => {
+    localStorage.removeItem('theme')
+    const user = userEvent.setup()
+    const first = render(<App />)
+    const welcome = await screen.findByRole('dialog', { name: 'Выберите тему' })
+    expect(document.documentElement.dataset.theme).toBe('codex')
+    const buttons = within(welcome).getAllByRole('button')
+    expect(buttons[0]?.textContent).toBe('Стандартная')
+    expect(buttons[1]).toBe(within(welcome).getByRole('button', { name: 'Codex', pressed: true }))
+    expect(document.activeElement).toBe(buttons[1])
+    await user.click(within(welcome).getByRole('button', { name: 'Claude Code' }))
+    expect(document.documentElement.dataset.theme).toBe('claude')
+    await user.click(within(welcome).getByRole('button', { name: 'Продолжить' }))
+    first.unmount()
+    vi.mocked(invoke).mockResolvedValueOnce(seed())
+    render(<App />)
+    await screen.findByLabelText('Сообщение')
+    expect(screen.queryByText('Выберите тему')).toBeNull()
+    expect(document.documentElement.dataset.theme).toBe('claude')
+  })
+
   it('restores the selected theme independently of the current chat', async () => {
     const user = userEvent.setup()
     const first = render(<App />)
@@ -409,11 +464,24 @@ describe('Workspace', () => {
     expect(useWorkspace.getState().chatId).toBe('atlas')
     await user.type(screen.getByLabelText('Сообщение'), 'черновик')
     await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByRole('button', { name: 'Модели аккаунта' }))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One' }))
     await user.keyboard('{ArrowDown}{Enter}')
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
       revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
     })
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    const slider = screen.getByRole('slider', { name: 'Уровень рассуждения' })
+    expect(slider.getAttribute('max')).toBe('1')
+    fireEvent.change(slider, { target: { value: '1' } })
+    await waitFor(() => expect(state.chats[0]!.effort).toBe('high'))
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByLabelText('Вернуть уровень по умолчанию'))
+    await waitFor(() => expect(state.chats[0]!.effort).toBe('medium'))
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.click(screen.getByLabelText('Использовать классический выбор модели'))
+    await user.click(screen.getByText('Готово'))
+    expect(JSON.parse(localStorage.getItem('daily-settings')!).classicPicker).toBe(true)
     await user.click(screen.getByLabelText('Выбрать модель'))
     await user.click(screen.getByRole('button', { name: /Рассуждение/ }))
     await user.click(screen.getByRole('button', { name: 'Высокий' }))

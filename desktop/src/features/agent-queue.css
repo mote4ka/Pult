@@ -1,0 +1,9 @@
+.topline .agent-count { padding: 6px; gap: 4px; font-variant-numeric: tabular-nums; }
+.topline .agent-count[data-alert] { color: var(--warning); }
+.agent-mode { color: var(--mint); font-size: 12px; }
+.agent-queue p { white-space: normal; font-size: 13px; }
+.agent-row { display: flex; align-items: center; padding: 6px 0; gap: 10px; border-top: 1px solid var(--edge); }
+.agent-row button.plain { flex: 1; min-width: 0; display: grid; text-align: left; justify-content: start; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
+.agent-row .icon { color: var(--warning); }
+.agent-row .icon svg { width: 14px; fill: currentColor; }
+@media (max-width: 940px) { .route .agent-mode { max-width: 90px; white-space: normal; } }

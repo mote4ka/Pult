@@ -47,7 +47,7 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
   </Lettering></div>
 }
 
-export const Message = memo(function Message({ turn: t, name }: { turn: Turn, name: string }) {
+export const Message = memo(function Message({ turn: t, name, running }: { turn: Turn, name: string, running?: boolean }) {
   useLanguage()
   const menu = useMenu()
   const timeline = splitTimeline(t)
@@ -70,7 +70,7 @@ export const Message = memo(function Message({ turn: t, name }: { turn: Turn, na
       <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
       <FileChanges steps={t.steps} />
       {t.answer && <Answer text={t.answer} />}
-      {t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
+      {!running && t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">
         {t.answer && <CopyText value={t.answer} label={tr("Copy reply")} />}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>

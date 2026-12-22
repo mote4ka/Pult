@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.22.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.24.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -13,7 +13,11 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 1. 打开[最新版本](https://github.com/mote4ka/Pult/releases/latest)。**Windows x64** 用户可选择安装程序（`Pult-Setup.exe`）或免安装版（`Pult.exe`）。**macOS 和 Fedora** 用户请通过版本说明中的链接打开最近一次跨平台发布。在 Apple Silicon Mac 上，解压 `Pult-macOS.zip` 并将 `Pult.app` 移到“应用程序”文件夹。测试版尚未通过 Apple 公证。在 Fedora 44 x86_64 上，下载 RPM 并展开 Fedora 安装说明。版本说明中还提供了校验和链接。
 2. 打开 **账号 → 连接指南**。如果 Pult 找不到 [Codex CLI](https://github.com/openai/codex#installation)，点击 **立即安装 Codex CLI**。Pult 会下载并验证客户端，所有配置共用一次安装。点击 **使用 ChatGPT 登录**。如需使用其他浏览器或浏览器配置，点击 **复制链接** 并在同一台电脑上打开。Pult 最多等待 10 分钟。
 3. 在 **账号** 页面核对邮箱地址、工作区和剩余额度。第一个配置会使用现有的 Codex CLI 登录状态。
-4. 点击 **新建聊天**。点击发送箭头旁的模型名称即可选择模型和推理强度。
+4. 点击 **新建聊天**。点击发送箭头旁的模型名称，通过滑块调节推理强度。在弹出面板中点击模型名可切换模型。前往 **设置 → 通用** 可恢复经典选择器。
+
+在 0.24.0 中，开启 **设置 → 通用 → 后台代理** 后，关闭 Pult 仍可继续执行项目任务。最多两个代理同时运行。重新打开 Pult 即可查看队列、停止任务或阅读已保存的回复。如需补充消息或批准权限，请保持 Pult 打开。从 0.23.1 开始，Windows x64 用户还可以在 **设置 → 更新** 中选择可信的本地版本。应用不会验证本地版本的发布者。
+
+在 0.23.0 中，**账号** 页面提供本地额度预测、项目聊天统计和订阅日历。手动输入月费后，可按币种分别查看合计。
 
 **语言** 默认跟随操作系统。打开 **设置 → 通用 → 语言**，可手动选择英语、俄语或简体中文，也可恢复 **跟随系统**。系统语言不受支持时使用英语。选择会保存在此设备上，切换语言不会更改当前聊天、草稿或项目名称。
 
@@ -112,7 +116,7 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 
 拖动侧边栏右边缘调整宽度，双击可恢复默认宽度。重新启动后将保留设置。
 
-[查看主题选择界面](test/previews/pult-themes.png)。所选主题适用于此设备上的所有项目。默认主题为深石墨色搭配绿色强调色。可导入的示例有[暮色](desktop/themes/twilight.json)和[纸张](desktop/themes/paper.json)。
+[查看主题选择界面](test/previews/pult-themes.png)。所选主题适用于此设备上的所有项目。首次启动时可选择主题，默认选中 Codex。升级会保留已选的主题。可导入的示例有[暮色](desktop/themes/twilight.json)和[纸张](desktop/themes/paper.json)。
 
 | 标准 | Codex | Claude Code |
 | :---: | :---: | :---: |

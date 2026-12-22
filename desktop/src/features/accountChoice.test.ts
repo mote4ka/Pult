@@ -55,3 +55,16 @@ it('respects disabled profiles, project access and context restrictions', () => 
   expect(nextAccount({ ...project, blocked: ['b'] }, chat, pool, accounts, current, 2001)).toBeUndefined()
   expect(nextAccount(project, chat, pool.map(p => ({ ...p, enabled: p.id !== 'b' })), accounts, current, 2001)).toBeUndefined()
 })
+
+it('ranks projected reserves within the current reset and favors known context on a tie', () => {
+  const accounts = { b: status('b', 60, 80), c: status('c', 50, 90) }
+  const b = { label: '5 ч', rate: 72, depletedAt: 5000, reset: 3000 }
+  const choose = (rate: number) => nextAccount(project, chat, pool, accounts, current, 2001, false, { b: [{ ...b, rate }] })
+  expect(choose(72)?.profile.id).toBe('c')
+  expect(choose(30)?.profile.id).toBe('b')
+  accounts.b = status('b', 50, 70)
+  const recipient = { id: 'c', identity: 'login-c' }
+  expect(nextAccount(project, { ...chat, recipient }, pool, accounts, current, 2001)?.profile.id).toBe('c')
+  expect(nextAccount(project, { ...chat, recipient: { ...recipient, identity: 'other' } },
+    pool, accounts, current, 2001)?.profile.id).toBe('b')
+})

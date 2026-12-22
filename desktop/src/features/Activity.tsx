@@ -116,7 +116,7 @@ export function Activity({ job }: { job: Running }) {
     return () => clearInterval(timer)
   }, [])
   const elapsed = Math.max(0, now - job.started)
-  const label = job.answer ? tr("Writing a reply") : stages[Math.floor(elapsed / 6000) % stages.length]
+  const label = job.queued ? tr('Queued') : job.answer ? tr("Writing a reply") : stages[Math.floor(elapsed / 6000) % stages.length]
   return <div className="work-progress">
     {job.accepted && job.attachments?.length ? <details className="tool-row sent-files">
       <summary><Paperclip /><span>{[

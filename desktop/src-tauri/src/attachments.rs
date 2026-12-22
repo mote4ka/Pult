@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 const INVALID: Failure = Failure("Invalid or oversized attachment.");
 pub(crate) const NO_IMAGES: Failure = Failure("This model does not accept images.");
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Attachment {
     Image {

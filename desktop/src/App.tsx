@@ -5,11 +5,15 @@ import { draftTargets, type DraftTarget } from './state/draftAccess'
 import { DraftsDialog } from './features/Drafts'
 import { ContextMenus, useMenu } from './features/ContextMenu'
 import { useWorkspaceMenus } from './features/WorkspaceMenus'
-import { Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
-import { useUpdates } from './features/Updates'
+import { Download, Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
+import { localUpdates, useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
 import { Snowfall } from './features/Snowfall'
-import { foreground, useThemes } from './state/themes'
+import { AgentQueue } from './features/AgentQueue'
+import { useAgents } from './state/agents'
+import { ThemeWelcome } from './features/ThemeWelcome'
+import { ClassicPicker } from './features/ModelPicker'
+import { foreground, needsThemeChoice, useThemes } from './state/themes'
 import { Sidebar, titleOf } from './features/Sidebar'
 import { LocalChat, useLocalChats } from './features/LocalChats'
 import mark from '../mark.svg'
@@ -17,7 +21,9 @@ import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { Setup, useCliInstall, useLogin } from './features/Setup'
-import { QuotaHistory, Usage, useAccounts } from './features/Usage'
+import { UsageReport } from './features/UsageReport'
+import { SubscriptionCalendar } from './features/SubscriptionCalendar'
+import { QuotaForecast, QuotaHistory, Usage, useAccounts } from './features/Usage'
 import { AccountSuggestion, ModelComparison } from './features/AccountTools'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
@@ -94,9 +100,10 @@ export default function App() {
 function Workspace() {
   const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
+  const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
-  const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | null>(null)
+  const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | 'Updates' | null>(null)
   const [draftsOpen, showDrafts] = useState(false)
   const manageDrafts = () => showDrafts(true)
   const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number }>()
@@ -117,9 +124,13 @@ function Workspace() {
   }, [source, book])
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, showPool] = useState(false)
-  const answering = useStreams(s => !!s.jobs[chatId])
+  function hasJob(id: string) {
+    return !!useStreams.getState().jobs[id] || useAgents.getState().tasks.some(t => t.chat === id)
+  }
+  const detached = useAgents(s => s.tasks.some(t => t.chat === chatId))
+  const answering = useStreams(s => !!s.jobs[chatId]) || detached
   const [setupId, setSetupId] = useState<string | null>()
-  const { journal, reminder } = useReminders(data?.profiles, accounts, settings, now, !!setupId)
+  const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
   function setPool(value: boolean) {
     library.open()
     setSetupId(null)
@@ -139,7 +150,7 @@ function Workspace() {
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   useEffect(() => {
-    if (!data || !project || setupId !== undefined || busy || dialog || preferences || draftsOpen || searching || local) return
+    if (welcome || !data || !project || setupId !== undefined || busy || dialog || preferences || draftsOpen || searching || local) return
     if (data.chats.some(c => c.turns > 0) || Array.from(routing.drafts.values()).some(hasDraft)) {
       setSetupId(null)
       return
@@ -149,11 +160,11 @@ function Workspace() {
     if (eligible.every(p => accounts[p.id]?.missingCli || accounts[p.id]?.login)) {
       guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
     } else setSetupId(null)
-  }, [data, project, setupId, accounts, busy, dialog, preferences, draftsOpen, searching, local])
+  }, [welcome, data, project, setupId, accounts, busy, dialog, preferences, draftsOpen, searching, local])
   const [composer, resetComposer] = useState(0)
   async function create(id: string, group?: string) {
-    const { jobs, status } = useStreams.getState()
-    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !jobs[c.id] && !status[c.id] && emptyChat(c, routing.drafts))
+    const { status } = useStreams.getState()
+    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !status[c.id] && emptyChat(c, routing.drafts))
     if (blank) {
       for (const [key, text] of routing.drafts) {
         if (!hasDraft(text) && JSON.parse(key)[0] === blank.id) book.put(key)
@@ -222,7 +233,7 @@ function Workspace() {
       if (!destination || !conversation || conversation.archived || !available(destination, profile)) return false
       const { current } = routing.resolve(destination, data.profiles, conversation)
       if (current.id !== profile.id || current.identity !== account.identity) {
-        if (useStreams.getState().jobs[item.id] || !await routing.choose(destination, conversation, profile, false)) return false
+        if (hasJob(item.id) || !await routing.choose(destination, conversation, profile, false)) return false
       }
       library.open()
       useWorkspace.getState().select(destination.id, conversation.id)
@@ -285,6 +296,7 @@ function Workspace() {
     {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
+    <ClassicPicker.Provider value={settings.classicPicker}>
     <main className={pool ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
@@ -310,7 +322,20 @@ function Workspace() {
             {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
           </div>
         </>}
+        <AgentQueue data={data} enabled={settings.backgroundAgents} settings={() => showPreferences('General')}
+          show={(projectId, chatId) => {
+            setPool(false)
+            showSearch(false)
+            useWorkspace.getState().select(projectId, chatId)
+          }} />
+        {localUpdates && !pool && <button className="icon" title={tr('Local update')} aria-label={tr('Local update')}
+          onClick={() => showPreferences('Updates')}><Download /></button>}
       </header>
+      {updates.local && !pool && <div className="reminder" role="status">
+        <strong>Pult {updates.local.version}</strong>
+        <button className="plain" onClick={() => showPreferences('Updates')}>{tr('Update and restart')}</button>
+        <button className="icon ml-auto" aria-label={tr('Cancel')} disabled={!!updates.progress} onClick={() => updates.setLocal(undefined)}>×</button>
+      </div>}
       {reminder}
       {book.error && !preferences && <p className="warning my-2" role="alert">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
       {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
@@ -324,13 +349,13 @@ function Workspace() {
         chat={async () => {
           const route = routing.resolve(project, profiles, chat)
           const switching = route.current.id !== setup.id || route.changed
-          if (switching && chat && !emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+          if (switching && chat && !emptyChat(chat, routing.drafts) && !hasJob(chat.id)) {
             setPool(false)
             chooseRecipient(setup)
             return
           }
           let destination = chat
-          if (!destination || useStreams.getState().jobs[destination.id]) {
+          if (!destination || hasJob(destination.id)) {
             await create(project.id)
             const next = useWorkspace.getState()
             destination = next.data?.chats.find(c => c.id === next.chatId && c.project === project.id)
@@ -346,13 +371,17 @@ function Workspace() {
           </div>
         </div>
         {!count && <div className="notice">{tr("No accounts available. Enable a profile in the pool or check project access.")}</div>}
-        {chat && <AccountSuggestion {...{ project, profiles, accounts, chat }} current={routing.resolve(project, profiles, chat).current}
+        {chat && <AccountSuggestion {...{ project, profiles, accounts, chat, forecasts }} current={routing.resolve(project, profiles, chat).current}
           disabled={busy || answering} review={p => { setPool(false); chooseRecipient(p) }} />}
         <section aria-label={tr("Profiles")}>
           <div className="grid-row columns" aria-hidden="true"><span>{tr("Profile")}</span><span className="limits">{tr("Sign-in and limits")}</span><span>{tr("Subscription reminder")}</span><span>{tr("In project")}</span><span className="text-center">{tr("In pool")}</span></div>
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, chat, p, true)} />)}
         </section>
         <p className="hint">{tr("The subscription date is only for reminders. You can sign in without it. Pult checks the recipient and limits before sending.")}</p>
+        <QuotaForecast {...{ profiles, accounts, forecasts }} />
+        <UsageReport data={data} now={now} />
+        <SubscriptionCalendar profiles={profiles} scope={scope} now={now}
+          edit={profile => open({ kind: 'subscription', profile })} />
         <ModelComparison {...{ project, profiles, accounts, chat, checking }} pending={login.pending} refresh={refreshUsage} />
         <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} now={now} />
         <section className="note">
@@ -363,10 +392,12 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
+      </> : chat ? <Chat background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
         transfer={review?.chat === chat.id ? review.transfer : undefined} recover={review?.chat === chat.id ? review.recover : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
+    </ClassicPicker.Provider>
+    {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
     {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}

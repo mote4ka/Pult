@@ -16,11 +16,16 @@ export function Popup({ className, children, trigger, close, label, style, menu 
       node.style.top = Math.max(6, Math.min(Number(style?.top), window.innerHeight - height - 6)) + 'px'
     }
     const selected = node.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled')
-    ;(selected ?? node.querySelector<HTMLButtonElement>('button:enabled'))?.focus()
+    ;(node.querySelector<HTMLInputElement>('input[type=range]') ?? selected ?? node.querySelector<HTMLButtonElement>('button:enabled'))?.focus()
   }, [label, menu, style?.left, style?.top])
 
   function navigate(e: KeyboardEvent<HTMLDivElement>) {
     if (e.nativeEvent.isComposing) return
+    if (e.key === 'Tab' && panel.current?.querySelector('input[type=range]')) {
+      const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled'))
+      const next = items[items.indexOf(document.activeElement as HTMLElement) + (e.shiftKey ? -1 : 1)]
+      if (next) { e.preventDefault(); next.focus(); return }
+    }
     if (e.key === 'Escape' || e.key === 'Tab') {
       e.stopPropagation()
       if (e.key === 'Escape') e.preventDefault()
@@ -28,6 +33,7 @@ export function Popup({ className, children, trigger, close, label, style, menu 
       close()
       return
     }
+    if (e.target instanceof HTMLInputElement) return
     const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
     const index = items.findIndex(item => item === document.activeElement)
     const last = items.length - 1

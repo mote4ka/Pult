@@ -24,6 +24,9 @@ const CHANGED: Failure = Failure("Доступная версия изменил
 #[cfg(any(target_os = "macos", test))]
 mod macos;
 
+#[cfg(windows)]
+pub(crate) mod local;
+
 fn check_location() -> Result<()> {
     #[cfg(target_os = "macos")]
     macos::check_location()?;
