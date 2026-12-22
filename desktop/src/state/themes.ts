@@ -8,7 +8,7 @@ export const colors = {
   accent: "Accent", surface: "Chat background", side: "Sidebar", editor: "Message field", bubble: "My messages",
 } as const
 export const fonts = {
-  system: { name: "System", family: 'inherit' },
+  system: { name: "System", family: '"Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
   serif: { name: "Serif", family: 'Georgia, "Times New Roman", serif' },
   mono: { name: "Monospace", family: 'Consolas, Menlo, monospace' },
 } as const
@@ -335,6 +335,13 @@ function useLocalFlag(key: string) {
   }] as const
 }
 
+export function themeEffects(theme: Theme, motion: boolean, eco: boolean) {
+  return {
+    glass: !eco && theme.look?.shader === 'glass',
+    effect: motion ? theme.look?.effect ?? 'classic' : 'none' as const,
+  }
+}
+
 export function useThemes() {
   const [library, setLibrary] = useState(loadThemes)
   const [preview, setPreview] = useState<SavedTheme | null>(null)
@@ -350,8 +357,7 @@ export function useThemes() {
   }, [])
   const theme = preview ?? active
   const motion = !eco && !reduced
-  const glass = !eco && theme.look?.shader === 'glass'
-  const effect = motion ? theme.look?.effect ?? 'classic' : 'none'
+  const { glass, effect } = themeEffects(theme, motion, eco)
   useLayoutEffect(() => {
     const root = document.documentElement
     root.dataset.effect = effect

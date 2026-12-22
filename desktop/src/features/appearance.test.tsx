@@ -1,15 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { File as LocalFile } from 'node:buffer'
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
 import { defaultTheme, exportTheme, families, importTheme, loadThemes, parseTheme, presets, useThemes, variables } from '../state/themes'
 import { tr } from '../i18n'
+import { Wallpaper } from './Wallpaper'
+import * as media from '../state/themeMedia'
 import { inspectMedia } from '../state/themeMedia'
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   localStorage.clear()
 })
 
@@ -17,9 +22,119 @@ function Panel() {
   const themes = useThemes()
   const [editing, edit] = useState(false)
   const [pending, setPending] = useState(false)
-  return <Customization {...{ themes, editing, edit, pending, setPending }} />
+  return <>
+    <Wallpaper theme={themes.theme} motion={themes.motion} />
+    <Customization {...{ themes, editing, edit, pending, setPending }} />
+  </>
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
+const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value
+
+describe('theme editor', () => {
+  it('resets one field to the selected variant, including invalid hex and explicit text colors', () => {
+    render(<Panel />)
+    click('Создать тему')
+    change('Основа', 'text-violet')
+    change('Акцент', 'bad')
+    change('Фон чата', '#111aaa')
+    expect(screen.getByRole('alert')).toBeDefined()
+    click('Сбросить • Акцент')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(value('Акцент')).toBe('#c19bff')
+    expect(value('Фон чата')).toBe('#111aaa')
+    click('Авто • Заголовки')
+    expect(value('Заголовки')).not.toBe('#ffacdf')
+    click('Сбросить • Заголовки')
+    expect(value('Заголовки')).toBe('#ffacdf')
+    click('Текст и размеры')
+    change('Шрифт чата', 'serif')
+    change('Размер текста', '24')
+    change('Ширина чата', '955')
+    click('Сбросить • Шрифт чата')
+    click('Сбросить • Размер текста')
+    expect(value('Шрифт чата')).toBe('mono')
+    expect(value('Размер текста')).toBe('15')
+    expect(value('Ширина чата')).toBe('955')
+    click('Сохранить тему')
+    expect(loadThemes().custom[0]).toMatchObject({ base: 'text-violet', width: 955, surface: '#111aaa', look: { heading: '#ffacdf' } })
+  })
+
+  it('isolates wallpaper, frame, glass, reply effects and colors until save', () => {
+    localStorage.setItem('theme', 'omarchy')
+    const { container } = render(<Panel />)
+    const root = document.documentElement
+    const wallpaper = container.querySelector('.wallpaper img')!
+    const style = root.style.cssText
+    click('Создать тему')
+    change('Основа', 'lucid-lagoon')
+    const sample = screen.getByRole('img', { name: 'Предпросмотр темы' })
+    expect(sample.dataset).toMatchObject({ theme: 'lucid', frame: 'tiled', effect: 'focus' })
+    expect(sample.hasAttribute('data-glass')).toBe(true)
+    expect(sample.querySelector('img')?.src).not.toBe(wallpaper.getAttribute('src'))
+    expect(sample.querySelector('.letter')).not.toBeNull()
+    click('Фон')
+    change('Тонировка фона', '26')
+    change('По горизонтали', '82')
+    click('Сбросить • Тонировка фона')
+    expect(value('Тонировка фона')).toBe('69')
+    expect(sample.querySelector<HTMLElement>('.wallpaper')?.style.objectPosition).toBe('82% 50%')
+    click('Панели')
+    change('Размытие стекла', '27')
+    change('Вид панелей', 'plain')
+    click('Сбросить • Размытие стекла')
+    expect(sample.style.getPropertyValue('--glass-blur')).toBe('16px')
+    expect(sample.dataset.frame).toBe('plain')
+    click('Ответы')
+    change('Появление текста', 'none')
+    expect(sample.querySelector('.letter')).toBeNull()
+    expect(root.style.cssText).toBe(style)
+    expect(root.dataset).toMatchObject({ theme: 'omarchy', effect: 'type', frame: 'terminal' })
+    expect(root.hasAttribute('data-glass')).toBe(false)
+    expect(wallpaper.isConnected).toBe(true)
+    expect(loadThemes().custom).toHaveLength(0)
+    click('Отмена')
+    expect(wallpaper.isConnected).toBe(true)
+    expect(sample.isConnected).toBe(false)
+  })
+
+  it('restores a saved local image without reverting other edits and releases only draft URLs', async () => {
+    const saved = { ...presets[0]!, id: 'custom-' + crypto.randomUUID(), name: 'Море', media: crypto.randomUUID(), accent: '#1177aa' }
+    localStorage.setItem('pult-themes-v1', JSON.stringify({ custom: [saved], active: saved.id }))
+    const old = new LocalFile(['saved'], 'saved.png', { type: 'image/png' })
+    const picked = new LocalFile(['new'], 'new.png', { type: 'image/png' })
+    vi.spyOn(media, 'readMedia').mockResolvedValue(old as unknown as Blob)
+    vi.spyOn(media, 'inspectMedia').mockResolvedValue(undefined)
+    const revoke = vi.fn()
+    let count = 0
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = (file: Blob) => 'blob:' + (file === picked ? 'new' : 'saved') + ++count
+      static revokeObjectURL = revoke
+    })
+    const { container } = render(<Panel />)
+    await waitFor(() => expect(container.querySelector('img')?.src).toBe('blob:saved1'))
+    click('Изменить Море')
+    change('Акцент', '#fedcba')
+    change('Фон чата', '#222222')
+    change('К каким значениям сбрасывать параметры', 'opening')
+    click('Сбросить • Акцент')
+    expect(value('Акцент')).toBe('#1177aa')
+    click('Фон')
+    const preview = () => container.querySelector<HTMLImageElement>('.theme-sample img')?.src
+    await waitFor(() => expect(preview()).toBe('blob:saved2'))
+    fireEvent.change(screen.getByLabelText('Файл фона'), { target: { files: [picked] } })
+    await waitFor(() => expect(preview()).toBe('blob:new3'))
+    expect(revoke).toHaveBeenCalledWith('blob:saved2')
+    click('Сбросить • Фон приложения')
+    await waitFor(() => expect(preview()).toBe('blob:saved4'))
+    expect(revoke).toHaveBeenCalledWith('blob:new3')
+    expect(revoke).not.toHaveBeenCalledWith('blob:saved1')
+    click('Сохранить')
+    expect(loadThemes().custom[0]).toMatchObject({ media: saved.media, accent: saved.accent, surface: '#222222' })
+    expect(container.querySelector('img')?.src).toBe('blob:saved1')
+  })
+})
 
 describe('advanced themes', () => {
   it('stores accents separately from personal themes and resets only the selected preset', () => {

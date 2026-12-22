@@ -1,12 +1,12 @@
 import { statusText, tr } from '../i18n'
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, Download, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowUp, Check, ChevronDown, Download, Maximize2, Pencil, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { accentPresets, colors, exportTheme, families, familyOf, fonts, foreground, hex, importTheme, mainPresets, parseTheme, resolveTheme, uniqueName } from '../state/themes'
+import { accentPresets, colors, exportTheme, families, familyOf, foreground, hex, importTheme, mainPresets, parseTheme, resolveTheme, themeEffects, uniqueName, variables } from '../state/themes'
 import { Glass } from './Glass'
 import { Letters } from './Lettering'
 import { Wallpaper } from './Wallpaper'
-import { tabs, ThemeControls } from './ThemeControls'
+import { ResetField, tabs, ThemeControls } from './ThemeControls'
 import type { Tab } from './ThemeControls'
 import { discardMedia, inspectMedia, storeMedia } from '../state/themeMedia'
 import { defaults } from '../state/appearance'
@@ -69,21 +69,48 @@ function Thumbnail({ theme: t }: { theme: Theme }) {
 }
 
 function ThemeSample({ theme: t, themes, run }: { theme: SavedTheme, themes: Themes, run: number }) {
-  return <div className="theme-sample" aria-hidden="true" style={{ background: t.surface, color: foreground(t.surface) }}>
-    <Wallpaper theme={t} motion={themes.motion} />
-    <div className="sample-side" style={{ color: foreground(t.side) }}>
-      <span style={{ background: t.accent }} /><i /><i /><i />
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [height, setHeight] = useState<number>()
+  const expanded = height !== undefined
+  const { motion, eco } = themes
+  const { effect, glass } = themeEffects(t, motion, eco)
+  const style = Object.fromEntries(Object.entries(variables(t)).map(([k, v]) => ['--' + k, v])) as CSSProperties
+  const sample = <div className="theme-sample" style={style} role="img" aria-label={tr("Theme preview")}
+    data-theme={familyOf(t.base)?.id} data-frame={t.look?.frame ?? 'plain'} data-effect={effect}
+    data-glass={glass || undefined}>
+    <Wallpaper theme={t} motion={motion} />
+    <div className="sample-side">
+      <span>Pult</span><i /><i /><i />
     </div>
-    <div style={{ fontSize: t.size, fontFamily: fonts[t.font].family, width: (54 + (t.width - 600) / 15) + '%' }}>
-      <span className="sample-question" style={{ borderRadius: t.bubbleRadius }}>{tr("What's next?")}</span>
-      <span className="sample-reply" key={themes.effect + run}>
-        {themes.effect !== 'none' && themes.effect !== 'classic' ? <Letters text={tr("Let's keep going.")} preview /> : tr("Let's keep going.")}
-      </span>
-      <div className="sample-field" style={{ borderRadius: t.radius, color: foreground(t.editor) }}>
-        {themes.glass && <Glass theme={t} placement="sample" />}
-        <Plus /><span style={{ background: t.accent, color: foreground(t.accent) }}><ArrowUp /></span>
+    <div className="sample-chat">
+      <div className="sample-thread" style={expanded ? undefined : { width: (56 + (t.width - 600) / 16) + '%' }}>
+        <span className="sample-question">{tr("What's next?")}</span>
+        <div className="sample-reply" key={effect + run}>
+          {effect !== 'none' && effect !== 'classic' ? <Letters text={tr("Let's keep going.")} preview /> : tr("Let's keep going.")}
+        </div>
+        <div className="sample-details">
+          <strong>{tr("Plan")}</strong><span>{tr("Links")}</span><code>npm test</code><mark>Aa</mark>
+        </div>
+        <div className="sample-field">
+          {glass && <Glass theme={t} placement="sample" />}
+          <Plus />{expanded && <div>{tr("Ask anything")}</div>}<span><ArrowUp /></span>
+        </div>
       </div>
     </div>
+  </div>
+  return <div className="preview-wrap" style={{ height }}>
+    {!expanded && sample}
+    <button type="button" className="icon preview-toggle" aria-haspopup="dialog"
+      title={tr("Expand preview")} aria-label={tr("Expand preview")} onClick={e => {
+        setHeight(e.currentTarget.parentElement!.offsetHeight)
+        dialog.current?.showModal()
+      }}><Maximize2 /></button>
+    <dialog ref={dialog} className="theme-zoom" aria-label={tr("Theme preview")}
+      onCancel={e => e.stopPropagation()} onClose={() => setHeight(undefined)}>
+      {expanded && sample}
+      <button type="button" className="icon preview-toggle" aria-label={tr("Close preview")}
+        title={tr("Close preview")} onClick={() => dialog.current?.close()}><X /></button>
+    </dialog>
   </div>
 }
 
@@ -93,7 +120,7 @@ type Props = {
 }
 
 export function Customization({ themes, editing, edit, pending, setPending }: Props) {
-  const { active, library, commit, setPreview } = themes
+  const { active, library, commit } = themes
   const [draft, setDraft] = useState<SavedTheme>(active)
   const [remove, setRemove] = useState('')
   const [error, setError] = useState('')
@@ -121,7 +148,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   }, [editing, active])
 
   function clear() { setError(''); setNotice(''); setRemove('') }
-  function change(t: SavedTheme) { setDraft(t); setPreview(t); clear() }
+  function change(t: SavedTheme) { setDraft(t); clear() }
 
   function begin(t: Theme, originalId?: string) {
     returning.current = true
@@ -195,7 +222,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
 
   if (editing) return <ThemeEditor value={draft} change={change} isNew={isNew} duplicate={duplicate} error={error}
     themes={themes} pending={pending} pick={pick} save={save}
-    cancel={() => { clear(); setPreview(null); edit(false) }} />
+    cancel={() => { clear(); edit(false) }} />
 
   return <>
     <div className="theme-bar"><h4>{tr("Appearance")}</h4>
@@ -280,22 +307,26 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
   const [raw, setRaw] = useState<Partial<Record<Color, string>>>({})
   const [tab, select] = useState<Tab>("Colors")
   const [run, replay] = useState(0)
+  const [opening] = useState(value)
+  const [restoreOpening, setRestoreOpening] = useState(false)
+  const base = useMemo(() => resolveTheme({ active: value.base, custom: [] }), [value.base])
+  const original = restoreOpening ? opening : base
   const name = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     name.current?.focus({ preventScroll: true })
     name.current?.select()
     name.current?.closest('.editor-body')?.scrollTo?.(0, 0)
   }, [])
-  function reset(id: string) {
+  function reset(source: SavedTheme) {
     setRaw({})
-    change({ ...resolveTheme({ active: id, custom: [] }), id: value.id, name: value.name })
+    change({ ...source, id: value.id, name: value.name })
   }
   function updateColor(key: Color, input: string) {
     const next = hexValue(input)
     setRaw(previous => ({ ...previous, [key]: input }))
     if (next) change({ ...value, [key]: next })
   }
-  const invalid = Object.values(raw).some(s => !hexValue(s))
+  const invalid = Object.values(raw).some(s => s !== undefined && !hexValue(s))
   const message = error || (duplicate ? tr("This name is taken.") : invalid ? tr("Enter a hex color such as #70dfaf.") : '')
   return <form className="theme-editor" onSubmit={e => {
     e.preventDefault()
@@ -307,7 +338,10 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
           <input ref={name} required maxLength={40} value={value.name} onChange={e => change({ ...value, name: e.target.value })} />
         </label>
         <label>{tr("Base theme")}
-          <select value={value.base} onChange={e => reset(e.target.value)}>
+          <select value={value.base} onChange={e => {
+            setRestoreOpening(false)
+            reset(resolveTheme({ active: e.target.value, custom: [] }))
+          }}>
             {families.map(group => <optgroup label={group.parent.name} key={group.id}>
               {group.options.map(t => <option value={t.id} key={t.id}>
                 {group.parent.name} · {group.id === t.id ? tr(group.original) : t.name}
@@ -322,30 +356,32 @@ function ThemeEditor({ value, change, isNew, duplicate, error, cancel, save, the
           {tabs.map(t => <button key={t} type="button" aria-pressed={tab === t} disabled={invalid && tab !== t}
             onClick={() => select(t)}>{tr(t)}</button>)}
         </div>
-        <button type="button" className="plain" title={tr("Restore base theme settings")} aria-label={tr("Reset")} onClick={() => reset(value.base)}>
-          <RotateCcw /></button></div>
+      </div>
       {tab === "Colors" && <div className="theme-colors">
-        {(Object.keys(colors) as Color[]).map(k => <ColorControl key={k} name={k} label={tr(colors[k])}
-          value={value[k]} raw={raw[k]} update={input => updateColor(k, input)} />)}
+        {(Object.keys(colors) as Color[]).map(k => <div className="theme-setting" key={k}>
+          <ColorControl name={k} label={tr(colors[k])} value={value[k]} raw={raw[k]} update={input => updateColor(k, input)} />
+          <ResetField label={tr(colors[k])} changed={value[k] !== original[k] || (raw[k] ?? value[k]) !== original[k]}
+            reset={() => {
+              setRaw(previous => ({ ...previous, [k]: undefined }))
+              change({ ...value, [k]: original[k] })
+            }} />
+        </div>)}
       </div>}
-      {tab === "Text and size" && <div className="theme-dimensions">
-        <label className="font-control">{tr("Chat font")}
-          <select value={value.font} onChange={e => change({ ...value, font: e.target.value as Theme['font'] })}>
-            {Object.entries(fonts).map(([id,f]) => <option key={id} value={id}>{tr(f.name)}</option>)}
-          </select>
-        </label>
-        {([['size', tr("Text size"), 12, 24], ['width', tr("Chat width"), 600, 1200],
-          ['bubbleRadius', tr("Message corners"), 0, 36], ['radius', tr("Input corners"), 0, 36]] as const)
-          .map(([k, label, min, max]) => <label className="range-control" key={k}>{label}
-            <input type="range" min={min} max={max} value={value[k]} aria-label={label} aria-valuetext={value[k] + tr(" pixels")}
-              onChange={e => change({ ...value, [k]: e.target.valueAsNumber })} /><span>{value[k]} px</span>
-          </label>)}
-      </div>}
-      <ThemeControls value={value} change={change} tab={tab} pick={pick} motion={themes.motion}
+      <ThemeControls value={value} original={original} change={change} tab={tab} pick={pick} motion={themes.motion}
         eco={themes.eco} replay={() => replay(n => n + 1)} />
     </fieldset>
     <div className="prefs-footer">
       {message && <small className="warning" role="alert">{message}</small>}
+      <div className="reset-options">
+        <select aria-label={tr("Reset individual settings or all settings to")} title={tr("Reset individual settings or all settings to")}
+          disabled={pending} value={restoreOpening ? 'opening' : 'base'} onChange={e => setRestoreOpening(e.target.value === 'opening')}>
+          <option value="base">{tr("Base theme")}</option>
+          <option value="opening">{tr("As opened")}</option>
+        </select>
+        <button type="button" className="plain" disabled={pending} onClick={() => reset(original)}>
+          <RotateCcw />{tr("Reset all")}
+        </button>
+      </div>
       <button type="button" className="plain" disabled={pending} onClick={cancel}>{tr("Cancel")}</button>
       <button className="primary" type="submit" disabled={pending || !value.name.trim() || duplicate || invalid}>{isNew ? tr("Save theme") : tr("Save")}</button>
     </div>

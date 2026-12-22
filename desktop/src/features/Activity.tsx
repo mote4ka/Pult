@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { locale, stepText, tr } from '../i18n'
-import { useEffect, useState } from 'react'
-import { ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
+import { thinkingMessages } from '../messages'
+import { useEffect, useMemo, useState } from 'react'
+import { Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
 import type { Step, ToolAction } from '../ipc/workspace'
 import { Files } from './Attachments'
 import type { Running } from '../state/streams'
@@ -108,15 +109,42 @@ export function FileChanges({ steps = [] }: { steps?: Step[] }) {
   </details>
 }
 
-export function Activity({ job }: { job: Running }) {
-  const stages = [tr("Figuring it out"), tr("Thinking"), tr("Gathering thoughts"), tr("Checking details")]
+// Shuffle once per operation so reconnecting or switching chats keeps the same sequence.
+function thinkingOrder(operation: string) {
+  const keys = Object.keys(thinkingMessages) as (keyof typeof thinkingMessages)[]
+  let seed = 0
+  for (const char of operation) seed = (Math.imul(seed, 31) + char.charCodeAt(0)) >>> 0
+  for (let i = keys.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    const j = Math.floor((seed / 2 ** 32) * (i + 1))
+    const key = keys[i]!
+    keys[i] = keys[j]!
+    keys[j] = key
+  }
+  return keys
+}
+
+function WorkLine({ job }: { job: Running }) {
+  const stages = useMemo(() => thinkingOrder(job.operation), [job.operation])
   const [now, tick] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
   const elapsed = Math.max(0, now - job.started)
-  const label = job.queued ? tr('Queued') : job.answer ? tr("Writing a reply") : stages[Math.floor(elapsed / 6000) % stages.length]
+  const state = job.queued ? tr('Queued') : job.permission ? tr('Waiting for permission')
+    : job.answer ? tr('Writing a reply') : undefined
+  const label = state ?? tr(stages[Math.floor(elapsed / 5000) % stages.length]!)
+  return <div className="work-line">
+    <Asterisk aria-hidden="true" />
+    <span role="status" aria-label={state ?? tr('Thinking')}>
+      <span aria-hidden="true">{label}…</span>
+    </span>
+    <span className="work-stats">(<time>{duration(elapsed)}</time>{!!job.tokens && ' · ' + tokenCount(job.tokens)})</span>
+  </div>
+}
+
+export function Activity({ job }: { job: Running }) {
   return <div className="work-progress">
     {job.accepted && job.attachments?.length ? <details className="tool-row sent-files">
       <summary><Paperclip /><span>{[
@@ -127,11 +155,6 @@ export function Activity({ job }: { job: Running }) {
     </details> : null}
     <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
     <FileChanges steps={job.steps} />
-    <div className="work-line">
-      <span className="waiting" aria-hidden="true"><i /><i /><i /></span>
-      <span role="status">{label}</span>
-      <time>{duration(elapsed)}</time>
-      {job.tokens && <small>{tokenCount(job.tokens)}</small>}
-    </div>
+    <WorkLine job={job} />
   </div>
 }

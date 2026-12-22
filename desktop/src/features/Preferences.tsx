@@ -105,7 +105,7 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
   return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => {
     e.preventDefault()
     if (pending || policyDirty) return
-    if (editing) { setEditing(false); themes.setPreview(null) }
+    if (editing) setEditing(false)
     else close()
   }} className="preferences">
     <div className="prefs-layout">
@@ -126,10 +126,7 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
       <div className="prefs-content">
         <div className="prefs-heading">
           <h3>{tr(section)}</h3>
-          <button className="icon" aria-label={tr("Close")} disabled={pending || policyDirty} onClick={() => {
-            themes.setPreview(null)
-            close()
-          }}><X /></button>
+          <button className="icon" aria-label={tr("Close")} disabled={pending || policyDirty} onClick={close}><X /></button>
         </div>
         <div className="prefs-scroll" key={section}>
           {section === "General" && <>
