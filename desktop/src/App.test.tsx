@@ -1853,11 +1853,19 @@ describe('Agent permissions', () => {
     expect(invoke).toHaveBeenCalledWith('save_permissions', { revision: 4, project: 'atlas', rules: null })
   })
 
-  it('sends only a decision for the specific pending operation and never remembers a command', async () => {
-    const prompt = { id: 'random', right: 'terminal', detail: 'cargo test', host: true, remember: false } as const
+  it('allows one command without remembering the category', () => {
+    const prompt = { id: 'random', right: 'build', detail: 'cargo test', host: true, once: [] } as const
     render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
-    expect(screen.queryByText('Всегда для проекта')).toBeNull()
     fireEvent.click(screen.getByText('Разрешить один раз'))
     expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'random', decision: 'once' })
+  })
+
+  it('shows which permission is saved and which is only for this run', () => {
+    const prompt = { id: 'install', right: 'install', detail: 'npm ci', host: true, once: ['network'] } as const
+    render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
+    expect(screen.getByText('Установка и обновление пакетов')).toBeDefined()
+    expect(screen.getByText(/Дополнительно только на этот раз.*сеть/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Всегда разрешать' }))
+    expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'install', decision: 'always' })
   })
 })

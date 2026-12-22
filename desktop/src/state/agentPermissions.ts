@@ -33,7 +33,7 @@ export interface Prompt {
   right: Right
   detail: string
   host: boolean
-  remember: boolean
+  once: readonly Right[]
 }
 export const rights = Object.keys(permissionLabels) as Right[]
 export const choices = Object.keys(presets) as Preset[]

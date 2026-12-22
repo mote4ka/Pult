@@ -73,14 +73,53 @@ const NORMAL: [(Right, Mode); 14] = [
 
 impl Right {
     pub(crate) fn host(self) -> bool {
-        matches!(
-            self,
-            Terminal | Install | Build | GitWrite | GitPublish | GithubRead | GithubWrite | Mcp
-        )
+        self.program_label().is_some()
     }
 
-    fn remember(self) -> bool {
-        matches!(self, Read | Write | GitRead)
+    fn program_label(self) -> Option<&'static str> {
+        Some(match self {
+            Terminal => label(
+                "Other terminal commands",
+                "Прочие команды терминала",
+                "其他终端命令",
+            ),
+            Install => label(
+                "Install and update packages",
+                "Установка и обновление пакетов",
+                "安装和更新软件包",
+            ),
+            Build => label(
+                "Run scripts, tests and builds",
+                "Скрипты, тесты и сборки",
+                "脚本、测试和构建",
+            ),
+            GitWrite => label(
+                "Stage, commit and switch branches",
+                "Индекс, коммиты и ветки",
+                "暂存、更改分支和提交",
+            ),
+            GitPublish => label(
+                "Push, pull, merge and reset",
+                "Push, pull, merge и reset",
+                "推送、拉取、合并和重置",
+            ),
+            GithubRead => label(
+                "Read GitHub with gh",
+                "Чтение GitHub через gh",
+                "通过 gh 读取 GitHub",
+            ),
+            GithubWrite => label(
+                "Change GitHub with gh",
+                "Изменения в GitHub через gh",
+                "通过 gh 更改 GitHub",
+            ),
+            Mcp => label(
+                "Start a local MCP server",
+                "Запуск локального MCP-сервера",
+                "启动本地 MCP 服务器",
+            ),
+            _ => return None,
+        })
     }
 }
 
@@ -227,7 +266,6 @@ pub(crate) async fn save_permissions(
     project: Option<String>,
     rules: Option<Rules>,
 ) -> Result<Snapshot> {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
     let snapshot = state.workspace()?;
     let target = match project.as_deref() {
         Some(id) => snapshot
@@ -249,26 +287,32 @@ pub(crate) async fn save_permissions(
     };
     validate(&next)?;
     if next.iter().any(|(key, mode)| key.host() && *mode == Allow) {
-        let warning = label(
-            "Programs can run without approval with your OS permissions. They may change files outside the project, access the network and publish data. Only enable this for trusted code and accounts. Continue?",
-            "Программы смогут запускаться без подтверждения с вашими системными правами, менять файлы вне проекта, выходить в сеть и публиковать данные. Включайте только для доверенного кода и аккаунтов. Продолжить?",
-            "程序可使用你的系统权限运行，无需确认，也能更改项目外文件、访问网络或发布数据。仅适用于受信任的代码和账号。继续吗？",
-        );
-        let answer = AsyncMessageDialog::new()
-            .set_level(MessageLevel::Warning)
-            .set_title(label("Agent permissions", "Права агента", "代理权限"))
-            .set_description(format!("{target}\n\n{warning}"))
-            .set_buttons(MessageButtons::YesNo)
-            .show()
-            .await;
-        if answer != MessageDialogResult::Yes {
-            return Err(CLOSED);
-        }
+        confirm_programs(target).await?;
     }
     crate::worker(state, move |db| {
         db.change_rules(revision, project.as_deref(), rules.as_ref())
     })
     .await
+}
+
+async fn confirm_programs(target: &str) -> Result<()> {
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    let warning = label(
+            "Programs can run without approval with your OS permissions. They may change files outside the project, access the network and publish data. Only enable this for trusted code and accounts. Continue?",
+            "Программы смогут запускаться без подтверждения с вашими системными правами, менять файлы вне проекта, выходить в сеть и публиковать данные. Включайте только для доверенного кода и аккаунтов. Продолжить?",
+            "程序可使用你的系统权限运行，无需确认，也能更改项目外文件、访问网络或发布数据。仅适用于受信任的代码和账号。继续吗？",
+        );
+    let answer = AsyncMessageDialog::new()
+        .set_level(MessageLevel::Warning)
+        .set_title(label("Agent permissions", "Права агента", "代理权限"))
+        .set_description(format!("{target}\n\n{warning}"))
+        .set_buttons(MessageButtons::YesNo)
+        .show()
+        .await;
+    if answer != MessageDialogResult::Yes {
+        return Err(CLOSED);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Serialize)]
@@ -277,7 +321,7 @@ pub struct Prompt {
     right: Right,
     detail: String,
     host: bool,
-    remember: bool,
+    once: Vec<Right>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -290,7 +334,8 @@ pub(crate) enum Answer {
 
 struct Pending {
     operation: String,
-    remember: bool,
+    project: String,
+    right: Right,
     sender: oneshot::Sender<Answer>,
 }
 
@@ -311,10 +356,20 @@ impl Drop for Registration<'_> {
 }
 
 impl Prompts {
+    // The webview can answer a prompt, never choose the project or category to grant.
+    fn target(&self, id: &str, operation: &str) -> Result<(String, Right)> {
+        let active = self.0.lock().map_err(|_| CLOSED)?;
+        let request = active
+            .get(id)
+            .filter(|p| p.operation == operation)
+            .ok_or(CLOSED)?;
+        Ok((request.project.clone(), request.right))
+    }
+
     fn answer(&self, id: &str, operation: &str, decision: Answer) -> Result<()> {
         let mut active = self.0.lock().map_err(|_| CLOSED)?;
         let request = active.get(id).ok_or(CLOSED)?;
-        if request.operation != operation || (decision == Answer::Always && !request.remember) {
+        if request.operation != operation {
             return Err(CLOSED);
         }
         active
@@ -328,12 +383,11 @@ impl Prompts {
     async fn ask(
         &self,
         operation: &str,
-        right: Right,
-        detail: &str,
-        remember: bool,
+        project: &str,
+        prompt: Prompt,
         stream: &Channel<Event>,
     ) -> Result<Answer> {
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = prompt.id.clone();
         let (sender, receiver) = oneshot::channel();
         let _guard = Registration {
             prompts: self,
@@ -343,18 +397,13 @@ impl Prompts {
             id.clone(),
             Pending {
                 operation: operation.to_owned(),
-                remember,
+                project: project.to_owned(),
+                right: prompt.right,
                 sender,
             },
         );
         stream
-            .send(Event::Permission(Some(Prompt {
-                id,
-                right,
-                detail: detail.to_owned(),
-                host: right.host(),
-                remember,
-            })))
+            .send(Event::Permission(Some(prompt)))
             .map_err(|_| CLOSED)?;
         let answer = tokio::time::timeout(Duration::from_secs(180), receiver).await;
         stream.send(Event::Permission(None)).map_err(|_| CLOSED)?;
@@ -363,12 +412,25 @@ impl Prompts {
 }
 
 #[tauri::command]
-pub(crate) fn answer_permission(
+pub(crate) async fn answer_permission(
+    state: State<'_, Store>,
     runtime: State<'_, crate::chat::Runtime>,
     operation: String,
     id: String,
     decision: Answer,
 ) -> Result<()> {
+    if decision == Answer::Always {
+        let (project, right) = runtime.prompts.target(&id, &operation)?;
+        if let Some(category) = right.program_label() {
+            let folder: String = state.open()?.query_row(
+                "SELECT root FROM project_files WHERE project=?1",
+                [project],
+                |row| row.get(0),
+            )?;
+            confirm_programs(&format!("{category}\n{folder}")).await?;
+        }
+    }
+    // A cancelled or expired prompt cannot be consumed after the dialog closes.
     runtime.prompts.answer(&id, &operation, decision)
 }
 
@@ -416,12 +478,23 @@ impl Grant {
             Allow => return Ok(()),
             Ask => (),
         }
-        let remember = right.remember()
-            && rules[&right] == Ask
-            && dependencies.iter().all(|key| rules[key] == Allow);
+        // Only the first outstanding category is persistent. Extra requirements
+        // are approved once, not silently granted to unrelated tools.
+        let mut asked = std::iter::once(&right)
+            .chain(dependencies)
+            .copied()
+            .filter(|key| rules[key] == Ask);
+        let category = asked.next().ok_or(CLOSED)?;
+        let prompt = Prompt {
+            id: uuid::Uuid::new_v4().to_string(),
+            right: category,
+            detail: detail.to_owned(),
+            host: right.host(),
+            once: asked.collect(),
+        };
         let answer = self
             .prompts
-            .ask(&self.operation, right, detail, remember, stream)
+            .ask(&self.operation, &self.project, prompt, stream)
             .await?;
         if answer == Answer::Deny {
             return Err(CLOSED);
@@ -432,11 +505,8 @@ impl Grant {
         if level(&current) == Deny {
             return Err(CLOSED);
         }
-        if answer == Answer::Always {
-            if !remember || current != rules {
-                return Err(CLOSED);
-            }
-            current.insert(right, Allow);
+        if answer == Answer::Always && current[&category] == Ask {
+            current.insert(category, Allow);
             set_rules(&tx, Some(&self.project), Some(&current))?;
         }
         tx.commit()?;
@@ -521,21 +591,84 @@ mod tests {
     async fn approvals_are_single_use_bound_and_expire() {
         let prompts = Prompts::default();
         let stream = Channel::new(|_| Ok(()));
+        let prompt = Prompt {
+            id: "one".into(),
+            right: Terminal,
+            detail: "test".into(),
+            host: true,
+            once: vec![],
+        };
         let (choice, ()) =
-            tokio::join!(prompts.ask("op", Terminal, "test", false, &stream), async {
+            tokio::join!(prompts.ask("op", "first", prompt.clone(), &stream), async {
                 tokio::task::yield_now().await;
                 let id = prompts.0.lock().unwrap().keys().next().unwrap().clone();
                 assert!(prompts.answer(&id, "wrong", Answer::Once).is_err());
-                assert!(prompts.answer(&id, "op", Answer::Always).is_err());
+                assert!(prompts.target(&id, "wrong").is_err());
+                assert_eq!(
+                    prompts.target(&id, "op").unwrap(),
+                    ("first".into(), Terminal)
+                );
                 prompts.answer(&id, "op", Answer::Once).unwrap();
                 assert!(prompts.answer(&id, "op", Answer::Once).is_err());
             });
         assert_eq!(choice.unwrap(), Answer::Once);
-        assert!(prompts
-            .ask("op", Read, "file", true, &stream)
-            .await
-            .is_err());
+        assert!(prompts.ask("op", "first", prompt, &stream).await.is_err());
         assert!(prompts.0.lock().unwrap().is_empty());
+        assert!(prompts.answer("one", "op", Answer::Always).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remember_only_the_requested_project_category_and_keep_asking_for_dependencies() {
+        let (_dir, db) = fixture();
+        let stream = Channel::new(|_| Ok(()));
+        let prompts = Arc::new(Prompts::default());
+        let mut files = db.file_area("first").unwrap().unwrap();
+        files.bind("op", "codex", prompts.clone());
+        let grant = &files.grant;
+        let decide = async |right, answer| {
+            tokio::task::yield_now().await;
+            let id = prompts.0.lock().unwrap().keys().next().unwrap().clone();
+            assert_eq!(prompts.target(&id, "op").unwrap().1, right);
+            prompts.answer(&id, "op", answer).unwrap();
+        };
+        let (first, ()) = tokio::join!(
+            grant.authorize(Build, &[Read, Write], "npm test", &stream),
+            decide(Build, Answer::Always)
+        );
+        first.unwrap();
+        let policy = db.workspace().unwrap().permissions;
+        assert_eq!(policy.defaults[&Build], Ask);
+        assert_eq!(policy.projects["first"][&Build], Allow);
+        assert_eq!(policy.projects["first"][&Terminal], Ask);
+        let mut reopened = db.file_area("first").unwrap().unwrap();
+        reopened.bind("new", "codex", Default::default());
+        reopened
+            .grant
+            .authorize(Build, &[Read, Write], "cargo build", &stream)
+            .await
+            .unwrap();
+        let (install, ()) = tokio::join!(
+            grant.authorize(Install, &[Network, Write], "npm install", &stream),
+            decide(Install, Answer::Always)
+        );
+        install.unwrap();
+        let (again, ()) = tokio::join!(
+            grant.authorize(Install, &[Network, Write], "npm ci", &stream),
+            decide(Network, Answer::Deny)
+        );
+        assert!(again.is_err());
+        let policy = db.workspace().unwrap().permissions;
+        assert_eq!(policy.projects["first"][&Network], Ask);
+        assert_eq!(policy.projects["first"][&Install], Allow);
+        let state = db.workspace().unwrap();
+        db.change_rules(state.revision, Some("first"), None)
+            .unwrap();
+        let (revoked, ()) = tokio::join!(
+            grant.authorize(Build, &[Read, Write], "npm test", &stream),
+            decide(Build, Answer::Once)
+        );
+        revoked.unwrap();
+        assert!(db.workspace().unwrap().permissions.projects.is_empty());
     }
 
     #[tokio::test]

@@ -142,6 +142,7 @@ export function PermissionCard({ prompt, operation, project, profile }: {
   const [error, fail] = useState('')
   async function answer(decision: 'once' | 'always' | 'deny') {
     if (working) return
+    fail('')
     setWorking(true)
     try {
       await invoke('answer_permission', { operation, id: prompt.id, decision })
@@ -155,10 +156,14 @@ export function PermissionCard({ prompt, operation, project, profile }: {
     <small>{project} · {profile} · {tr('Expires in 3 minutes')}</small>
     <pre dir="ltr" tabIndex={0}>{prompt.detail}</pre>
     {prompt.host && <p className="warning">{tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
+    <small>{tr('Always allow saves this category for all profiles in this project.')}</small>
+    {prompt.once.length > 0 && <div className="permission-extra">
+      {tr('Additional permissions for this run only')} · {prompt.once.map(key => tr(permissionLabels[key])).join(' · ')}
+    </div>}
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="permission-buttons">
       <button disabled={working} onClick={() => answer('deny')}>{tr('Decline')}</button>
-      {prompt.remember && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always for this project')}</button>}
+      <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>
       <button className="primary" disabled={working} onClick={() => answer('once')}>{tr('Allow once')}</button>
     </div>
   </section>

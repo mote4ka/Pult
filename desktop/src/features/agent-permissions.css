@@ -38,7 +38,8 @@ button.policy-choice.full[aria-pressed=true] { border-color: var(--warning); col
 .permission-card small { color: var(--quiet); overflow-wrap: anywhere; }
 .permission-card pre { background: var(--panel); border-radius: 8px; padding: 9px; max-height: 14dvh; overflow: auto;
   white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; margin: 8px 0; user-select: text; }
-.permission-buttons { justify-content: end; flex-wrap: wrap; }
+.permission-extra { color: var(--ink); margin-top: 5px; font-size: 13px; overflow-wrap: anywhere; }
+.permission-buttons { justify-content: end; flex-wrap: wrap; margin-top: 9px; }
 .permission-buttons button { padding: 7px 10px; font-size: 13px; }
 @media (max-width: 940px) {
   .agent-badge { font-size: 0; gap: 0; }
