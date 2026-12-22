@@ -31,6 +31,8 @@ pub struct Project {
     pub name: String,
     pub note: String,
     pub folder: Option<String>,
+    pub files: Option<String>,
+    pub groups: Vec<ChatFolder>,
     pub blocked: Vec<String>,
     pub policy: i64,
     pub restricted: bool,
@@ -42,6 +44,8 @@ pub struct Project {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub permissions: crate::permissions::Settings,
+    pub draft_scope: String,
     pub revision: i64,
     pub imported: bool,
     pub source_available: bool,
@@ -51,7 +55,22 @@ pub struct Snapshot {
 }
 
 #[derive(Serialize, Debug)]
+pub struct ChatFolder {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Recipient {
+    pub id: String,
+    pub identity: String,
+}
+
+#[derive(Serialize, Debug)]
 pub struct Conversation {
+    pub recipient: Option<Recipient>,
+    pub interrupted: bool,
+    pub group: Option<String>,
     pub task: Task,
     pub id: String,
     pub project: String,
@@ -73,7 +92,19 @@ pub struct Task {
 
 #[derive(Serialize)]
 pub struct Turn {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::context_log::Timeline>,
+    pub elapsed: Option<i64>,
+    pub tokens: Option<i64>,
+    pub steps: Vec<crate::providers::Step>,
+    pub attachments: Vec<crate::attachments::Preview>,
     pub cursor: Option<String>,
+    #[serde(
+        rename = "contextInfo",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub context_info: Option<crate::context_log::SessionInfo>,
     pub id: i64,
     pub profile: String,
     pub text: String,
@@ -89,16 +120,51 @@ pub struct Turn {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
-    WebSlot {
+    NewGroup {
+        chat: Option<String>,
         project: String,
-        slot: u8,
+        name: String,
+    },
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    RemoveGroup {
+        id: String,
+    },
+    MoveChat {
+        id: String,
+        group: Option<String>,
+    },
+    #[serde(skip)]
+    LinkFiles {
+        project: String,
+        root: String,
+        fingerprint: String,
+    },
+    UnlinkFiles {
+        project: String,
     },
     CreateChat {
+        group: Option<String>,
         project: String,
     },
     ReuseChat {
+        group: Option<String>,
         id: String,
         project: String,
+    },
+    DeleteChat {
+        id: String,
+    },
+    DeleteProject {
+        id: String,
+    },
+    #[serde(skip)]
+    CreateLinkedProject {
+        name: String,
+        root: String,
+        fingerprint: String,
     },
     RenameChat {
         id: String,

@@ -1,11 +1,11 @@
 use crate::domain::{
-    label, Change, Conversation, Failure, Profile, Project, Result, Snapshot, Task, Turn,
+    label, Change, ChatFolder, Conversation, Failure, Profile, Project, Recipient, Result,
+    Snapshot, Task, Turn,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-// A local browser container preference. It never attests to a website login.
 pub(crate) const WEB_SLOTS: &str = "CREATE TABLE IF NOT EXISTS web_slots (
     project TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 9))";
@@ -41,7 +41,13 @@ pub(crate) fn permitted(
 
 fn unique_name(db: &Connection, change: &Change) -> Result<()> {
     let (query, name, id) = match change {
-        Change::CreateProject { name } | Change::RenameProject { name, .. } => (
+        Change::NewGroup { project, name, .. } => (
+            "SELECT name FROM chat_folders WHERE project=?1", name, project.as_str()
+        ),
+        Change::RenameGroup { id, name } => (
+            "SELECT name FROM chat_folders WHERE id<>?1 AND project=(SELECT project FROM chat_folders WHERE id=?1)", name, id.as_str()
+        ),
+        Change::CreateProject { name } | Change::CreateLinkedProject { name, .. } | Change::RenameProject { name, .. } => (
             "SELECT name FROM projects WHERE id<>?1",
             name,
             if let Change::RenameProject { id, .. } = change {
@@ -95,38 +101,118 @@ pub(crate) fn current_settings(db: &Connection, revision: i64) -> Result<bool> {
     )?)
 }
 
+pub(crate) fn reset_project_sessions(db: &Connection, project: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM chat_sessions WHERE chat IN (SELECT id FROM chats WHERE project=?1)",
+        [project],
+    )?;
+    db.execute(
+        "UPDATE chats SET modified=(SELECT revision+1 FROM workspace) WHERE project=?1",
+        [project],
+    )?;
+    require(db.execute(
+        "UPDATE projects SET policy=(SELECT revision+1 FROM workspace) WHERE id=?1",
+        [project],
+    )?)
+}
+
+fn move_chat(db: &Connection, id: &str, group: Option<String>) -> Result<()> {
+    db.execute("DELETE FROM chat_locations WHERE chat=?1", [id])?;
+    if let Some(folder) = group {
+        require(db.execute(
+            "INSERT INTO chat_locations(chat,folder)
+            SELECT c.id,g.id FROM chats c JOIN chat_folders g ON g.project=c.project
+            WHERE c.id=?1 AND g.id=?2 AND c.archived=0",
+            params![id, folder],
+        )?)?;
+    }
+    Ok(())
+}
+
+fn create_project(db: &Connection, name: &str) -> Result<String> {
+    let id = Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO projects(id,name) VALUES (?1,?2)",
+        params![id, label(name)?],
+    )?;
+    create_chat(db, &id, &id)?;
+    Ok(id)
+}
+
+// Existing schemas include non-cascading turn references from earlier imports.
+fn delete_chat(db: &Connection, id: &str) -> Result<()> {
+    db.execute("DELETE FROM chat_sessions WHERE chat=?1", [id])?;
+    db.execute(
+        "DELETE FROM archived_sessions WHERE seen IN (SELECT id FROM turns WHERE chat=?1)",
+        [id],
+    )?;
+    db.execute(
+        "DELETE FROM operations WHERE turn_id IN (SELECT id FROM turns WHERE chat=?1)",
+        [id],
+    )?;
+    db.execute("DELETE FROM turns WHERE chat=?1", [id])?;
+    require(db.execute("DELETE FROM chats WHERE id=?1", [id])?)
+}
+
+fn delete_project(db: &Connection, id: &str) -> Result<()> {
+    let chats = db
+        .prepare("SELECT id FROM chats WHERE project=?1")?
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for chat in chats {
+        delete_chat(db, &chat)?;
+    }
+    db.execute("DELETE FROM access WHERE project=?1", [id])?;
+    require(db.execute("DELETE FROM projects WHERE id=?1", [id])?)?;
+    if !db.prepare("SELECT 1 FROM projects")?.exists([])? {
+        create_project(db, crate::language::starter_project())?;
+    }
+    Ok(())
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
-        Change::WebSlot { project, slot } => {
-            if !(1..=9).contains(&slot) {
-                return Err(Failure("Неизвестный веб-профиль."));
+        Change::CreateProject { name } => { create_project(db, &name)?; }
+        Change::CreateLinkedProject { name, root, fingerprint } => {
+            let id = create_project(db, &name)?;
+            db.execute("INSERT INTO project_files VALUES(?1,?2,?3)", params![id,root,fingerprint])?;
+        }
+        Change::DeleteChat { id } => delete_chat(db,&id)?,
+        Change::DeleteProject { id } => delete_project(db,&id)?,
+        Change::NewGroup { project, name, chat } => {
+            let folder = Uuid::new_v4().to_string();
+            db.execute("INSERT INTO chat_folders VALUES(?1,?2,?3)",params![folder,project,label(&name)?])?;
+            if let Some(id) = chat {
+                move_chat(db, &id, Some(folder))?;
             }
-            require(db.execute(
-                "INSERT INTO web_slots(project,slot) SELECT id,?2 FROM projects WHERE id=?1
-                 ON CONFLICT(project) DO UPDATE SET slot=excluded.slot",
-                params![project, slot],
-            )?)?;
         }
-        Change::CreateProject { name } => {
+        Change::RenameGroup { id, name } => require(db.execute("UPDATE chat_folders SET name=?2 WHERE id=?1",params![id,label(&name)?])?)?,
+        Change::RemoveGroup { id } => require(db.execute("DELETE FROM chat_folders WHERE id=?1",[id])?)?,
+        Change::MoveChat { id, group } => move_chat(db,&id,group)?,
+        Change::LinkFiles { project, root, fingerprint } => {
+            db.execute("INSERT OR REPLACE INTO project_files VALUES(?1,?2,?3)",params![project,root,fingerprint])?;
+            reset_project_sessions(db, &project)?;
+        }
+        Change::UnlinkFiles { project } => {
+            require(db.execute("DELETE FROM project_files WHERE project=?1",[&project])?)?;
+            reset_project_sessions(db, &project)?;
+        }
+        Change::CreateChat { project, group } => {
             let id = Uuid::new_v4().to_string();
-            db.execute(
-                "INSERT INTO projects(id,name) VALUES (?1,?2)",
-                params![id, label(&name)?],
-            )?;
-            create_chat(db, &id, &id)?;
+            create_chat(db, &project, &id)?;
+            move_chat(db,&id,group)?;
         }
-        Change::CreateChat { project } => create_chat(db, &project, &Uuid::new_v4().to_string())?,
         // Reopening an unused composer inherits the latest model, just like a new chat.
         // Recheck emptiness in the same transaction in case a turn has started elsewhere.
-        Change::ReuseChat {id, project} => require(db.execute(
+        Change::ReuseChat {id, project, group} => require(db.execute(
             "UPDATE chats SET updated=?3, (model,effort)=(SELECT last_model,last_effort FROM workspace WHERE id=1),
                 modified=(SELECT revision+1 FROM workspace)
-             WHERE id=?1 AND project=?2 AND title='' AND pinned=0 AND archived=0
+             WHERE id=?1 AND project=?2 AND (SELECT folder FROM chat_locations WHERE chat=?1) IS ?4 AND title='' AND pinned=0 AND archived=0
                AND goal='' AND decisions='' AND next_step=''
                AND NOT EXISTS (SELECT 1 FROM turns WHERE chat=?1)
                AND NOT EXISTS (SELECT 1 FROM chat_sessions WHERE chat=?1)",
-            params![id, project, now_millis()],
+            params![id, project, now_millis(), group],
         )?)?,
         Change::RenameChat { id, name } => require(db.execute(
             "UPDATE chats SET title=?2 WHERE id=?1",
@@ -293,13 +379,17 @@ impl Store {
             v @ 0..=1 => {
                 if v == 0 {
                     tx.execute_batch(include_str!("../migrations/001_workspace.sql"))?;
+                    tx.execute(
+                        "UPDATE projects SET name=?1 WHERE id='first'",
+                        [crate::language::starter_project()],
+                    )?;
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2..=5 => (),
+            2..=9 => (),
             _ => {
                 return Err(Failure(
-                    "Версия базы не поддерживается. Проверьте версию Пульта.",
+                    "Версия базы не поддерживается. Проверьте версию Pult.",
                 ))
             }
         };
@@ -311,6 +401,18 @@ impl Store {
         }
         if version < 5 {
             tx.execute_batch(include_str!("../migrations/005_context.sql"))?;
+        }
+        if version < 6 {
+            tx.execute_batch(include_str!("../migrations/006_folders.sql"))?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("../migrations/007_attachments.sql"))?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("../migrations/008_context_info.sql"))?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("../migrations/009_agent_permissions.sql"))?;
         }
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.execute_batch(WEB_SLOTS)?;
@@ -352,14 +454,24 @@ impl Store {
         let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT COUNT(*) FROM turns WHERE project=p.id),(SELECT slot FROM web_slots WHERE project=p.id) FROM projects p ORDER BY rowid")?
-            .query_map([],|r| Ok(Project{web_slot:r.get(8)?,id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],turns:r.get(7)?}))?
+        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT root FROM project_files WHERE project=p.id) AS files,(SELECT COUNT(*) FROM turns WHERE project=p.id),(SELECT slot FROM web_slots WHERE project=p.id) FROM projects p ORDER BY rowid")?
+            .query_map([],|r| Ok(Project{web_slot:r.get(9)?,id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,groups:vec![],turns:r.get(8)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
             db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
         let mut blocks =
             db.prepare("SELECT profile FROM context_blocks WHERE project=?1 ORDER BY profile")?;
+        let mut groups =
+            db.prepare("SELECT id,name FROM chat_folders WHERE project=?1 ORDER BY rowid")?;
         for p in &mut projects {
+            p.groups = groups
+                .query_map([&p.id], |r| {
+                    Ok(ChatFolder {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
             p.blocked = blocks
                 .query_map([&p.id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
@@ -369,12 +481,25 @@ impl Store {
         }
         let chats = db
             .prepare(
-                "SELECT id, project, title, pinned, archived, model, effort, goal, decisions, next_step,
+                "SELECT c.id, c.project, c.title, c.pinned, c.archived, c.model, c.effort, c.goal, c.decisions, c.next_step,
+                (SELECT folder FROM chat_locations WHERE chat=c.id) AS group_id,
+                coalesce(t.state IN ('failed','stopped'),0) AS interrupted,
+                login.profile AS recipient, login.identity AS login_id,
                 (SELECT count(*) FROM turns WHERE chat=c.id) AS turns
-             FROM chats c ORDER BY updated DESC, rowid DESC",
+             FROM chats c
+             LEFT JOIN turns t ON t.id=(SELECT id FROM turns WHERE chat=c.id ORDER BY id DESC LIMIT 1)
+             LEFT JOIN turns last_cli ON last_cli.id=(SELECT id FROM turns WHERE chat=c.id AND profile<>'external:history' ORDER BY id DESC LIMIT 1)
+             LEFT JOIN profile_logins login ON login.profile=last_cli.profile AND login.identity=last_cli.identity
+             ORDER BY c.updated DESC, c.rowid DESC",
             )?
             .query_map([], |r| {
                 Ok(Conversation {
+                    recipient: match r.get("recipient")? {
+                        Some(id) => Some(Recipient { id, identity: r.get("login_id")? }),
+                        None => None,
+                    },
+                    interrupted: r.get("interrupted")?,
+                    group:r.get("group_id")?,
                     task: Task{goal:r.get("goal")?, decisions:r.get("decisions")?, next:r.get("next_step")?},
                     id: r.get("id")?,
                     project: r.get("project")?,
@@ -388,6 +513,9 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
+            permissions: crate::permissions::Settings::read(db)?,
+            // Different data directories can both contain the starter chat "first".
+            draft_scope: crate::providers::digest(&format!("{:?}", self.file)),
             chats,
             revision,
             imported,
@@ -399,18 +527,25 @@ impl Store {
 
     pub fn history(&self, chat: &str) -> Result<Vec<Turn>> {
         let db = self.open()?;
+        let mut context_info = crate::context_log::active(&db, chat)?;
         let turns = db
             .prepare(
-                "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile,
-                    t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, s.identity AS cursor
-             FROM turns t LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
+                "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile, t.text, t.context, t.answer, t.state, t.error, t.created,
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor
+             FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
+             LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
              WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
                 Ok(Turn {
+                    timeline: r.get::<_,Option<String>>("timeline")?.and_then(|v|serde_json::from_str(&v).ok()),
+                    elapsed:r.get("elapsed")?,
+                    tokens:r.get("tokens")?,
+                    steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
+                    attachments:r.get::<_,Option<String>>("previews")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     cursor: r.get("cursor")?,
+                    context_info: context_info.remove(&r.get::<_, i64>("id")?),
                     id: r.get("id")?,
                     profile: r.get("profile")?,
                     text: r.get("text")?,

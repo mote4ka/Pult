@@ -1,5 +1,65 @@
+mod activity;
+pub use activity::{Action, Step};
 mod codex;
-pub use codex::device_login;
+pub(crate) mod installer;
+pub(crate) mod local;
+pub(crate) mod timing;
+use crate::files::FileArea;
+pub use codex::sign_in;
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum Event {
+    Text(String),
+    Action(Action),
+    Preview(String),
+    Commentary(String),
+    Answer,
+    Accepted,
+    Permission(Option<crate::permissions::Prompt>),
+    Tokens(i64),
+}
+
+#[derive(Default)]
+pub struct Progress {
+    pub context_info: crate::context_log::Info,
+    pub partial: String,
+    pub steps: Vec<Step>,
+    pub step_offset: usize,
+    pub attachments: Vec<crate::attachments::Attachment>,
+    pub tokens: Option<i64>,
+    pub files: Option<FileArea>,
+    pub(crate) inbox: Option<tokio::sync::mpsc::Receiver<crate::chat::steer::FollowUp>>,
+}
+
+impl Progress {
+    pub fn record(&mut self, event: &Event) {
+        match event {
+            Event::Permission(_) | Event::Preview(_) | Event::Accepted => (),
+            Event::Text(text) => self.partial.push_str(text),
+            Event::Answer => self.partial.clear(),
+            Event::Commentary(text) => self
+                .steps
+                .push(Step::Note(text.chars().take(4000).collect())),
+            Event::Action(action) => {
+                if let Some(Step::Action(previous)) = self
+                    .steps
+                    .iter_mut()
+                    .find(|step| matches!(step, Step::Action(a) if a.id==action.id))
+                {
+                    *previous = action.clone();
+                } else {
+                    self.steps.push(Step::Action(action.clone()));
+                }
+            }
+            Event::Tokens(n) => self.tokens = Some(*n),
+        }
+        if self.steps.len() > 100 {
+            self.steps.remove(0);
+            self.step_offset += 1;
+        }
+    }
+}
 mod process;
 use crate::domain::{Failure, Result};
 pub use process::Config;
@@ -37,13 +97,20 @@ fn valid_id(id: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Window {
     label: String,
     left: f64,
     reset: Option<i64>,
+    duration_mins: Option<i64>,
 }
 impl Window {
-    fn new(label: String, used: &Value, reset: Option<i64>) -> Option<Self> {
+    fn new(
+        label: String,
+        used: &Value,
+        reset: Option<i64>,
+        duration_mins: Option<i64>,
+    ) -> Option<Self> {
         let used = used.as_f64()?;
         if !(0.0..=100.0).contains(&used) {
             return None;
@@ -52,6 +119,7 @@ impl Window {
             label,
             left: 100.0 - used,
             reset,
+            duration_mins,
         })
     }
 }
@@ -63,9 +131,10 @@ pub struct Model {
     pub default: bool,
     pub efforts: Vec<String>,
     pub preferred: Option<String>,
+    pub images: bool,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Generation {
     pub model: String,
@@ -107,6 +176,19 @@ pub struct Account {
 }
 
 impl Account {
+    // Choosing a recipient sends nothing. A send still authenticates again on its own pipe.
+    pub(crate) fn recent_for_switch(&self, identity: &str, version: &str, at: i64) -> bool {
+        self.ready
+            && !identity.is_empty()
+            && self.identity == identity
+            && self.version == version
+            && (0..120).contains(&at.saturating_sub(self.checked_at))
+            && !self
+                .windows
+                .iter()
+                .any(|w| w.reset.is_some_and(|reset| reset <= at))
+    }
+
     pub fn blocked(reason: &str) -> Self {
         Self {
             checked_at: now(),
@@ -115,7 +197,7 @@ impl Account {
         }
     }
     pub fn missing_cli() -> Self {
-        let reason = "Codex CLI не найден. Установите codex и перезапустите Пульт.";
+        let reason = "Pult не нашёл Codex CLI. Откройте «Аккаунты», чтобы установить его.";
         Self {
             missing_cli: true,
             ..Self::blocked(reason)
@@ -190,7 +272,8 @@ impl Client {
         session: Option<&str>,
         prompt: &str,
         generation: &Generation,
-        delta: &mut (impl FnMut(&str) -> Result<()> + Send),
+        progress: &mut Progress,
+        stream: &tauri::ipc::Channel<Event>,
     ) -> Result<(String, String)> {
         let pipe = self.pipe.as_mut().ok_or(MISMATCH)?;
         codex::chat(
@@ -200,15 +283,20 @@ impl Client {
             prompt,
             generation,
             &mut self.interrupt,
-            delta,
+            progress,
+            stream,
         )
         .await
     }
     pub async fn close(&mut self, stop: bool) {
-        if let Some(pipe) = self.pipe.as_mut() {
+        if let Some(mut pipe) = self.pipe.take() {
             if stop {
                 if let Some(message) = self.interrupt.take() {
-                    let _ = pipe.write(message).await;
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        pipe.write(message),
+                    )
+                    .await;
                 }
             }
             pipe.finish().await;

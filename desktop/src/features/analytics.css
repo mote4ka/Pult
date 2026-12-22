@@ -1,0 +1,36 @@
+.report-totals, .estimate-row, .calendar-rows > li {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.report-totals > div { background: var(--panel); border-radius: 12px; padding: 12px 16px; }
+.report-totals strong { display: block; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.report-scroll, .calendar-rows, .estimate-list { overflow: auto; max-height: 340px; margin-top: 12px; }
+.report-scroll table { width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.report-scroll td, .report-scroll th { text-align: right; padding: 9px 10px; white-space: nowrap; border-bottom: 1px solid var(--edge); }
+.report-scroll thead th { position: sticky; top: 0; color: var(--dim); background: var(--panel); z-index: 1; }
+.report-scroll th:first-child { text-align: left; min-width: 125px; white-space: normal; overflow-wrap: anywhere; }
+.report-scroll tbody th { font-weight: 450; }
+.report-scroll tbody tr:hover { background: var(--hover); }
+.estimate-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr); }
+.estimate-row > span:last-child, .calendar-rows > li > :last-child { text-align: right; justify-self: end; }
+.calendar-rows > li > button { white-space: normal; text-align: left; min-width: 0; }
+.calendar-rows > li > button small { display: block; font-size: 12px; }
+.subscription-total, .fee-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.subscription-total { justify-content: space-between; }
+.subscription-total > span { color: var(--mint); font-weight: 600; }
+.fee-editor { justify-content: flex-end; gap: 5px; }
+.fee-editor input, .fee-editor select { width: 90px; margin: 0; background: var(--panel); color: var(--ink); border-color: var(--edge); }
+.fee-editor input[aria-invalid=true] { border-color: var(--warning); }
+.fee-editor > * { font-size: 13px; padding: 5px 8px; }
+@container (max-width: 650px) {
+  .report-totals { gap: 4px; }
+  .report-totals > div { padding: 8px; }
+  .report-totals strong { font-size: 15px; }
+  .calendar-rows > li, .estimate-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .calendar-rows > li > :last-child, .estimate-row > span:last-child { grid-column: 1 / -1; }
+  .quota-settings .quota-caption { display: block; margin-inline-start: 0; }
+}

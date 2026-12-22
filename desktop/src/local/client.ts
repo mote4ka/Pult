@@ -1,7 +1,26 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { describe } from '../ipc/workspace'
 import { same, type LocalModel } from './routing'
+
+const ecoKey = 'pult.ollama.economy'
+const listeners = new Set<() => void>()
+function subscribe(notify: () => void) {
+  listeners.add(notify)
+  return () => { listeners.delete(notify) }
+}
+function defaultEconomy() {
+  try { return localStorage.getItem(ecoKey) !== 'off' } catch { return true }
+}
+let economy = defaultEconomy()
+export function useEconomy() {
+  return useSyncExternalStore(subscribe, () => economy)
+}
+export function toggleEconomy() {
+  economy = !economy
+  try { localStorage.setItem(ecoKey, economy ? 'on' : 'off') } catch { /* Session only. */ }
+  listeners.forEach(fn => fn())
+}
 
 export type LocalTurn = { model: LocalModel, text: string, answer: string }
 export type Message = { role: 'user' | 'assistant', content: string }
@@ -27,7 +46,7 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   signal.throwIfAborted()
   signal.addEventListener('abort', stop)
   try {
-    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages })
+    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy })
     signal.throwIfAborted()
     return answer
   } finally {

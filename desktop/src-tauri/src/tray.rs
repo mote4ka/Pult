@@ -30,22 +30,52 @@ pub fn connect_tray(tray: State<'_, Tray>, channel: Channel<String>) -> bool {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    tauri::menu::MenuBuilder::new(app)
+        .text(
+            "show",
+            crate::language::label("Show Pult", "Показать Pult", "显示 Pult"),
+        )
+        .text(
+            "hide",
+            crate::language::label("Hide window", "Скрыть окно", "隐藏窗口"),
+        )
+        .separator()
+        .text(
+            "new",
+            crate::language::label("New chat", "Новый чат", "新建聊天"),
+        )
+        .text(
+            "search",
+            crate::language::label(
+                "Find a chat or profile",
+                "Найти чат или профиль",
+                "查找聊天或配置",
+            ),
+        )
+        .text(
+            "accounts",
+            crate::language::label("Accounts", "Аккаунты", "账号"),
+        )
+        .text(
+            "refresh",
+            crate::language::label("Refresh limits", "Обновить лимиты", "刷新额度"),
+        )
+        .separator()
+        .text(
+            "quit",
+            crate::language::label("Quit Pult", "Выйти из Pult", "退出 Pult"),
+        )
+        .build()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
-    let menu = MenuBuilder::new(app)
-        .text("show", "Показать Пульт")
-        .text("hide", "Скрыть окно")
-        .separator()
-        .text("new", "Новый чат")
-        .text("search", "Найти чат или профиль")
-        .text("accounts", "Аккаунты")
-        .text("refresh", "Обновить лимиты")
-        .separator()
-        .text("quit", "Выйти из Пульта")
-        .build()?;
+    use tauri::tray::TrayIconBuilder;
+    let menu = menu(app.handle())?;
     let mut icon = TrayIconBuilder::with_id("pult")
         .menu(&menu)
-        .tooltip("Пульт")
+        .tooltip("Pult")
         .on_menu_event(|app, event| {
             dispatch(app, event.id().as_ref());
         });

@@ -1,70 +1,107 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { dispatch } from '../state/dispatch'
+import { Unified } from './Unified'
+import { LinkAttachment } from './LinkAttachment'
+import { tr } from '../i18n'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Pencil, Plus, RotateCcw, Square, Undo2, X } from 'lucide-react'
-import { transmit, useConversation, useStreams } from '../state/streams'
+import { ArrowDownToLine, ArrowUp, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
+import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
+import { Glass } from './Glass'
+import type { Themes } from '../state/themes'
+import { Files, PickFiles } from './Attachments'
+import { blankDraft, prepareFiles, type Draft } from '../state/attachments'
+import { Activity } from './Activity'
+import { AccessBadge, PermissionCard } from './AgentPermissions'
+import { DraftIndicator } from './Drafts'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
 import type { Conversation, Profile, Project } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
-import { Unified } from './Unified'
-import type { Channels } from '../state/dispatch'
 import { Handoff } from './Handoff'
-import { recipient, Usage } from './Usage'
+import { imminent, type Forecasts } from './forecast'
+import { stopAgent, useAgents } from '../state/agents'
+import { AccountSuggestion } from './AccountTools'
+import type { SharedSource } from '../state/contextBudget'
+import { WindowMeter } from './WindowMeter'
+import { Usage } from './Usage'
 import type { Accounts } from './Usage'
 
-type Props = {
-  web: { selected: number, numbers: number[], open: (n: number) => Promise<boolean> }
+type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
-  target: Profile | undefined, review: (p?: Profile) => void,
+  target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
+  secondary?: boolean, background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
 }
 
-const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null }
+const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[] }
 
-function Waiting() {
-  return <div className="waiting" role="status" aria-label="Готовится ответ">
-    <i /><i /><i />
+function AccountChange({ from, to }: { from: string, to: string }) {
+  return <div className="account-change" role="note"><UserRoundCheck />
+    <span>{tr('Account changed from {0} to {1}.', from, to)}</span>
   </div>
 }
 
-export function Chat({ web, target, review, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
-  const { data, busy } = useWorkspace()
-  const choices = profiles.filter(p => available(project, p))
-  const { profile, current, back, changed } = routing.resolve(project, profiles)
-  const account = profile && accounts[profile.id]
-  const { rows, job, error: failure } = useConversation(chat)
-  const modeKey = 'channel:' + chat.id
-  const [mode, setMode] = useState<Channels | ''>(() => {
-    const saved = localStorage.getItem(modeKey)
-    if (!saved && project.webSlot && !project.restricted && !project.blocked.length &&
-        !chat.turns && !project.pinned && !routing.drafts.has(draftKey(chat.id, current.id, current.identity))) return 'auto'
-    return saved === 'website' ? 'auto' : saved === 'auto' || saved === 'local' ? saved : ''
+export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+  const { data, busy, save } = useWorkspace()
+  const channelKey = 'pult.channel:' + (data?.draftScope ?? '') + ':' + chat.id
+  const [channel,setChannel] = useState<'auto' | 'local' | ''>(() => {
+    try {
+      const value = localStorage.getItem(channelKey)
+      return value === 'auto' || value === 'local' ? value : ''
+    } catch { return '' }
   })
-  function switchMode(channel: Channels | '') {
-    setMode(channel)
-    localStorage.setItem(modeKey,channel || 'cli')
+  const [locked,lock] = useState(false)
+  function switchChannel(next:'auto'|'local'|'') {
+    setChannel(next)
+    try { localStorage.setItem(channelKey,next) } catch { /* Session only. */ }
   }
-  const [locked, lock] = useState(false)
-  const active = !!job
-  const pending = job?.text
+  const choices = profiles.filter(p => available(project, p))
+  const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
+  const account = profile && accounts[profile.id]
+  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy, secondary ? 'side' : 'view')
+  const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
+  const detached = service && !job
+  const active = !!job || !!service
+  const local = channel === 'local' && !active
+  const pending = job?.operation
   const answer = job?.answer
   const [error, setError] = useState('')
   const [bundle, setBundle] = useState(noBundle)
+  const [switches, setSwitches] = useState<{ after: number, from: string, to: string }[]>([])
+  const accountName = (id: string) => id.startsWith('ollama:') ? 'Ollama · ' + id.slice(7) : id.startsWith('web:') ? 'Web ' + id.slice(4) : profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const focusOnReady = useRef(true)
+  const focusOnReady = useRef(!secondary)
   const follow = useRef(true)
   const models = account?.models ?? []
-  const selection = generation(chat, models)
   const seen = lastSeen(rows, current.id, current.identity)
+  const lastReply = seen ? rows.find(t => t.id === seen) : undefined
+  const last = rows.at(-1)
+  const interrupted = last && last.state !== 'done' && (last.text.trim() || last.answer.trim()) ? last : undefined
   const key = draftKey(chat.id, current.id, current.identity)
+  const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
   const scope = JSON.stringify([key, rules, account?.version, seen])
   const [, redraw] = useState(0)
-  const text = routing.drafts.get(key) ?? ''
+  const draft = routing.drafts.get(key) ?? blankDraft
+  const { text, files, preparing, issue } = draft
+  const sending = !!job?.steering
+  const attachEnabled = !local && !!profile && !!account?.identity && !changed
+  const hasImages = files.some(f => f.kind === 'image')
+  const auto = channel === 'auto' && !active
+  const recommended = auto ? dispatch(text, project, chat, profiles, accounts, current.id, hasImages, last) : undefined
+  const eligible = !auto || (!!recommended && recommended.profile.id === profile?.id)
+  const automatic = auto && eligible && recommended && !bundle.text
+    ? { ...chat, model:recommended.model.id, effort:recommended.effort } : chat
+  const selection = generation(automatic, models)
+  const incompatible = selection.model?.images === false && hasImages
+  const unavailable = !eligible || !profile || !!changed || !account?.ready || !selection.allowed || incompatible
+  const runningLow = forecasts[current.id]?.some(f => imminent(f, Date.now() / 1000))
+  const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
+  const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
   const fresh = bundle.scope === scope && bundle.fresh
   useEffect(() => {
@@ -72,23 +109,26 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
   }, [scope, profile, changed, bundle.scope])
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
-  const canSend = selection.allowed && !active && !busy && account?.ready && !changed && !!text.trim() && chat.turns === rows.length
+  const hasInput = !!text.trim() || !!files.length
+  const canSend = eligible && !local && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
+    ? canSteer(job, profile?.id, account?.identity)
+    : selection.allowed && account?.ready && chat.turns === rows.length)
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
-    if (account?.ready && !changed) routing.track(project.id, current)
-  }, [project.id, current.id, current.identity, account?.ready, changed])
+    if (account?.ready && !changed) routing.track(chat.id, current)
+  }, [chat.id, current.id, current.identity, account?.ready, changed])
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [rows, pending, answer])
+  }, [rows, pending, answer, job?.steps, job?.preview, job?.additions, switches])
 
   useLayoutEffect(() => {
     const field = input.current
     if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + 'px'
-  }, [text, active])
+  }, [text, active, local])
 
   useEffect(() => {
     const field = input.current
@@ -99,129 +139,253 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
     }
   }, [active, account?.identity, profile?.id, changed])
 
-  function type(value: string) {
-    if (value) routing.drafts.set(key, value)
-    else routing.drafts.delete(key)
+  function updateDraft(patch: Partial<Draft>) {
+    const next = { ...(routing.drafts.get(key) ?? blankDraft), ...patch }
+    if ('text' in patch) next.restored = false
+    routing.book.put(key, next)
     redraw(n => n + 1)
   }
 
-  async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number) {
+  async function addFiles(selected: File[]) {
+    const currentDraft = routing.drafts.get(key) ?? blankDraft
+    if (!selected.length || currentDraft.preparing || !attachEnabled || sending) return
+    updateDraft({ preparing: true, issue: undefined })
+    input.current?.focus()
+    try {
+      const prepared = await prepareFiles(currentDraft.files, selected)
+      if (routing.drafts.get(key)?.preparing) updateDraft({ files: prepared, preparing: false })
+    } catch (e) {
+      if (routing.drafts.get(key)?.preparing) updateDraft({ issue: (e as Error).message, preparing: false })
+    }
+  }
+
+  // A menu paste can finish after a profile change. Bind it to the original composer.
+  useEffect(() => {
+    const field = input.current
+    if (!field || !attachEnabled) return
+    const pasted = (event: Event) => void addFiles((event as CustomEvent<File[]>).detail)
+    field.addEventListener('pult-files', pasted)
+    return () => field.removeEventListener('pult-files', pasted)
+  }, [key, attachEnabled, sending, local])
+
+  useEffect(() => {
+    function preventNavigation(event: DragEvent) {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    window.addEventListener('dragover', preventNavigation)
+    window.addEventListener('drop', preventNavigation)
+    return () => {
+      window.removeEventListener('dragover', preventNavigation)
+      window.removeEventListener('drop', preventNavigation)
+    }
+  }, [])
+
+  async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) {
     if (!target || !targetStatus) return
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
-    if (switching && !await routing.choose(project, target, pin)) return
+    if (switching && !await routing.choose(project, chat, target, pin)) return
+    if (switching && profile && target.id !== profile.id) {
+      follow.current = true
+      const after = rows.at(-1)?.id ?? 0
+      setSwitches(prev => [...prev.filter(s => s.after === after), { after, from: profile.id, to: target.id }])
+    }
     const nextScope = JSON.stringify([nextKey, rules, targetStatus.version, lastSeen(rows, target.id, targetStatus.identity)])
     let approval: string | null = null
     if (context.trim()) {
       try {
         approval = await invoke<string>('approve_context', { review: {
           project: project.id, chat: chat.id, profile: target.id, version: targetStatus.version,
-          identity: targetStatus.identity, context, fresh: startFresh, stamp, revision,
+          identity: targetStatus.identity, context, shared: sources, fresh: startFresh, stamp, revision,
         } })
       } catch (e) {
         useWorkspace.setState({ error: describe(e) })
         return
       }
     }
-    switchMode('')
-    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval })
+    if (local) switchChannel('')
+    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources })
     setError('')
     review()
   }
 
   function stop() {
+    if (detached) { void stopAgent(service.operation); return }
     if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
   }
 
-  function send() {
-    if (!selection.model || !canSend || useStreams.getState().jobs[chat.id] || !data || !account || !profile) return
+  async function send() {
+    if (!canSend || !data || !account || !profile) return
     follow.current = true
-    type('')
+    if (job) {
+      setError('')
+      steer(chat.id, job, text, files, () => {
+        if (routing.drafts.get(key) === draft) updateDraft({ text: '', files: [], issue: undefined })
+      })
+      input.current?.focus()
+      return
+    }
+    if (!selection.model || useStreams.getState().jobs[chat.id]) return
+    let revision = data.revision
+    if (auto && chat.model && (chat.model !== selection.model.id || chat.effort !== selection.effort)) {
+      if (!await save({ type:'setModel', id:chat.id, model:selection.model.id, effort:selection.effort })) return
+      const updated = useWorkspace.getState().data
+      if (!updated || routing.drafts.get(key) !== draft || useStreams.getState().jobs[chat.id]) return
+      revision = updated.revision
+    }
+    const delivered = routing.book.take(key)
     setError('')
     setBundle(noBundle)
     void transmit({
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort },
-      revision: data.revision, profile: profile.id, project: project.id, version: account.version,
+      revision, profile: profile.id, project: project.id, version: account.version,
+      ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
-      if (!routing.drafts.has(key)) type(text)
-    })
+      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
+        updateDraft({ text, files })
+    }, undefined, delivered, background)
   }
 
-  return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}>
+  return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}
+    onDragOver={e => {
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = attachEnabled && !preparing ? 'copy' : 'none'
+      setDragging(attachEnabled && !preparing)
+    }}
+    onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
+    onDrop={e => {
+      setDragging(false)
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      void addFiles(Array.from(e.dataTransfer.files))
+    }}>
+    {dragging && <div className="file-drop">{tr('Drop files here')}</div>}
     <div className="route">
-      <select aria-label="Получатель" disabled={active || busy || loading || locked}
-        value={mode || (!changed && profile ? profile.id : '')} onChange={e => {
+      <select aria-label={tr("Recipient")} disabled={active || busy || loading || locked || !!preparing}
+        value={channel || (!changed && profile ? profile.id : '')} onChange={e => {
           const id = e.target.value
-          if (id === 'website') void web.open(web.selected)
-          else if (id === 'auto' || id === 'local') {
-            switchMode(id); setError(''); setBundle(noBundle)
-          } else if (id.startsWith('web:')) void web.open(Number(id.slice(4)))
-          else if (mode && id === profile?.id && !changed) switchMode('')
-          else review(choices.find(p => p.id === id))
+          if (id === 'local' || id === 'auto') {
+            switchChannel(id)
+            setBundle(noBundle)
+            setError('')
+            if (id === 'auto') {
+              const choice = dispatch(text,project,chat,profiles,accounts,current.id,hasImages,last)
+              if (choice && choice.profile.id !== current.id) {
+                if (chat.turns || hasInput || changed) review(choice.profile)
+                else void routing.choose(project,chat,choice.profile,false)
+              }
+            }
+          } else if (channel && id === profile?.id && !changed) switchChannel('')
+          else {
+            if (channel === 'auto') switchChannel('')
+            review(choices.find(p => p.id === id))
+          }
         }}>
-        {(!profile || changed) && <option value="" disabled>Выберите профиль</option>}
-        <option value="auto">Авто · все ИИ</option>
+        <option value="auto">Авто · Codex</option>
         <option value="local">Ollama · локально</option>
-        <option value="website" disabled={project.restricted || !!project.blocked.length}>Codex Web · открыть чат</option>
+        {(!profile || changed) && <option value="" disabled>{tr("Select profile")}</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
-          {p.name}{p.id === project.pinned && ' · закреплён'}{!accounts[p.id]?.ready && ' · недоступен'}
+          {p.name}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
         </option>)}
-        <optgroup label="Codex Web · на сайте">
-          {web.numbers.map(n => <option key={n} value={'web:' + n}>Codex Web · Web {n}</option>)}
-        </optgroup>
       </select>
       <div className="min-w-0 flex-1">
-        {mode ? <small>{mode === 'local' ? 'Только на этом компьютере' : ''}</small> : profile ? <>
+        {local ? <small>Только на этом компьютере</small> : profile ? <>
           {account?.login || account?.missingCli
-            ? <button className="plain setup-link" onClick={() => guide(profile.id)}>Подключить профиль</button>
+            ? <button className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Connect profile")}</button>
             : <Usage compact status={account} />}
-          {changed ? <small className="warning">Вход изменился. Выберите получателя заново.</small>
-            : account?.ready && <small>{seen && !fresh ? 'Продолжение сессии' : 'Новая сессия'}</small>}
+          {auto && (eligible ? <small>{profile.name}</small> : recommended
+            ? <button className="plain" disabled={busy || loading} onClick={()=>review(recommended.profile)}>Перейти · {recommended.profile.name}</button>
+            : <small>Нет доступного профиля Codex. Проверьте аккаунты или откройте Web.</small>)}
+          {changed ? <small className="warning">{tr("Sign-in changed. Select the recipient again.")}</small>
+            : account?.ready && <small>{seen && !fresh ? tr("Resuming session") : tr("New session")}</small>}
         </> : <small className="warning">
-          {choices.length ? 'Профиль недоступен. Выберите получателя.' : 'Включите профиль и разрешите ему доступ к проекту.'}
+          {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
-      {!mode && back && <button className="plain return" disabled={active || busy || loading}
-        onClick={() => review(back)} title={'Вернуться в ' + back.name}><Undo2 />Вернуться</button>}
+      {!local && (job?.background || service || (!active && background)) && <small className="agent-mode">{service?.cancelled ? tr('Stopping…') : detached ? tr('Running separately') : tr('Background mode')}</small>}
+      {!local && project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
+      {!local && back && <button className="plain return" disabled={active || busy || loading}
+        onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
-    {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label="История чата" onScroll={e => {
+    {detached && <div className="account-suggestion" role="status">{service.running
+      ? tr('An agent is working in a separate process. The saved reply will appear here when it finishes.')
+      : tr('This chat is queued in a separate process.')}</div>}
+    {!local && !(auto && recommended && !eligible) && !active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
+      <AccountSuggestion {...{ project, profiles, accounts, chat, current, review, forecasts, rows }}
+        disabled={busy || loading || !!preparing} images={hasImages} compare={!unavailable}
+        above={unavailable || runningLow ? 0 : remaining} />}
+    {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
       const area = e.currentTarget
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
     }}>
       <div className="feed">
-        {rows.map(t => <Message key={t.id} turn={t} name={t.profile.startsWith('web:') ? 'Web ' + t.profile.slice(4) + ' · вручную' :
-          t.profile.startsWith('ollama:') ? 'Ollama' : profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
-        {pending && <article aria-live="polite">
-          <div className="question">{pending}</div>
-          {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">{answer ? <Answer text={answer} /> : <Waiting />}</div>
+        {rows.map((t, i) => <Fragment key={t.id}>
+          {i > 0 && rows[i - 1]!.profile !== t.profile &&
+            <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
+          <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
+        </Fragment>)}
+        {interrupted && !local && !active && !attachment && profile && !changed && !project.blocked.includes(profile.id) &&
+          <div className="resume-request">
+            <RotateCcw aria-hidden="true" />
+            <div>
+              <strong>{tr('Reply interrupted')}</strong>
+              <small>{tr('Check any file changes before continuing.')}</small>
+            </div>
+            <button type="button" className="plain" disabled={busy || loading || !account?.ready}
+              onClick={() => review(profile, interrupted.id)}>
+              {tr('Review interrupted request for {0}', profile.name)}
+            </button>
+          </div>}
+        {switches.filter(s => s.after === (rows.at(-1)?.id ?? 0)).map((s, i) =>
+          <AccountChange key={i} from={accountName(s.from)} to={accountName(s.to)} />)}
+        {job && <article>
+          <Files items={job.attachments} />
+          {job.text && <div className="question">{job.text}</div>}
+          {job.profile !== profile?.id && <small>{tr("Replying")} {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
+            <Activity job={job} />
+            {answer && <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
+          </div>
         </article>}
       </div>
     </section> : <div className="greeting">
-      <h1>Чем могу помочь?</h1>
+      <h1>{tr("How can I help?")}</h1>
+      {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
     </div>}
     <div className="dock">
-      {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
-      {mode && active ? <div className="unified-working" role="status">
-        <small>Готовится ответ…</small>
-        <button className="send" aria-label="Остановить" onClick={stop}><Square fill="currentColor"/></button>
-      </div> : mode ? <Unified key={mode} {...{mode,project,chat,profiles,accounts,rows,routing,refresh,web,locked,lock}}
-        current={changed ? '' : current.id} /> : <>
-      {account?.ready && !selection.allowed && <p className="warning">Этот вариант недоступен. Выберите модель и уровень рассуждения.</p>}
-      <div className="compose">
+      {job?.permission && <PermissionCard key={job.permission.id} prompt={job.permission} operation={job.operation}
+        project={project.name} profile={accountName(job.profile)} />}
+      {(error || job?.steerError || failure) && <p role="alert" className="warning">{error || job?.steerError || failure}</p>}
+      {!local && account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
+      {local ? <Unified key={chat.id} {...{project,chat,rows,routing,locked,lock}} /> : <div className="compose">
+        {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
-          <div className="flex items-center justify-between">
-            <small>Вложение для {account && recipient(account)}</small>
-            <button className="icon ml-auto" aria-label="Изменить контекст" title="Изменить контекст" onClick={() => review(profile)}><Pencil /></button>
-            <button disabled={active} className="icon" aria-label="Убрать контекст" onClick={() => setBundle({ scope, text: '', fresh, approval: null })}><X /></button>
-          </div>
-          <textarea readOnly aria-label="Контекст" value={attachment} />
+          <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{tr("Shared context")}</button>
+          <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
-        <textarea ref={input} aria-label="Сообщение" maxLength={32000} value={!profile || changed ? '' : text}
-          placeholder={active ? 'Напишите следующее сообщение' : 'Спросите что-нибудь'} rows={1}
-          disabled={!profile || !!changed || !account?.identity} onChange={e => type(e.target.value)}
+        {attachEnabled && <>
+          {draft.restored && <small className="file-notice">{tr('Draft text restored. Check files and shared context before sending.')}</small>}
+          <Files items={files} disabled={preparing || sending} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
+          {preparing && <small role="status">{tr('Preparing files…')}</small>}
+          {files.length > 0 && <small className="file-notice">{tr('Only extracted text is sent from documents. GIFs use the first frame.')}</small>}
+          {issue && <div className="file-issue warning" role="alert">{issue}
+            <button type="button" className="icon" aria-label={tr('Close')} onClick={() => updateDraft({ issue: undefined })}><X /></button>
+          </div>}
+          {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
+        </>}
+        {attachEnabled && <LinkAttachment key={key} text={text} disabled={!!preparing || sending || busy}
+          append={value => updateDraft({text:value})} />}
+        <textarea ref={input} data-file-paste={composerId}
+          onPaste={e => {
+            if (!e.clipboardData.files?.length) return
+            e.preventDefault()
+            void addFiles(Array.from(e.clipboardData.files))
+          }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
+          placeholder={detached || job?.queued ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
+          disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
           onKeyDown={e => {
-            if (e.nativeEvent.isComposing || e.repeat && e.key === 'Escape') return
+            if (e.nativeEvent.isComposing || e.repeat) return
             if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
               e.preventDefault()
               stop()
@@ -229,21 +393,26 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
           }} />
         <div className="editor-actions">
-          <button className="icon attach" title="Контекст чата" aria-label="Контекст" disabled={active || !!changed || !account?.ready || loading}
+          <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
-          {!!seen && <button className="icon reset-session" title={fresh ? 'Продолжить сессию' : 'Новая сессия в этом чате'}
-            aria-label="Новая сессия" aria-pressed={fresh} disabled={active}
-            onClick={() => setBundle({ scope, text: '', fresh: !fresh, approval: null })}><RotateCcw /></button>}
-          <ModelPicker chat={chat} models={models} disabled={active} />
-          {active ? <button className="send" aria-label="Остановить" title="Остановить · Esc в поле сообщения" aria-keyshortcuts="Escape" onClick={stop}>
-            <Square fill="currentColor" /></button> :
-            <button className="send" aria-label="Отправить" title="Отправить" disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
+          <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing || sending} />
+          {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
+            aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
+            onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
+          {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
+          {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
+          {auto ? <small className="truncate ml-auto" title="Автоматический выбор модели">{eligible ? selection.model?.label : ''}</small>
+            : <ModelPicker chat={chat} models={models} disabled={active} />}
+          {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
+            <Square fill="currentColor" /></button>}
+          {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}
+            title={active ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
         </div>
-      </div>
-      </>}
-      {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />Импортировать историю</button>}
+      </div>}
+      {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat} profiles={choices} accounts={accounts} recover={recover} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
+      initialSources={target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}
   </div>

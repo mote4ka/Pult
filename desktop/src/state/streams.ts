@@ -1,50 +1,64 @@
+import type { Prompt } from './agentPermissions'
 import { useEffect } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
 import { describe, history, workspace } from '../ipc/workspace'
-import type { Conversation, Turn } from '../ipc/workspace'
+import type { Upload, FilePreview } from './attachments'
+import type { Conversation, Turn, Step, ToolAction } from '../ipc/workspace'
 import { publish } from './workspace'
 
 interface Request {
+  attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
   generation: { model: string, effort: string | null }
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Running = { operation: string, text: string, answer: string, rows: Turn[], profile: string }
+type Progress = { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
+export type Running = {
+  background?: boolean
+  queued?: boolean
+  permission?: Prompt | null
+  started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
+  operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
+  stepOffset?: number, additions?: Addition[], steering?: Promise<void>, ending?: boolean, steerError?: string
+}
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
   jobs: Record<string, Running | undefined>
   status: Record<string, Status | undefined>
   errors: Record<string, string>
-  view?: { id: string, rows: Turn[] } | undefined
+  view?: { id: string, rows: Turn[], invalidate?: string } | undefined
+  side?: { id: string, rows: Turn[], invalidate?: string } | undefined
 }
 export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {} }))
 const empty: Turn[] = []
 
 // Only the visible conversation and in-flight requests retain a copy of the history.
-export function useConversation(chat: Conversation) {
+export function useConversation(chat: Conversation, files?: string | null, policy?: number, pane: 'view' | 'side' = 'view') {
   const id = chat.id
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
-  const rows = useStreams(s => s.view?.id === id ? s.view.rows : empty)
+  const rows = useStreams(s => s[pane]?.id === id ? s[pane].rows : empty)
+  const invalidate = useStreams(s => s[pane]?.id === id ? s[pane].invalidate : undefined)
   useEffect(() => {
     useStreams.setState(s => ({
-      view: { id, rows: s.jobs[id]?.rows ?? [] },
+      [pane]: { id, rows: s.jobs[id]?.rows ?? [] },
       status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
     }))
-    return () => useStreams.setState({ view: undefined })
-  }, [id])
+    return () => useStreams.setState({ [pane]: undefined })
+  }, [id, files, policy, pane])
   useEffect(() => {
-    if (job || rows.length === chat.turns) return
+    if (job || (!invalidate && rows.length === chat.turns)) return
     let cancelled = false
     void history(id).then(result => {
-      if (!cancelled) useStreams.setState({ view: { id, rows: result } })
+      if (!cancelled) useStreams.setState({ [pane]: { id, rows: result } })
     }).catch(e => {
       if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
     })
     return () => { cancelled = true }
-  }, [id, chat.turns, !!job, rows.length])
+  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate, pane])
   return { job, rows: job?.rows ?? rows, error }
 }
 
@@ -54,24 +68,31 @@ function reveal(id: string, operation: string) {
   let shown = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let done: (() => void) | undefined
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   function tick() {
     timer = undefined
     const state = useStreams.getState()
     const job = state.jobs[id]
     if (job?.operation !== operation) { done?.(); return }
-    const instant = reduced || document.hidden || state.view?.id !== id
+    const effect = document.documentElement.dataset.effect
+    const instant = effect === 'none' || document.hidden || (state.view?.id !== id && state.side?.id !== id)
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
-    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown) } } })
-    if (shown < text.length) timer = setTimeout(tick, 28)
+    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown), preview: '' } } })
+    if (shown < text.length) timer = setTimeout(tick, text.length > 4096 ? 65 : 28)
     else done?.()
   }
   return {
+    reset() {
+      clearTimeout(timer)
+      timer = undefined
+      text = ''
+      shown = 0
+      tick()
+    },
     add(chunk: string) {
       text += chunk
-      if (!timer) timer = setTimeout(tick, 16)
+      if (!timer) timer = setTimeout(tick, text.length > 4096 ? 65 : 16)
     },
     finish: (final?: string) => new Promise<void>(resolve => {
       // Some providers deliver just a completed message, without any deltas.
@@ -92,41 +113,198 @@ function reveal(id: string, operation: string) {
   }
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void) {
+export function recordAction(steps: Step[], action: ToolAction) {
+  const index = steps.findIndex(step => typeof step !== 'string' && step.id === action.id)
+  if (index < 0) return [...steps, action]
+  const updated = steps.slice()
+  updated[index] = action
+  return updated
+}
+
+function previews(files?: Upload[]): FilePreview[] | undefined {
+  return files?.map(file => file.kind === 'image'
+    ? { name: file.name, thumbnail: file.thumbnail, data: file.data } : { name: file.name })
+}
+
+// Count discarded rows too, so trimming the live log never moves a follow-up
+// past a newer tool call. Completing an earlier call does not add a row.
+function stepUpdate(job: Running, value: Step) {
+  const steps = typeof value === 'string'
+    ? [...job.steps, value.slice(0, 4000)] : recordAction(job.steps, value)
+  return {
+    steps: steps.slice(-100),
+    stepOffset: (job.stepOffset ?? 0) + Math.max(0, steps.length - 100),
+    ...(typeof value === 'string' ? { preview: '' } : {}),
+  }
+}
+
+export function canSteer(job: Running, profile: string | undefined, identity: string | undefined) {
+  return job.accepted && !job.permission && !job.ending && !job.steering && job.profile === profile && job.identity === identity
+}
+
+// Never convert a late follow-up into a fresh turn. The draft stays intact
+// until the CLI acknowledges the specific active turn.
+export function steer(id: string, job: Running, text: string, files: Upload[], confirmed: () => void) {
+  const current = useStreams.getState().jobs[id]
+  if (!current || current.operation !== job.operation || !canSteer(current, job.profile, job.identity)) return
+  function patch(update: Partial<Running>) {
+    useStreams.setState(s => {
+      const active = s.jobs[id]
+      if (active?.operation !== job.operation) return s
+      return { jobs: { ...s.jobs, [id]: { ...active, ...update } } }
+    })
+  }
+  // Anchor at submission, even if Codex starts the next step before acknowledging.
+  const previous = current.additions ?? []
+  const visible = (current.stepOffset ?? 0) + current.steps.length + (current.preview ? 1 : 0)
+  const after = Math.max(visible, previous.at(-1)?.after ?? 0)
+  const message = { after, text, attachments: previews(files) }
+  function received(steerError = '') {
+    confirmed()
+    patch({ additions: [...previous, message], steerError })
+  }
+  const steering = invoke('steer_turn', { message: {
+    chat: id, operation: job.operation, profile: job.profile, identity: job.identity, text,
+    ...(!id.startsWith('local:') ? { afterStep: after } : {}),
+    ...(files.length ? { attachments: files } : {}),
+  } }).then(() => received(), e => {
+    if (e === 'Codex received the follow-up, but Pult could not save it.') received(describe(e))
+    else patch({ additions: current.additions, steerError: describe(e) })
+  }).finally(() => patch({ steering: undefined }))
+  patch({ steering, steerError: '', additions: [...previous, { ...message, pending: true }] })
+}
+
+function progress(id: string, operation: string, event: Exclude<Progress, { kind:'answer' }>) {
+  if (event.kind === 'text') return
+  useStreams.setState(state => {
+    const job = state.jobs[id]
+    if (job?.operation !== operation) return state
+    const update = event.kind === 'running' ? { queued: false }
+      : event.kind === 'accepted' ? { accepted: true, queued: false }
+      : event.kind === 'permission' ? { permission: event.value }
+      : event.kind === 'tokens' ? { tokens: event.value }
+      : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
+      : stepUpdate(job, event.value)
+    return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
+  })
+}
+
+// A reconnected stream never goes through the new-message path. History is
+// the source for the original question, the worker for live events.
+const following = new Set<string>()
+export async function followAgent(task: { operation: string, chat: string, profile: string, turn: number | null, started: number }) {
+  const { operation, chat:id, profile } = task
+  if (!task.turn || following.has(operation) || useStreams.getState().jobs[id]) return
+  following.add(operation)
+  let bound = false
+  try {
+    const rows = await history(id)
+    const last = rows.at(-1)
+    if (!last || last.id !== task.turn || last.state !== 'stopped' || useStreams.getState().jobs[id]) return
+    const stream = new Channel<Progress | {kind:'identity', value:string}>()
+    stream.onmessage = event => {
+      if (event.kind === 'identity') {
+        if (bound || useStreams.getState().jobs[id]) return
+        bound = true
+        const job: Running = { operation, profile, identity:event.value, text:last.text,
+          attachments:last.attachments, background:true, rows: rows.slice(0,-1), answer:'', steps:[], started:task.started }
+        useStreams.setState(s => ({ jobs:{ ...s.jobs,[id]:job } }))
+        return
+      }
+      if (!bound) return
+      if (event.kind === 'text' || event.kind === 'answer') {
+        useStreams.setState(s => {
+          const job = s.jobs[id]
+          if (job?.operation !== operation) return s
+          const answer = event.kind === 'text' ? job.answer + event.value : ''
+          return { jobs:{ ...s.jobs, [id]:{ ...job, answer, preview:'' } } }
+        })
+      } else progress(id,operation,event)
+    }
+    await invoke('attach_agent', { operation, stream })
+  } catch {
+    // A worker can finish while the pipe opens. The next poll reconciles it.
+  } finally {
+    if (bound) {
+      await useStreams.getState().jobs[id]?.steering
+      try { publish(await workspace()) } catch { /* Retry on the next poll. */ }
+      useStreams.setState(s => s.jobs[id]?.operation !== operation ? s : {
+        jobs: { ...s.jobs, [id]:undefined },
+        status: { ...s.status, [id]:s.view?.id === id || s.side?.id === id ? undefined : 'unread' },
+        side: s.side?.id === id ? { id, rows:[], invalidate:operation } : s.side,
+        view: s.view?.id === id ? { id, rows:[], invalidate:operation } : s.view,
+      })
+    }
+    following.delete(operation)
+  }
+}
+
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
+  background = background && localHead === undefined
   const operation = crypto.randomUUID()
+  const attachments = previews(request.attachments)
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, profile, answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, background, queued: background, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))
   const buffer = reveal(id, operation)
+  function acknowledge() {
+    delivered?.()
+    delivered = undefined
+  }
+  let final: string | undefined
   let failure = ''
   let result = rows
   try {
-    const stream = new Channel<string>()
-    stream.onmessage = buffer.add
-    await invoke('send_message', { stream, request: { ...request, operation } })
+    const stream = new Channel<Progress | string>()
+    stream.onmessage = event => {
+      if (typeof event === 'string') { buffer.add(event); return }
+      if (event.kind === 'text') { buffer.add(event.value); return }
+      if (event.kind === 'answer') { buffer.reset(); return }
+      if (event.kind === 'accepted') acknowledge()
+      progress(id, operation, event)
+    }
+    const args = { stream, request: { ...request, operation } }
+    if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
+    else if (background) await invoke('start_agent', { ...args, notify: localStorage.getItem('pult.agent.notices') === 'true' })
+    else await invoke('send_message', args)
+    acknowledge()
   } catch (e) {
     failure = describe(e)
   }
-  try {
-    const snapshot = await workspace()
-    publish(snapshot)
-    if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
-      result = await history(id)
-    } else if (failure) restore()
-  } catch (e) {
-    failure ||= describe(e)
-  }
-  await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : undefined)
+  // IPC completion and the last steering acknowledgement can arrive in either order.
   useStreams.setState(s => {
-    const visible = s.view?.id === id
+    const job = s.jobs[id]
+    if (job?.operation !== operation) return s
+    return { jobs: { ...s.jobs, [id]: { ...job, ending: true } } }
+  })
+  await useStreams.getState().jobs[id]?.steering
+  if (localHead !== undefined) {
+    if (failure && !useStreams.getState().jobs[id]?.accepted) restore()
+  } else {
+    try {
+      const snapshot = await workspace()
+      publish(snapshot)
+      if (snapshot.chats.find(c => c.id === id)?.turns !== rows.length) {
+        acknowledge()
+        result = await history(id)
+      } else if (failure) restore()
+    } catch (e) {
+      if (failure && delivered) restore()
+      failure ||= describe(e)
+    }
+  }
+  await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : final)
+  useStreams.setState(s => {
+    const visible = s.view?.id === id || s.side?.id === id
     return {
       jobs: { ...s.jobs, [id]: undefined },
-      view: visible ? { id, rows: result } : s.view,
-      errors: { ...s.errors, [id]: result.length > rows.length ? '' : failure },
+      side: s.side?.id === id ? { id, rows:result } : s.side,
+      view: s.view?.id === id ? { id, rows: result } : s.view,
+      errors: { ...s.errors, [id]: (result.length > rows.length ? '' : failure) || s.jobs[id]?.steerError || '' },
       status: { ...s.status, [id]: visible ? undefined : failure ? 'failed' : 'unread' },
     }
   })

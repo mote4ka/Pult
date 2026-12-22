@@ -1,9 +1,15 @@
+import { tr } from '../i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 const min = 204
 const storage = 'sidebar-width'
 const max = () => Math.max(min, Math.min(520, window.innerWidth - 536))
 const clamp = (width: number) => Math.round(Math.max(min, Math.min(width, max())))
+
+function columnWidth(layout: HTMLElement) {
+  // A tiled panel also has margins inside its grid column.
+  return Math.round(parseFloat(getComputedStyle(layout).gridTemplateColumns)) || layout.querySelector('aside')!.offsetWidth
+}
 
 export function SidebarResize() {
   const grip = useRef<HTMLDivElement>(null)
@@ -18,7 +24,7 @@ export function SidebarResize() {
       layout.style.setProperty('--side-width', clamp(value) + 'px')
       if (save) localStorage.setItem(storage, String(clamp(value)))
     }
-    setWidth(layout.querySelector('aside')!.offsetWidth)
+    setWidth(columnWidth(layout))
   }
   useLayoutEffect(() => {
     const resize = () => {
@@ -30,12 +36,12 @@ export function SidebarResize() {
     return () => window.removeEventListener('resize', resize)
   }, [])
   return <div ref={grip} className="sidebar-resize" role="separator" aria-orientation="vertical"
-    aria-label="Ширина боковой панели" aria-valuenow={width} aria-valuemin={min} aria-valuemax={max()}
-    title="Перетащите границу. Двойной щелчок вернёт исходную ширину." tabIndex={0}
+    aria-label={tr("Sidebar width")} aria-valuenow={width} aria-valuemin={min} aria-valuemax={max()}
+    title={tr("Drag to resize. Double-click to reset the width.")} tabIndex={0}
     onDoubleClick={() => change(null, true)}
     onPointerDown={e => {
       if (e.button !== 0 || !e.isPrimary) return
-      const start = e.currentTarget.parentElement!.querySelector('aside')!.offsetWidth
+      const start = columnWidth(e.currentTarget.parentElement!)
       drag.current = { start, x: e.clientX }
       e.currentTarget.setPointerCapture(e.pointerId)
     }}

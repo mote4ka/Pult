@@ -1,26 +1,68 @@
-import { useEffect, useRef, useState } from 'react'
+import { locale, tr } from '../i18n'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe, lastSeen } from '../ipc/workspace'
 import { ArrowRight, GitBranch, X } from 'lucide-react'
 import type { Conversation, Profile, Project, Revision, Turn } from '../ipc/workspace'
 import { useWorkspace } from '../state/workspace'
+import { COMPACT_CHARS, estimateSharedTokens, MAX_SHARED_CHARS, planContext, sharedSources, type Exchange, type SharedSource } from '../state/contextBudget'
 import { Usage } from './Usage'
-import type { Status } from './Usage'
+import { effortName, generation } from './ModelPicker'
+import type { Accounts, Status } from './Usage'
 
 type Props = {
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
-  accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number) => Promise<void>,
+  initialSources?: SharedSource[], profiles: Profile[], accounts: Accounts,
+  localText?: string, recover?: number,
+  accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) => Promise<void>,
 }
 
-const pair = (row: Turn) => `Вы: ${row.text}\nОтвет: ${row.answer}`
-const max = 24000
+export const pair = (row: Exchange) => tr("You: {0}\nReply: {1}", row.text, row.answer)
+const interruptedPair = (row: Exchange) => tr('Interrupted request: {0}\nPartial reply: {1}', row.text, row.answer)
+const max = MAX_SHARED_CHARS
 
-export function Handoff({ chat, initial, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+function sessionMemory(cursor?: Turn) {
+  const turns = new Set(cursor?.contextInfo?.turns)
+  if (cursor) turns.add(cursor.id) // Older history may only have a cursor.
+  const sent = sharedSources(cursor?.contextInfo?.shared)
+  for (const id of turns) sent.delete(id)
+  return { turns, sent }
+}
+
+function SessionHistory({ completed, profiles, accounts, target }: {
+  completed: Turn[], profiles: Profile[], accounts: Accounts, target: string,
+}) {
+  const summaries = useMemo(() => profiles.flatMap(profile => {
+    const status = accounts[profile.id]
+    if (!status?.ready || !status.identity) return []
+    const seen = lastSeen(completed, profile.id, status.identity)
+    const { turns, sent } = sessionMemory(completed.find(t => t.id === seen))
+    const excerpts = [...sent.values()].filter(Boolean).length
+    return [{ profile, own: turns.size, full: sent.size - excerpts, excerpts,
+      missing: completed.length - turns.size - sent.size }]
+  }), [completed, profiles, accounts])
+  if (!summaries.length) return null
+  return <details className="session-history">
+    <summary>{tr('Session history by account')}</summary>
+    {summaries.map(({ profile, own, full, excerpts, missing }) =>
+      <div key={profile.id} className="session-counts" data-target={profile.id === target}>
+        <strong className="truncate" title={profile.name}>{profile.name}</strong>
+        <span>{tr('In the session · {0}', own)}</span>
+        <span>{tr('Full · {0}', full)}</span>
+        <span>{tr('Excerpts · {0}', excerpts)}</span>
+        <span>{tr('Missing · {0}', missing)}</span>
+      </div>)}
+    <small>{tr('Pult tracks completed exchanges and confirmed transfers. Codex may have compacted the session.')}</small>
+  </details>
+}
+
+export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
   const [recipient] = useState({ identity: status.identity, version: status.version })
+  const selection = generation(chat, status.models)
   const drift = !status.ready || status.identity !== recipient.identity || status.version !== recipient.version
   const [confirming, setConfirming] = useState(false)
   const [git, setGit] = useState<Revision>()
@@ -31,9 +73,9 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   const allowed = !project.blocked.includes(target.id)
   const busy = saving || confirming
   const seen = lastSeen(rows, target.id, status.identity)
-  const task = [['Цель', chat.task.goal], ['Решения и ограничения', chat.task.decisions], ['Следующий шаг', chat.task.next]]
+  const task = [[tr("Goal"), chat.task.goal], [tr("Decisions and constraints"), chat.task.decisions], [tr("Next step"), chat.task.next]]
     .filter(([, value]) => value?.trim()).map(([label, value]) => label + '\n' + value).join('\n\n')
-  const gitText = git && `Git · ${git.branch} · ${git.head} · Изменено файлов ${git.changes}`
+  const gitText = git && tr("Git · {0} · {1} · Changed files {2}", git.branch, git.head, git.changes)
   useEffect(() => {
     if (!project.folder || !allowed) return
     let cancelled = false
@@ -46,29 +88,59 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   }, [project.id, project.folder, allowed, verify])
   async function confirm(text: string) {
     setConfirming(true)
-    try { await accept(text, fresh, pin, git?.stamp ?? null, revision) }
+    // Custom edits cannot be attributed to whole messages with certainty.
+    const sources = !text ? [] : edited === null ? plan.sources.filter(source => completedIds.has(source.id))
+      : edited === initial ? initialSources ?? [] : []
+    try { await accept(text, fresh, pin, git?.stamp ?? null, revision, sources) }
     finally { setConfirming(false) }
   }
-  const completed = rows.filter(t => t.state === 'done')
+  const completed = useMemo(() => rows.filter(t => t.state === 'done'), [rows])
+  const completedIds = useMemo(() => new Set(completed.map(t => t.id)), [completed])
+  // An interrupted turn may have already performed actions. Its text is
+  // always opt-in, including when starting a new session.
+  const shareable = useMemo(() => rows.filter(t => t.state === 'done' ||
+    (t.state === 'failed' || t.state === 'stopped') && (t.text.trim() || t.answer.trim())), [rows])
   function recent(fresh: boolean) {
-    const ids: number[] = []
-    let size = 0
-    for (const t of completed.slice().reverse()) {
-      if (!fresh && t.id <= seen) break
-      size += pair(t).length + (ids.length ? 2 : 0)
-      if (size > max) break
-      ids.push(t.id)
-    }
-    return ids
+    // An intentionally skipped old message stays opt-in, even on a later transfer.
+    return new Set(completed.filter(t => fresh || t.id > seen).map(t => t.id))
   }
-  const [fresh, setFresh] = useState(startFresh)
-  const [selected, select] = useState(() => recent(startFresh))
+  // Only the recovery shortcut preselects an incomplete turn.
+  const [fresh, setFresh] = useState(recover !== undefined || startFresh)
+  const [selected, select] = useState(() => recover === undefined ? recent(startFresh) : new Set([recover]))
   const [note, setNote] = useState(false)
+  const [includeLocal, setLocal] = useState(!!localText)
   const [pin, setPin] = useState(false)
   const [edited, edit] = useState<string | null>(initial || null)
-  const preview = !allowed ? '' : edited ?? [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', ...completed.filter(t => selected.includes(t.id)).map(pair)]
-    .filter(Boolean).join('\n\n')
+  const [shorten, setShorten] = useState(false)
+  const cursor = useMemo(() => completed.find(t => t.id === seen), [completed, seen])
+  const { turns, sent } = useMemo(() => sessionMemory(cursor), [cursor])
+  const usage = !fresh && cursor?.contextInfo?.window
+
+  function selectAll() {
+    // Notes, Git details and interrupted requests have no source IDs. Compare
+    // whole blocks only against attachments accepted in the recipient's session.
+    const previous = fresh ? [] : completed.filter(t => turns.has(t.id) && t.context)
+      .map(t => '\n\n' + t.context + '\n\n')
+    const missing = (block?: string) => !!block && !previous.some(text => text.includes('\n\n' + block + '\n\n'))
+    setNote(missing(project.note))
+    setTask(missing(task))
+    setGitIncluded(missing(gitText))
+    setLocal(missing(localText))
+    select(new Set(shareable.filter(t => {
+      if (fresh) return true
+      if (turns.has(t.id) || sent.has(t.id)) return false
+      return t.state === 'done' || missing(interruptedPair(t))
+    }).map(t => t.id)))
+    edit(null)
+  }
+
+  const prefix = [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', includeLocal ? localText : ''].filter(Boolean).join('\n\n')
+  const plan = useMemo(() => planContext(shareable.filter(t => selected.has(t.id)), row =>
+    completedIds.has(row.id) ? pair(row) : interruptedPair(row),
+    COMPACT_CHARS - prefix.length - (prefix ? 2 : 0), shorten), [shareable, completedIds, selected, prefix, shorten])
+  const preview = !allowed ? '' : edited ?? [prefix, plan.text].filter(Boolean).join('\n\n')
   const over = preview.length > max
+  const tokens = useMemo(() => over ? 0 : estimateSharedTokens(preview), [preview, over])
   useEffect(() => {
     const dialog = box.current!
     dialog.showModal()
@@ -77,61 +149,87 @@ export function Handoff({ chat, initial, project, target, status, rows, switchin
   return <dialog ref={box} className="handoff" aria-labelledby="handoff-title"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <div className="flex items-center justify-between gap-2">
-      <h2 className="truncate" id="handoff-title">{switching ? 'Перейти в ' : 'Контекст для '}{target.name}</h2>
-      <button className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X /></button>
+      <h2 className="truncate" id="handoff-title">{switching ? tr("Switch to ") : tr("Context for ")}{target.name}</h2>
+      <button className="icon" aria-label={tr("Close")} onClick={close} disabled={busy}><X /></button>
     </div>
     <Usage compact status={status} />
-    {drift && <p className="warning" role="alert">Получатель изменился или недоступен. Закройте окно и проверьте аккаунт.</p>}
+    {recover !== undefined && <p className="warning">{tr('Check any file changes first. Review the text below, then write your next message. Nothing is sent automatically.')}</p>}
+    {switching && !drift && (selection.allowed && selection.model
+      ? <small>{tr('Model after switching')} · {selection.model.label}{selection.effort && ' · ' + effortName(selection.effort)}</small>
+      : <p className="warning">{tr('Choose another model or reasoning effort after switching.')}</p>)}
+    {drift && <p className="warning" role="alert">{tr("The recipient changed or is unavailable. Close this window and check the account.")}</p>}
     <fieldset disabled={busy || drift}>
       {seen > 0 ? <label className="check"><input type="checkbox" checked={fresh}
-        onChange={e => { setFresh(e.target.checked); select(recent(e.target.checked)); edit(null) }} />
-        Начать новую сессию</label> : <p>Откроется новая сессия.</p>}
-      {seen > 0 && !fresh && <small>Продолжим с последнего ответа этого аккаунта.</small>}
+        onChange={e => { setFresh(e.target.checked); if (recover === undefined) { select(recent(e.target.checked)); edit(null) } }} />
+        {tr("Start a new session")}</label> : <p>{tr("A new session will start.")}</p>}
+      {seen > 0 && !fresh && <small>{tr("Resume from this account's last reply.")}</small>}
       {switching && project.pinned !== target.id && <label className="check">
-        <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />Закрепить в проекте
+        <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />{tr("Pin to project")}
       </label>}
-      {!allowed ? <p>Передача контекста этому профилю отключена в разделе «Доступ». Можно продолжить без вложения.</p> : <>
+      {!allowed ? <p>{tr("Context sharing for this profile is disabled under Access. You can continue without an attachment.")}</p> : <>
+      {completed.length > 0 && <SessionHistory completed={completed} profiles={profiles} accounts={accounts} target={target.id} />}
       {project.folder && <div className="git-state">
         <GitBranch />
-        {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} · Правок {git.changes}</span>
-          : <span className={problem ? 'warning' : ''}>{problem || 'Сверяю рабочую копию…'}</span>}
-        {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>Сверить</button>}
+        {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} {tr("· Changes")} {git.changes}</span>
+          : <span className={problem ? 'warning' : ''}>{problem || tr("Checking working tree…")}</span>}
+        {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
-      {(project.note || task || git || completed.length > 0) && <>
-        <div className="flex items-center justify-between">
-          <strong>Что передать</strong>
-          <button className="plain" onClick={() => { select([]); setNote(false); setTask(false); setGitIncluded(false); edit(null) }}>Снять выбор</button>
+      {(localText || project.note || task || git || shareable.length > 0) && <>
+        <div className="flex flex-wrap items-center">
+          <strong className="mr-auto">{tr("What to share")}</strong>
+          <button className="plain" onClick={selectAll} title={tr('Skip items already in this session')}>{tr('Select everything')}</button>
+          <button className="plain" onClick={() => { select(new Set()); setNote(false); setLocal(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
+          {localText && <label className="check">
+            <input type="checkbox" checked={includeLocal} onChange={e => { setLocal(e.target.checked); edit(null) }} />{tr('Loaded Codex messages')}
+          </label>}
           {project.note && <label className="check">
-            <input type="checkbox" checked={note} onChange={e => { setNote(e.target.checked); edit(null) }} />Заметка проекта
+            <input type="checkbox" checked={note} onChange={e => { setNote(e.target.checked); edit(null) }} />{tr("Project note")}
           </label>}
           {task && <label className="check"><input type="checkbox" checked={includeTask}
-            onChange={e => { setTask(e.target.checked); edit(null) }} />Карточка задачи</label>}
+            onChange={e => { setTask(e.target.checked); edit(null) }} />{tr("Task card")}</label>}
           {git && <label className="check"><input type="checkbox" checked={includeGit}
-            onChange={e => { setGitIncluded(e.target.checked); edit(null) }} />Ветка, коммит и число правок</label>}
-          {completed.slice().reverse().map(t => <label key={t.id} className="check">
-            <input type="checkbox" checked={selected.includes(t.id)} onChange={e => {
-              select(e.target.checked ? [...selected, t.id] : selected.filter(id => id !== t.id))
+            onChange={e => { setGitIncluded(e.target.checked); edit(null) }} />{tr("Branch, commit and number of changes")}</label>}
+          {shareable.slice().reverse().map(t => <label key={t.id} className="check">
+            <input type="checkbox" checked={selected.has(t.id)} onChange={e => {
+              const next = new Set(selected)
+              if (e.target.checked) next.add(t.id)
+              else next.delete(t.id)
+              select(next)
               edit(null)
             }} />
-            <span className="truncate">{t.text}</span>{t.id > seen && <small>Новое</small>}
+            <span className="truncate">{t.text || t.answer}</span>
+            {t.state !== 'done' ? <small>{selected.has(t.id) ? tr('Incomplete reply') : tr('Incomplete · select to share')}</small> :
+              fresh || t.id > seen ? <small>{tr("New")}</small> :
+              turns.has(t.id) ? <small>{tr('In this session')}</small> :
+              sent.has(t.id) && <small>{sent.get(t.id) ? tr('Shared excerpt') : tr('Shared in full')}</small>}
           </label>)}
         </div>
       </>}
-      <textarea aria-label="Предпросмотр контекста" rows={4} value={preview}
-        placeholder="Добавьте контекст или оставьте поле пустым" onChange={e => edit(e.target.value)} />
-      <small className={over ? 'warning' : ''}>{preview.length} / {max} · Текст уйдёт только со следующим сообщением.</small>
-      {edited !== null && !!(project.note || task || git || completed.length) && <small className="block">Изменение набора реплик заменит ваши правки.</small>}
+      {edited === null && selected.size > 0 && <>
+        {(shorten || (preview.length > COMPACT_CHARS && prefix.length < COMPACT_CHARS)) &&
+          <label className="check"><input type="checkbox" checked={shorten} onChange={e => setShorten(e.target.checked)} />
+            {tr('Shorten locally to 24,000 characters')}</label>}
+        <small className="block" role="status">{plan.shortened || plan.omitted
+          ? tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)
+          : tr('Full text · {0} of {1} exchanges', plan.sources.length, shareable.length)}</small>
+      </>}
+      <textarea aria-label={tr("Context preview")} rows={4} value={preview}
+        placeholder={tr("Add context or leave this blank")} onChange={e => edit(e.target.value)} />
+      <small>{preview.length.toLocaleString(locale)} / {max.toLocaleString(locale)} {tokens > 0 && tr('· ≈ {0} input tokens', tokens.toLocaleString(locale))} {tr("· Text will only be sent with your next message.")}</small>
+      {over ? <small role="alert" className="warning block">{tr('Over the limit by {0} characters. Shorten the text or select fewer messages.', (preview.length - max).toLocaleString(locale))}</small> :
+        usage && tokens > 0 && usage[0] + tokens > usage[1] && <small className="warning block">{tr('This text may exceed the remaining context window.')}</small>}
+      {edited !== null && !!(localText || project.note || task || git || shareable.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
       </>}
     </fieldset>
     {error && <p role="alert" className="warning">{error}</p>}
     <div className="actions flex justify-end items-center gap-2 flex-wrap">
       {switching && preview && <button className="plain" disabled={busy || drift}
-        onClick={() => void confirm('')}>Без контекста</button>}
+        onClick={() => void confirm('')}>{tr("No context")}</button>}
       <button className="primary" disabled={busy || drift || over || (!!preview && !!project.folder && !git)}
         onClick={() => void confirm(preview)}>
-        {busy ? 'Проверяю…' : switching ? (preview ? 'Перейти с контекстом' : 'Перейти') : 'Применить'}<ArrowRight />
+        {busy ? tr("Checking…") : switching ? (preview ? tr("Switch with context") : tr("Switch")) : tr("Apply")}<ArrowRight />
       </button>
     </div>
   </dialog>

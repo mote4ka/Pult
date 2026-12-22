@@ -103,14 +103,14 @@ if (resolve(process.argv[1]||'')===fileURLToPath(import.meta.url)) {
         if(res.headers.get('x-pult-local')==='1') return open()
       } catch {}
     }
-    if(e.code==='EADDRINUSE') console.error('Порт занят. Если Пульт уже работает, откройте '+url)
+    if(e.code==='EADDRINUSE') console.error('Порт занят. Если Pult уже работает, откройте '+url)
     else console.error('Не удалось запустить локальный сервер.',e.code)
     process.exitCode=1
   })
   server.listen(port,'127.0.0.1',()=>{
     mkdirSync(dataRoot,{recursive:true,mode:0o700})
     chat=new Chat(join(dataRoot,'chat.sqlite'))
-    console.log('Пульт · '+url+'   Ctrl+C для остановки')
+    console.log('Pult · '+url+'   Ctrl+C для остановки')
     open()
   })
   for(const name of ['SIGINT','SIGTERM']) process.on(name,shutdown)

@@ -63,11 +63,11 @@ npm start
 PULT_DATA_DIR="$HOME/Library/Application Support/Pult-dev" PULT_PORT=43178 npm start
 ```
 
-Новый каталог меняет расположение базы Пульта и дополнительных профилей. **Стандартные профили всё ещё используют настоящие входы CLI.** При открытии страницы запускается проверка статуса. Для полностью автономной проверки используйте `npm test`. Два сервера не должны работать с одной базой.
+Новый каталог меняет расположение базы Pult и дополнительных профилей. **Стандартные профили всё ещё используют настоящие входы CLI.** При открытии страницы запускается проверка статуса. Для полностью автономной проверки используйте `npm test`. Два сервера не должны работать с одной базой.
 
 ## Стек Desktop и дальнейшее развитие
 
-[Desktop этапа 2](../desktop/README.md) запускает CLI через Tokio и разбирает JSONL в Rust. Tauri передаёт текст в React по каналу конкретной операции. Системное меню остаётся в плане.
+[Pult Desktop](../desktop/README.md) запускает CLI через Tokio и разбирает JSONL в Rust. Tauri передаёт события ответа, комментарии, операции с файлами и токены в React по каналу конкретного запроса.
 
 | Слой | Выбор | Задача и граница ответственности |
 | --- | --- | --- |
@@ -85,8 +85,8 @@ PULT_DATA_DIR="$HOME/Library/Application Support/Pult-dev" PULT_PORT=43178 npm s
 
 ### Установленные компоненты
 
-[Cargo.toml](../desktop/src-tauri/Cargo.toml) задаёт Tauri 2, serde, rusqlite со встроенным SQLite и поддержкой резервного копирования, uuid и chrono. Три команды Tauri выполняют работу с диском через `spawn_blocking`. Зависимости зафиксированы в [Cargo.lock](../desktop/src-tauri/Cargo.lock).
+[Cargo.toml](../desktop/src-tauri/Cargo.toml) задаёт Tauri 2, serde, rusqlite со встроенным SQLite и поддержкой резервного копирования, uuid и chrono. Выбор каталога использует `rfd`. Работу с файлами относительно открытого каталога обеспечивает `cap-std`. Зависимости зафиксированы в [Cargo.lock](../desktop/src-tauri/Cargo.lock).
 
-[package.json](../desktop/package.json) задаёт React, строгий TypeScript, Vite, Tailwind CSS, Zustand, Lucide, Vitest и React Testing Library. [package-lock.json](../desktop/package-lock.json) используется с `npm ci`.
+[package.json](../desktop/package.json) задаёт React, строгий TypeScript, Vite, Tailwind CSS, Zustand, Lucide, Vitest и React Testing Library. Разметку обрабатывают `react-markdown` и `remark-gfm`. При появлении формул подключаются `remark-math`, `rehype-katex` и KaTeX с локальными шрифтами. [package-lock.json](../desktop/package-lock.json) используется с `npm ci`.
 
 Инструкции по [сборке и проверке](../desktop/README.md) охватывают Windows и macOS. Для тестов не нужны логины провайдеров.

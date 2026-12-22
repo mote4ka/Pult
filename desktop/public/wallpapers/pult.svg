@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270" height="90" viewBox="0 0 27 9" shape-rendering="crispEdges">
+  <defs>
+    <linearGradient id="bands" x2="0" y2="1">
+      <stop stop-color="#dfefcc"/><stop offset=".22" stop-color="#dfefcc"/>
+      <stop offset=".22" stop-color="#bddf96"/><stop offset=".44" stop-color="#bddf96"/>
+      <stop offset=".44" stop-color="#a1cf6b"/><stop offset=".67" stop-color="#a1cf6b"/>
+      <stop offset=".67" stop-color="#698444"/><stop offset=".89" stop-color="#698444"/>
+      <stop offset=".89" stop-color="#39482b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#bands)" fill-rule="evenodd" d="M0 0h7v1h1v4H7v1H2v3H0z M2 2v2h4V2z M9 2h2v5h3V2h2v7h-6V8H9z M17 0h3v7h1v2h-2V8h-1V2h-1z M23 0h2v2h2v2h-2v3h2v2h-3V8h-1V4h-1V2h1z"/>
+</svg>

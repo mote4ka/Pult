@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { setCapacity, useAgents } from '../state/agents'
+import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
+import { PermissionsPanel } from './AgentPermissions'
 import { Backups } from './Backups'
-import { Bell, Database, Palette, Settings2, X } from 'lucide-react'
-import { Customization } from './Customization'
+import type { DraftBook } from '../state/drafts'
+import { useStreams } from '../state/streams'
+import { UpdatePanel, type Updates } from './Updates'
+import { ArrowDownToLine, Bell, Database, Palette, Settings2, ShieldCheck, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
 import { daysLeft, until } from '../state/workspace'
 import type { Accounts, Status } from './Usage'
+import { estimates, fresh } from './forecast'
 import { QuotaJournal } from './quotaJournal'
 
-const defaults = { masked: false, warning: true, critical: true, recovery: true, subscription: true }
+const Customization = lazy(() => import('./Customization').then(module => ({ default: module.Customization })))
+
+const defaults = { backgroundAgents: false, forecast: true, classicPicker: false, autoCheck: true, masked: false, warning: true, critical: true, exhausted: true, recovery: true, subscription: true }
 type Settings = typeof defaults
 const key = 'daily-settings'
 
@@ -31,21 +39,52 @@ export function readSettings(): Settings {
 }
 
 const sections = [
-  { title: 'Общие', icon: Settings2 },
-  { title: 'Кастомизация', icon: Palette },
-  { title: 'Уведомления', icon: Bell },
-  { title: 'Резервные копии', icon: Database },
+  { title: "General", icon: Settings2 },
+  { title: "Customization", icon: Palette },
+  { title: "Agent permissions", icon: ShieldCheck },
+  { title: "Notifications", icon: Bell },
+  { title: "Updates", icon: ArrowDownToLine },
+  { title: "Backups", icon: Database },
 ] as const
 type Section = typeof sections[number]['title']
 
-export function Preferences({ settings, save, close, tray, drafts, themes }: {
+function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean }) {
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const [confirm, ask] = useState(false)
+  const count = book.drafts.length
+  return <>
+    <label className="check"><input type="checkbox" checked={book.enabled} disabled={pending || running || book.loadingFailed}
+      onChange={event => { ask(false); book.configure(event.currentTarget.checked) }} />
+      {tr('Save text drafts on this device')}</label>
+    <small>{tr('Project and local Codex drafts are saved without encryption. Files and shared context are excluded. Turning this off removes saved drafts and keeps open drafts in memory.')}</small>
+    {book.error && <p role="alert" className="warning">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
+    {(count > 0 || book.error) && <div className="flex items-center gap-2 flex-wrap">
+      {confirm ? <>
+        <span>{tr('Delete all draft text and unsent files from every chat?')}</span>
+        <button className="plain" disabled={pending} onClick={() => ask(false)}>{tr('Cancel')}</button>
+        <button disabled={pending || running} onClick={() => { book.clear(); ask(false) }}>{tr('Delete drafts')}</button>
+      </> : <button className="plain" disabled={pending || running} onClick={() => ask(true)}>{tr('Clear drafts ({0})', count)}</button>}
+    </div>}
+  </>
+}
+
+export function Preferences({ initialSection, settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+  manageDrafts: () => void,
+  initialSection: Section, updates: Updates, signingIn: boolean,
   themes: Themes,
-  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, drafts: boolean,
+  settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, book: DraftBook,
 }) {
-  const [section, setSection] = useState<Section>('Общие')
-  const [pending, setPending] = useState(false)
+  const { selection, system } = useLanguage()
+  const [section, setSection] = useState<Section>(initialSection)
+  const [policyDirty, setPolicyDirty] = useState(false)
+  const [working, setPending] = useState(false)
+  const pending = working || !!updates.progress
+  const draftLink = (book.hasContent || book.error) && <button className="plain draft-link"
+    disabled={pending} aria-label={tr('Manage drafts')} onClick={manageDrafts}>{tr('Manage drafts')}<span>{book.drafts.length}</span></button>
   const [editing, setEditing] = useState(false)
   const nav = useRef<HTMLElement>(null)
+  const capacity = useAgents(s => s.capacity)
+  const [notices, setNotices] = useState(() => localStorage.getItem('pult.agent.notices') === 'true')
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -57,7 +96,7 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
     }
   }, [])
   function option(id: keyof Settings, label: string) {
-    return <label className="check"><input type="checkbox" checked={settings[id]} onChange={e => {
+    return <label className="check"><input type="checkbox" disabled={pending} checked={settings[id]} onChange={e => {
       const next = { ...settings, [id]: e.currentTarget.checked }
       localStorage.setItem(key, JSON.stringify(next))
       save(next)
@@ -65,12 +104,12 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
   }
   return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => {
     e.preventDefault()
-    if (pending) return
+    if (pending || policyDirty) return
     if (editing) { setEditing(false); themes.setPreview(null) }
     else close()
   }} className="preferences">
     <div className="prefs-layout">
-      <nav aria-label="Разделы настроек" ref={nav} onKeyDown={e => {
+      <nav aria-label={tr("Settings sections")} ref={nav} onKeyDown={e => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
         const buttons = Array.from(nav.current!.querySelectorAll('button'))
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -79,52 +118,90 @@ export function Preferences({ settings, save, close, tray, drafts, themes }: {
         e.preventDefault()
         buttons[dest]?.focus()
       }}>
-        <h2 id="prefs-title">Настройки</h2>
+        <h2 id="prefs-title">{tr("Settings")}</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{title}</button>)}
+            disabled={pending || editing || policyDirty} onClick={() => setSection(title)}><Icon />{tr(title)}{title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">
-          <h3>{section}</h3>
-          <button className="icon" aria-label="Закрыть" disabled={pending} onClick={() => {
+          <h3>{tr(section)}</h3>
+          <button className="icon" aria-label={tr("Close")} disabled={pending || policyDirty} onClick={() => {
             themes.setPreview(null)
             close()
           }}><X /></button>
         </div>
         <div className="prefs-scroll" key={section}>
-          {section === 'Общие' && <>
-            <h4>Приватность</h4>
-            {option('masked','Скрывать адреса аккаунтов')}
-            <small>Адреса в переписке и заметках остаются видны.</small>
-            <h4>Горячие клавиши</h4>
+          {section === "General" && <>
+            <label className="prefs-language">
+              <span>{tr('Language')}</span>
+              <select value={selection} onChange={event => setLanguage(event.currentTarget.value)}>
+                <option value="system">{tr('System default')} · {languages[system]}</option>
+                {Object.entries(languages).map(([id, name]) => <option lang={id} key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            <h4>{tr('Background agents')}</h4>
+            {option('backgroundAgents', tr('Continue project tasks after closing Pult'))}
+            <small>{tr('New project requests use separate processes. Pult reconnects when you reopen it. Permission requests expire after three minutes. Reducing the limit does not stop running tasks.')}</small>
+            <label className="prefs-language">{tr('Parallel tasks')}
+              <select value={capacity} onChange={e => void setCapacity(Number(e.currentTarget.value))}>
+                {[1,2,3,4].map(n => <option key={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="check"><input type="checkbox" checked={notices} onChange={e => {
+              localStorage.setItem('pult.agent.notices', String(e.currentTarget.checked))
+              setNotices(e.currentTarget.checked)
+            }} />{tr('Notify me when a background agent finishes')}</label>
+            <h4>{tr("Model and reasoning effort")}</h4>
+            {option('classicPicker', tr('Use the classic model selector'))}
+            <small>{tr('Turn this off to adjust reasoning with the Codex slider.')}</small>
+            <h4>{tr("Privacy")}</h4>
+            {option('masked',tr("Hide account email addresses"))}
+            <small>{tr("Email addresses in chats and notes stay visible.")}</small>
+            <DraftSettings book={book} pending={pending} />
+            {draftLink}
+            <h4>{tr("Keyboard shortcuts")}</h4>
             <dl className="prefs-keys">
-              {[['Открыть чат', '1'], ['Открыть аккаунты', '2'], ['Поиск', 'K'], ['Новый чат', 'N'],
-                ['Настройки', ','], ['Закрыть меню или остановить ответ', 'Esc']].map(([label, code]) =>
+              {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'], [tr("Search"), 'K'], [tr("New chat"), 'N'],
+                [tr("Settings"), ','], [tr("Close menu or stop reply"), 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>
-            {tray && <p>Выберите «Скрыть окно» в системном меню, чтобы оставить Пульт в фоне. Закрытие окна завершает работу приложения.</p>}
+            {tray && <p>{tr("Use “Hide window” in the tray menu to keep live controls. Closing Pult leaves only background project tasks running.")}</p>}
           </>}
-          {section === 'Кастомизация' && <Customization themes={themes} editing={editing} edit={setEditing}
-            pending={pending} setPending={setPending} />}
-          {section === 'Уведомления' && <>
-            <h4>Лимиты аккаунтов</h4>
-            {option('warning','Осталось 20% лимита')}
-            {option('critical','Осталось 5% лимита')}
-            {option('recovery','Лимит снова доступен')}
-            <h4>Подписка</h4>
-            {option('subscription','За три дня до даты подписки')}
-            <p>Пульт показывает уведомления в окне приложения только для включённых профилей. Даты подписок задаются в разделе «Аккаунты».</p>
+          {section === "Agent permissions" && <PermissionsPanel dirty={setPolicyDirty} pending={pending} working={setPending} />}
+          {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
+            pending={pending} setPending={setPending} /></Suspense>}
+          {section === "Notifications" && <>
+            <h4>{tr("Account limits")}</h4>
+            {option('forecast', tr('Quota may run out within an hour'))}
+            {option('warning',tr("20% remaining"))}
+            {option('critical',tr("5% remaining"))}
+            {option('exhausted',tr("Quota exhausted (0%)"))}
+            {option('recovery',tr("Quota available again"))}
+            <h4>{tr("Subscription")}</h4>
+            {option('subscription',tr("Three days before the subscription date"))}
+            <p>{tr("Pult shows in-app notifications for enabled profiles only. Set subscription dates under Accounts.")}</p>
           </>}
-          {section === 'Резервные копии' && <Backups drafts={drafts} pending={pending} setPending={setPending} />}
+          {section === "Updates" && <>
+            <UpdatePanel updates={updates} drafts={book.unsaved} signingIn={signingIn} canRestart={() => book.canRestart()} />
+            {book.hasContent && !book.unsaved && <small>{tr('Saved text drafts will be available after the update.')}</small>}
+            {draftLink}
+            {option('autoCheck', tr("Automatically check for updates"))}
+            <p>{tr("Pult checks GitHub at startup and every 6 hours. Download and installation start only when you click Install.")}</p>
+          </>}
+          {section === "Backups" && <>
+            <Backups drafts={book.error || book.hasContent || !!document.querySelector('.compose .attachment')}
+              pending={pending} setPending={setPending} />
+            {draftLink}
+          </>}
         </div>
-        {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>Готово</button></div>}
+        {!editing && !policyDirty && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>{tr("Done")}</button></div>}
       </div>
     </div>
   </dialog>
 }
 
-type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked'> }
+type Alert = { id: string, identity?: string, text: string, kind: Exclude<keyof Settings,'masked' | 'autoCheck' | 'classicPicker' | 'backgroundAgents'> }
 
 // Persist only period markers and the CLI's opaque account identifier, never message text or email.
 export function checkReminders(p: Profile, a: Status | undefined, now: Date, options: Settings, journal: QuotaJournal) {
@@ -135,14 +212,16 @@ export function checkReminders(p: Profile, a: Status | undefined, now: Date, opt
     const dateKey = 'date-notice:' + p.id
     const event = p.eventKind + '/' + p.eventDate
     if (days >= 0 && days <= 3 && localStorage.getItem(dateKey) !== event) {
-      const text = (p.eventKind === 'end' ? 'Окончание доступа' : 'Продление') + ' · ' + until(p.eventDate, now)
+      const text = (p.eventKind === 'end' ? tr("Access ends") : tr("Renews")) + ' · ' + until(p.eventDate, now)
       alerts.push({ id: p.id, kind: 'subscription', text })
       localStorage.setItem(dateKey, event)
     }
   }
   if (a && !a.stale) {
     const windows = a.windows.filter(w => w.reset === null || w.reset > +now / 1000)
-    for (const event of journal.observe(p.id, { ...a, windows }, options)) {
+    for (const event of journal.observe(p.id, { ...a, windows }, {
+      ...options, forecast: options.forecast && fresh(a, +now / 1000),
+    })) {
       alerts.push({ ...event, id: p.id, identity: a.identity })
     }
   }
@@ -151,6 +230,8 @@ export function checkReminders(p: Profile, a: Status | undefined, now: Date, opt
 
 export function useReminders(profiles: Profile[] | undefined, accounts: Accounts, settings: Settings, now: Date, defer: boolean) {
   const [journal] = useState(() => new QuotaJournal())
+  const revision = useSyncExternalStore(journal.subscribe, journal.snapshot)
+  const forecasts = useMemo(() => estimates(journal, accounts, Math.floor(+now / 1000)), [journal, revision, accounts, now])
   const [queue, enqueue] = useState<Alert[]>([])
   const [visible, setVisible] = useState(() => !document.hidden)
   useEffect(() => {
@@ -176,8 +257,8 @@ export function useReminders(profiles: Profile[] | undefined, accounts: Accounts
   }, [item, profile?.id, settings, visible, defer])
   const reminder = !defer && item && profile && settings[item.kind] ? <div className="reminder" role="status">
     <Bell />
-    <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.text}</small></div>
-    <button className="icon ml-auto" aria-label="Скрыть уведомление" onClick={dismiss}><X /></button>
+    <div className="min-w-0"><strong className="block truncate">{profile.name}</strong><small>{item.kind === 'subscription' ? item.text : quotaText(item.text)}</small></div>
+    <button className="icon ml-auto" aria-label={tr("Dismiss notification")} onClick={dismiss}><X /></button>
   </div> : null
-  return { journal, reminder }
+  return { journal, reminder, forecasts }
 }

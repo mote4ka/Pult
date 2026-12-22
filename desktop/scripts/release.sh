@@ -1,43 +1,66 @@
 #!/usr/bin/env bash
-# Called only by the publish job, after both the Windows and Fedora checks.
+# The publish job only runs after all required platforms pass.
 set -euo pipefail
 
-[[ "$GITHUB_EVENT_NAME" == push ]] || exit 0
 version=$(node -p "require('./desktop/package.json').version")
 cd packages
-shopt -s nullglob
-rpm_files=(*.rpm)
-[[ ${#rpm_files[@]} == 1 && -s Pult.exe && -s Pult-Setup.exe && -s "${rpm_files[0]}" ]] || {
-  echo "Expected one RPM, Pult.exe and Pult-Setup.exe" >&2
-  exit 1
-}
-sha256sum -c SHA256SUMS
-assets=(Pult.exe Pult-Setup.exe "${rpm_files[0]}")
-
-case "$GITHUB_REF" in
-  refs/heads/main)
-    tag="v$version-beta.$GITHUB_RUN_NUMBER"
-    title="Пульт $version · Beta $GITHUB_RUN_NUMBER"
-    options=(--target "$GITHUB_SHA" --latest)
+assets=(Pult.exe Pult-Setup.exe)
+manifest=latest-windows.json
+repo="https://github.com/$GITHUB_REPOSITORY"
+case "$PULT_KIND" in
+  beta|beta-release)
+    tag="v$version-beta.$PULT_BETA_BUILD"
+    title="Pult $version · Beta $PULT_BETA_BUILD"
+    if [[ "$PULT_KIND" == beta-release ]]; then
+      title="Pult $version · Beta Release $PULT_BETA_BUILD"
+    fi
+    options=(--latest)
+    if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+      options+=(--target "$GITHUB_SHA")
+    else
+      [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+      options+=(--verify-tag)
+    fi
     ;;
-  refs/tags/v*)
-    tag="$GITHUB_REF_NAME"
-    title="Пульт $tag"
-    test -s Pult-macOS.zip
-    sha256sum -c Pult-macOS.zip.sha256
-    assets+=(Pult-macOS.zip)
+  release)
+    tag="v$version"
+    [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+    title="Pult $tag"
     options=(--verify-tag --draft --generate-notes)
     ;;
-  *) exit 0 ;;
+  *) exit 1 ;;
 esac
+download="$repo/releases/download/$tag"
 
+if [[ "$PULT_KIND" == beta ]]; then
+  # Keep the last complete feed available to Mac, Fedora and older clients.
+  gh release download --repo "$GITHUB_REPOSITORY" --pattern latest.json
+  jq -e '.platforms["darwin-aarch64"] and .platforms["linux-x86_64"]' latest.json >/dev/null
+  complete=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+(-beta[.][0-9]+)?$"))' latest.json)
+else
+  shopt -s nullglob
+  rpm_files=(*.rpm)
+  [[ ${#rpm_files[@]} == 1 && -s Pult-macOS.zip && -s Pult.app.tar.gz ]]
+  rpm="${rpm_files[0]}"
+  sha256sum -c SHA256SUMS
+  sha256sum -c Pult-macOS.zip.sha256
+  cmp latest.json "$manifest"
+  assets+=("$rpm" Pult.app.tar.gz)
+fi
+
+# Check the actual manifest signatures against the key shipped inside Pult.
+test "v$(jq -er .version "$manifest")" = "$tag"
+jq -er .plugins.updater.pubkey ../desktop/src-tauri/tauri.conf.json | base64 -d > updater.pub
+for file in "${assets[@]}"; do
+  jq -er --arg url "$download/$file" '.platforms[] | select(.url == $url) | .signature' "$manifest" | base64 -d > package.minisig
+  minisign -Vm "$file" -x package.minisig -p updater.pub
+done
+if [[ "$PULT_KIND" != beta ]]; then assets+=(Pult-macOS.zip); fi
+assets+=("$manifest" latest.json)
 sha256sum "${assets[@]}" > SHA256SUMS
 assets+=(SHA256SUMS)
-repo="https://github.com/$GITHUB_REPOSITORY"
-download="$repo/releases/download/$tag"
 icon="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/src-tauri/icons/32x32.png"
 highlights="../desktop/releases/$version.md"
-rpm="${rpm_files[0]}"
 
 # Keep links pinned to this release even after a newer beta becomes Latest.
 size() {
@@ -58,17 +81,28 @@ size() {
 | :--- | :--- | ---: |
 | Windows x64 | **[Установщик]($download/Pult-Setup.exe)** | $(size Pult-Setup.exe) МиБ |
 | Windows x64 | **[EXE без установки]($download/Pult.exe)** | $(size Pult.exe) МиБ |
-| Fedora 44 x86_64 | **[Скачать RPM]($download/$rpm)** | $(size "$rpm") МиБ |
 EOF
-  if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-    echo "| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |"
+  if [[ "$PULT_KIND" == beta ]]; then
+    echo
+    echo "Для **macOS на Apple Silicon** и **Fedora** доступен [последний общий выпуск $complete]($repo/releases/tag/v$complete)."
+  else
+    cat <<EOF
+| Fedora 44 x86_64 | **[Скачать RPM]($download/$rpm)** | $(size "$rpm") МиБ |
+| macOS · Apple Silicon | **[Скачать ZIP]($download/Pult-macOS.zip)** | $(size Pult-macOS.zip) МиБ |
+
+На macOS перенесите Pult.app в «Программы». Сборка для Apple Silicon подписана локально без нотарификации Apple.
+EOF
   fi
   cat <<EOF
 
-**Обновление.** В настройках создайте резервную копию и закройте Пульт. На Windows запустите установщик или замените отдельный EXE. При удалении оставьте данные приложения на диске.
+**Как обновиться**
+
+Откройте **Настройки → Обновления → Проверить** и нажмите **Установить**. Для перехода с версии до 0.11.0 сделайте резервную копию, закройте Pult и установите этот выпуск вручную. В Beta 45 доступен общий канал. Для перехода с неё на обычные Windows-беты один раз установите новый EXE или дождитесь следующей Beta Release.
 
 **Первый запуск.** Откройте **Аккаунты → Как подключить**. Мастер поможет установить Codex CLI и войти через ChatGPT.
-
+EOF
+  if [[ "$PULT_KIND" != beta ]]; then
+    cat <<EOF
 <details>
 <summary>Установка на Fedora</summary>
 
@@ -80,7 +114,12 @@ sudo dnf install ./$rpm
 
 </details>
 
-[Контрольные суммы SHA-256]($download/SHA256SUMS) · [Руководство]($repo/blob/$GITHUB_SHA/desktop/README.md) · [Сборка №$GITHUB_RUN_NUMBER]($repo/actions/runs/$GITHUB_RUN_ID) · [Коммит ${GITHUB_SHA:0:7}]($repo/commit/$GITHUB_SHA)
+[Пакет обновления macOS]($download/Pult.app.tar.gz)
+EOF
+  fi
+  cat <<EOF
+
+[Манифест Windows]($download/latest-windows.json) · [Общий манифест]($download/latest.json) · [Контрольные суммы SHA-256]($download/SHA256SUMS) · [Руководство]($repo/blob/$GITHUB_SHA/desktop/README.md) · [Сборка №$GITHUB_RUN_NUMBER]($repo/actions/runs/$GITHUB_RUN_ID) · [Коммит ${GITHUB_SHA:0:7}]($repo/commit/$GITHUB_SHA)
 EOF
 } > release.md
 options+=(--notes-file release.md)

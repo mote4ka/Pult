@@ -1,0 +1,56 @@
+.policy-scope, .policy-row, .policy-reset, .policy-actions, .permission-buttons,
+.permission-card header, .agent-badge, .policy-saved { display: flex; align-items: center; gap: 9px; }
+.policy-scope, .policy-row, .policy-reset { justify-content: space-between; }
+.policy-scope { font-size: 14px; font-weight: 600; margin: 0 0 5px; }
+.policy-scope select { max-width: 62%; width: auto; }
+.policy-location { color: var(--quiet); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.policy-choices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 14px 0 4px; }
+button.policy-choice { min-width: 0; align-items: flex-start; flex-direction: column; white-space: normal; gap: 5px;
+  padding: 14px 10px; text-align: left; justify-content: flex-start; background: var(--panel); border: 1px solid var(--edge); }
+button.policy-choice strong { font-size: 13px; overflow-wrap: anywhere; }
+button.policy-choice small { font-size: 12px; line-height: 1.3; }
+button.policy-choice[aria-pressed=true] { border-color: var(--mint); background: var(--chosen); color: var(--mint); }
+button.policy-choice.full[aria-pressed=true] { border-color: var(--warning); color: var(--warning); }
+.policy-reset { font-size: 12px; color: var(--quiet); }
+.policy-reset button.plain { color: var(--mint); font-size: 12px; }
+.agent-policy h4 { margin: 20px 0 6px; font-size: 14px; font-weight: 650; }
+.agent-policy select { font-weight: 450; padding: 6px; margin: 0; font-size: 13px; }
+.policy-row { margin: 0; border-top: 1px solid var(--edge); padding: 7px 0; font-size: 13px; }
+.policy-row select { width: 140px; flex-shrink: 0; }
+.policy-row select[data-mode=allow] { color: var(--mint); }
+.policy-row select[data-mode=deny] { color: var(--quiet); }
+.policy-row option { color: var(--ink); background: var(--surface); }
+.agent-policy .policy-warning { display: flex; align-items: flex-start; gap: 8px; padding: 10px; border-radius: 10px;
+  color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
+.agent-policy .policy-warning svg { flex: none; }
+.policy-actions { position: sticky; bottom: -8px; z-index: 1; padding: 14px 0; background: var(--surface);
+  border-top: 1px solid var(--edge); flex-wrap: wrap; justify-content: end; }
+.policy-actions small { flex: 1 1 190px; margin-right: auto; line-height: 1.35; }
+.policy-actions .warning { width: 100%; font-size: 13px; }
+.policy-filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
+.policy-filters button.plain { font-size: 12px; padding: 5px 8px; gap: 6px; }
+.policy-filters button[aria-pressed=true] { color: var(--mint); background: var(--chosen); }
+.policy-filters span { font-variant-numeric: tabular-nums; }
+.policy-changes { width: 100%; max-height: 21vh; overflow-y: auto; font-size: 12px; }
+.policy-changes summary { color: var(--mint); cursor: pointer; }
+.policy-changes div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.policy-changes span:last-child { white-space: nowrap; color: var(--dim); }
+button.agent-badge { gap: 5px; padding: 6px; font-size: 12px; color: var(--quiet); }
+button.agent-badge.elevated, .thread-permission { color: var(--warning); }
+.thread-permission { margin-left: auto; flex: none; }
+.agent-policy .policy-saved { color: var(--mint); }
+.permission-card { padding: 12px; margin-bottom: 10px; background: var(--surface); border: 1px solid var(--edge);
+  border-radius: 14px; max-height: 39dvh; overflow-y: auto; font-size: 13px; }
+.permission-card header { color: var(--ink); padding: 0; background: none; height: auto; }
+.permission-card header svg { color: var(--mint); }
+.permission-card small { color: var(--quiet); overflow-wrap: anywhere; }
+.permission-card pre { background: var(--panel); border-radius: 8px; padding: 9px; max-height: 14dvh; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; margin: 8px 0; user-select: text; }
+.permission-extra { color: var(--ink); margin-top: 5px; font-size: 13px; overflow-wrap: anywhere; }
+.permission-buttons { justify-content: end; flex-wrap: wrap; margin-top: 9px; }
+.permission-buttons button { padding: 7px 10px; font-size: 13px; }
+@media (max-width: 940px) {
+  button.agent-badge { font-size: 0; gap: 0; }
+  .policy-choices { gap: 5px; }
+  button.policy-choice { padding: 9px 6px; }
+}

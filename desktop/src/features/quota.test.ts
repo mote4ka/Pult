@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Status } from './Usage'
 import { age as ageLabel } from '../state/daily'
-import { currentStatus, recovery } from './quota'
+import { currentStatus, provisionalReset, recovery } from './quota'
 
 const snapshot = (checkedAt: number, left: number, reset: number | null): Status => ({
   identity: 'one', checkedAt, ready: left > 0, models: [], user: '', plan: '', version: '',
@@ -13,6 +13,18 @@ it('groups two confirmed recoveries and ignores repeated readings', () => {
   const fresh = snapshot(201, 100, 800)
   expect(recovery(snapshot(100, 0, 200), fresh)).toEqual(['5 ч', 'Неделя'])
   expect(recovery(fresh, snapshot(202, 100, 800))).toEqual([])
+})
+
+it('distinguishes a moving full-window estimate from a reset already in progress', () => {
+  const full = { label: '5 ч', left: 100, reset: 18100, durationMins: 300 }
+  expect(provisionalReset(full, 100)).toBe(true)
+  expect(provisionalReset({ ...full, reset: 18160 }, 160)).toBe(true)
+  expect(provisionalReset(full, 160)).toBe(false)
+  expect(provisionalReset({ ...full, reset: 12330 }, 100)).toBe(false)
+  expect(provisionalReset({ ...full, left: 99 }, 100)).toBe(false)
+  expect(provisionalReset({ ...full, durationMins: null }, 100)).toBe(false)
+  expect(provisionalReset({ ...full, reset: null }, 100)).toBe(false)
+  expect(provisionalReset({ ...full, durationMins: 10080, reset: 604900 }, 100)).toBe(true)
 })
 
 it('reports only the recovered window even when another blocks sending', () => {

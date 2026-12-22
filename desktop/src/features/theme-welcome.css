@@ -1,0 +1,24 @@
+.theme-welcome { width: min(590px, 94vw); }
+.theme-welcome p { margin: 6px 0 18px; font-size: 13px; }
+.welcome-swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.welcome-swatches button {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; background: transparent;
+  padding: 5px; border-radius: 12px; border-color: color-mix(in srgb, var(--ink) 15%, transparent);
+}
+.welcome-swatches button[aria-pressed=true] {
+  border-color: var(--mint); box-shadow: inset 0 0 0 1px var(--mint); background: var(--chosen);
+}
+.welcome-swatches button > span:last-child {
+  display: flex; padding: 0 6px 2px; align-items: center; justify-content: space-between;
+}
+.welcome-swatches svg { width: 15px; color: var(--mint); }
+.welcome-sample { position: relative; border-radius: 7px; height: clamp(40px, 8vh, 68px); overflow: hidden; }
+.welcome-sample > * { position: absolute; border-radius: 6px; }
+.welcome-sample > span:first-child { inset: 0 auto 0 0; width: 24%; border-radius: 0; border-right: 1px solid #8882; }
+.welcome-sample span i { display: block; margin: 7px auto; width: 68%; height: 3px; border-radius: 6px; }
+.welcome-sample b { width: 28%; height: 17%; right: 8%; top: 12%; }
+.welcome-sample > i { left: 32%; top: 41%; width: 46%; height: 3px; background: currentColor; opacity: .63; }
+.welcome-sample span:last-child { bottom: 10%; right: 7%; left: 31%; height: 22%; display: flex; align-items: center; }
+.welcome-sample span:last-child i { margin: 0 4px 0 auto; width: 6px; height: 6px; }
+.welcome-confirm { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+@media (max-width: 470px) { .welcome-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

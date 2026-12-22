@@ -144,8 +144,22 @@ fn frame(
     Ok(done)
 }
 
+fn payload(model: &Model, messages: &[Message], economy: bool) -> Value {
+    let mut body = json!({
+        "model":model.name, "messages":messages, "stream":true, "options":{"num_predict":1024}
+    });
+    if economy {
+        // Unload immediately after generating. This affects only the requested
+        // model, and never starts a second inference just to stop an idle one.
+        body["keep_alive"] = json!(0);
+        body["options"] = json!({"num_ctx":4096,"num_predict":512,"num_thread":2});
+    }
+    body
+}
+
 async fn generate(
     model: Model,
+    economy: bool,
     messages: Vec<Message>,
     mut emit: impl FnMut(&str) -> Result<()>,
 ) -> Result<String> {
@@ -174,9 +188,10 @@ async fn generate(
     {
         return Err(Failure("Не удалось подтвердить локальные веса Ollama."));
     }
-    let mut res = checked(http.post(format!("{BASE}/chat")).json(&json!({
-        "model":model.name, "messages":messages, "stream":true, "options":{"num_predict":1024}
-    })))
+    let mut res = checked(
+        http.post(format!("{BASE}/chat"))
+            .json(&payload(&model, &messages, economy)),
+    )
     .await?;
     let mut answer = String::new();
     let mut total = 0;
@@ -212,19 +227,36 @@ pub async fn ollama_chat(
     model: Model,
     messages: Vec<Message>,
     stream: Channel<String>,
+    economy: Option<bool>,
 ) -> Result<String> {
     let _active = store.activity(false)?;
     let (_guard, stop) = runtime.register_local(&operation)?;
     tokio::select! {
         biased;
         _=stop=>Err(Failure("Запрос остановлен.")),
-        reply=generate(model,messages,|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
+        reply=generate(model,economy.unwrap_or(true),messages,|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn economy_limits_inference_and_unloads_the_requested_model() {
+        let m = Model {
+            name: "qwen".into(),
+            digest: "a".repeat(64),
+        };
+        let low = payload(&m, &[], true);
+        assert_eq!(low["keep_alive"], 0);
+        assert_eq!(low["options"]["num_thread"], 2);
+        assert_eq!(low["options"]["num_ctx"], 4096);
+        assert_eq!(low["options"]["num_predict"], 512);
+        let regular = payload(&m, &[], false);
+        assert!(regular.get("keep_alive").is_none());
+        assert_eq!(regular["options"]["num_predict"], 1024);
+    }
+
     #[test]
     fn reject_remote_tags_and_unverified_weights() {
         let mut item =
@@ -265,6 +297,7 @@ mod tests {
         let mut received = String::new();
         let text = generate(
             model,
+            true,
             vec![Message {
                 role: "user".into(),
                 content: "Сколько будет 2 + 2? Ответь одной цифрой.".into(),

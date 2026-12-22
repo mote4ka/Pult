@@ -1,149 +1,120 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Project } from '../ipc/workspace'
-import { useWorkspace } from '../state/workspace'
-import type { useLogin } from './Setup'
-import { invoke, Channel } from '@tauri-apps/api/core'
-import { ArrowLeft, Globe, Plus } from 'lucide-react'
+import { invoke } from '@tauri-apps/api/core'
+import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { remember, remembered, sites, type Site } from './CodexWeb'
+import './webChats.css'
 
-const slots = 'codex-web-slots'
-const recent = 'codex-web-recent'
-const label = (n: number) => 'Web ' + n
+// All mounts control ONE native child. Never let a late open outlive pause,
+// or an old project's pause hide the new project.
+let operations = Promise.resolve()
+function serial(run: () => Promise<void>) {
+  operations = operations.then(run).catch(() => {})
+}
 
-// Only integers are remembered locally. The site owns authentication and history.
-export function useWebChats(login: ReturnType<typeof useLogin>, project: Project | undefined) {
-  const [total, setCount] = useState(() => {
-    const n = Number(localStorage.getItem(slots))
-    return Number.isInteger(n) && n >= 3 && n <= 9 ? n : 3
-  })
-  const stored = project?.webSlot ?? 0
-  const saved = Number.isInteger(stored) && stored >= 1 && stored <= 9 ? stored : 0
-  const count = Math.max(total, saved)
-  const [choice, choose] = useState<{ project: string, slot: number }>()
-  const selected = choice && choice.project === project?.id ? choice.slot : saved || (() => {
-    const n = Number(localStorage.getItem(recent))
-    return Number.isInteger(n) && n >= 1 && n <= count ? n : 1
-  })()
-  function pick(slot: number) {
-    if (project) choose({ project: project.id, slot })
-  }
-  const [active, show] = useState(0)
-  const [opening, wait] = useState(false)
-  const [error, warn] = useState('')
-  const [device, setDevice] = useState(false)
-  const [code, setCode] = useState('')
-  const pending = useRef(false)
-  const paused = useRef<string | undefined>(undefined)
-  const numbers = Array.from({ length: count }, (_, i) => i + 1)
+let retainedProject: string | undefined
+let release: ReturnType<typeof setTimeout> | undefined
+async function discard() {
+  await invoke('web_chat', {slot:0,service:'codex'})
+  retainedProject = undefined
+}
 
-  async function open(slot: number, verify = false, limit = count) {
-    if (pending.current || !Number.isInteger(slot) || slot < 0 || slot > Math.min(limit,9)) return false
-    pending.current = true
-    wait(true)
+export function viewport(node: HTMLElement) {
+  const box = node.getBoundingClientRect()
+  const { innerWidth:w, innerHeight:h } = window
+  if (w <= 0 || h <= 0 || box.width < 2 || box.height < 2 || box.top <= 0) return
+  const left = Math.max(0,box.left / w), top = box.top / h
+  const right = Math.min(1,box.right / w), bottom = Math.min(1,box.bottom / h)
+  if (right > left && bottom > top) return {left,top,right,bottom}
+}
+
+type Props = { project:string, initialSlot?:number, suspended?:boolean, close:()=>void }
+
+export function WebChats({project,initialSlot,suspended,close}: Props) {
+  const [{service,slot},select] = useState(() => remembered(project,initialSlot))
+  const host = useRef<HTMLDivElement>(null)
+  const [error,warn] = useState('')
+  const [browserError,browserWarn] = useState('')
+  const [attempt,retry] = useState(0)
+  useLayoutEffect(() => {
+    const node = host.current!
+    let live = true, active = false, queued = false, failed = false
+    let previous = ''
+    clearTimeout(release)
     warn('')
-    try {
-      if (!slot && active && !device) {
-        await invoke('pause_web_chat', { slot: active })
-        paused.current = project?.id
-      } else {
-        if (paused.current && (paused.current !== project?.id || verify)) {
-          await invoke('web_chat', {slot:0})
-          paused.current = undefined
-        }
-        await invoke('web_chat', verify ? { slot, device: true } : { slot })
-        paused.current = undefined
-      }
-      show(slot)
-      if (slot && !verify) {
-        pick(slot)
+    browserWarn('')
+    function update() {
+      if (queued || failed || !live) return
+      queued = true
+      serial(async () => {
+        queued = false
+        if (!live || failed) return
+        const blocked = suspended || document.querySelector('dialog[open],.popup,[aria-modal="true"]:not(dialog)')
+        const bounds = !blocked && viewport(node)
         try {
-          localStorage.setItem(recent, String(slot))
-          localStorage.setItem('setup-mode','web')
-        } catch { /* SQLite remains authoritative for this project. */ }
-        if (project && slot !== saved) {
-          const ok = await useWorkspace.getState().save({ type: 'webSlot', project: project.id, slot })
-          if (!ok) warn('Сайт открыт. Не удалось запомнить профиль проекта.')
+          if (!bounds) {
+            if (active) await invoke('pause_web_chat')
+            active = false
+            return
+          }
+          const size = JSON.stringify(bounds)
+          if (!active) {
+            if (retainedProject && retainedProject !== project) await discard()
+            await invoke('web_chat',{service,slot,bounds})
+            retainedProject = project
+            if (live) remember(project,{service,slot})
+            active = true
+          } else if (previous !== size) {
+            await invoke('resize_web_chat',{bounds})
+          }
+          previous = size
+        } catch (err) {
+          failed = true
+          if (live) warn(typeof err === 'string' ? err : 'Не удалось открыть сайт. Попробуйте браузер.')
+          await discard()
         }
-      }
-      return true
-    } catch (e) {
-      warn(typeof e === 'string' ? e : 'Не удалось открыть веб-чат. Попробуйте ещё раз.')
-      return false
-    } finally {
-      pending.current = false
-      wait(false)
+      })
     }
-  }
-
-  async function connect(project: string, profile: string) {
-    if (login.pending || device || pending.current) return
-    setDevice(true)
-    try {
-      if (!await open(selected, true)) return
-      const link = new Channel<string>()
-      let live = true
-      link.onmessage = value => { if (live) setCode(value) }
-      try {
-        await login.signIn(project, profile, link)
-      } finally {
-        live = false
-        setCode('')
-        await open(0)
-      }
-    } finally { setDevice(false) }
-  }
-
-  useEffect(() => {
-    if (!active) return
-    let frame = 0
-    function resize() {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => { void invoke('resize_web_chat').catch(() => {}) })
+    const resize = new ResizeObserver(update)
+    resize.observe(node)
+    const changes = new MutationObserver(update)
+    changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','aria-modal']})
+    window.addEventListener('resize',update)
+    update()
+    return () => {
+      live = false
+      resize.disconnect()
+      changes.disconnect()
+      window.removeEventListener('resize',update)
+      serial(async () => { if (active) await invoke('pause_web_chat').catch(discard) })
+      // Brief returns resume the same page. Release idle WebKit memory while
+      // retaining the site's signed-in profile on disk.
+      release = setTimeout(() => serial(discard), 90000)
     }
-    window.addEventListener('resize', resize)
-    return () => { window.removeEventListener('resize', resize); cancelAnimationFrame(frame) }
-  }, [active])
+  },[project,service,slot,suspended,attempt])
 
-  function addSlot(launch = false) {
-    const next = count + 1
-    if (next > 9) return
-    try { localStorage.setItem(slots, String(next)) } catch { /* Session only. */ }
-    setCount(next)
-    if (launch) void open(next, false, next)
-    else pick(next)
+  async function browser() {
+    browserWarn('')
+    try { await invoke('open_codex_web',{target:'browser',service}) }
+    catch { browserWarn('Не удалось открыть браузер.') }
   }
 
-  const options = numbers.map(n => <option key={n} value={n}>{label(n)}</option>)
-  const picker = (launch: () => void) => <section className="web-profiles" aria-label="Веб-аккаунты">
-    <h2><Globe />Чат Codex Web</h2>
-    <p>Войдите на сайте OpenAI. Пульт запомнит выбранный веб-профиль для этого проекта. Подключать CLI не нужно.</p>
-    <div className="setup-actions">
-      <select aria-label="Веб-аккаунт" disabled={opening} value={selected} onChange={e => pick(Number(e.target.value))}>{options}</select>
-      <button className="primary" disabled={opening} onClick={launch}>Открыть веб-чат</button>
-      {count < 9 && <button className="plain" disabled={opening} onClick={() => addSlot()}><Plus />Добавить веб-профиль</button>}
+  return <section className="web-workspace" aria-label="Веб-чат">
+    <div className="web-tools">
+      <button className="icon" aria-label="Вернуться в чат Pult" title="Вернуться в чат Pult" onClick={close}><ArrowLeft/></button>
+      <select aria-label="Веб-сервис" value={service}
+        onChange={e=>select({service:e.target.value as Site,slot})}>
+        {Object.entries(sites).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+      </select>
+      <select aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
+        value={slot} onChange={e=>select({service,slot:Number(e.target.value)})}>
+        {Array.from({length:9},(_,i)=><option key={i} value={i+1}>Web {i+1}</option>)}
+      </select>
+      <small className="truncate">История на сайте</small>
+      <button className="icon" aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
-    <small>Web 1 сохраняет прежний вход Пульта. На Mac для Web 2 и следующих нужна macOS 14+.</small>
+    {browserError && <p className="warning" role="alert">{browserError}</p>}
+    {error && <div className="web-issue"><p className="warning" role="alert">{error}</p>
+      <button onClick={()=>retry(n=>n+1)}>Повторить</button></div>}
+    <div className="web-viewport" ref={host}/>
   </section>
-
-  const panel = active > 0 && <section className="web-panel" aria-label="Чат Codex Web">
-    <div>
-      {device ? <>
-        <button disabled={!login.pending} onClick={() => void login.stop()}>Отменить вход</button>
-        <strong>Web {active}</strong>
-        <code>{code || 'Ждём код…'}</code>
-        <small>Введите код только на auth.openai.com. Подтвердите вход в Codex для этого Mac.</small>
-      </> : <>
-      <button className="plain" disabled={opening} onClick={() => void open(0)}><ArrowLeft />В Пульт</button>
-      <span className="web-project truncate">{project?.name}</span>
-      <strong>Codex Web</strong>
-      <select aria-label="Активный веб-аккаунт" value={active} disabled={opening}
-        onChange={e => {
-          if (e.target.value === 'add') addSlot(true)
-          else void open(Number(e.target.value))
-        }}>{options}{count < 9 && <option value="add">＋ Новый профиль</option>}</select>
-      {error ? <small className="warning" role="alert">{error}</small> :
-        <small className="web-status">{opening ? 'Открываем…' : 'История в Codex'}</small>}
-      </>}
-    </div>
-  </section>
-  return { device, connect, selected, picker, panel, active, opening, open, numbers, error, clear: () => warn('') }
 }

@@ -1,0 +1,16 @@
+.popup.context-menu {
+  position: fixed; z-index: 100; width: min(226px, calc(100vw - 12px)); max-height: calc(100dvh - 12px);
+  overflow-y: auto; border-radius: 12px; box-shadow: 0 8px 26px #0005, 0 1px 5px #0002;
+}
+.context-menu button.plain { height: 34px; border-radius: 7px; }
+.context-menu button.plain svg { color: var(--dim); }
+.context-menu .plain.separated { position: relative; margin-top: 9px; }
+.context-menu .separated::before { content: ''; position: absolute; inset: -6px 4px auto; height: 1px; background: var(--edge); }
+.context-menu button.plain.destructive, .context-menu button.plain.destructive svg { color: color-mix(in srgb, #f64c57 76%, var(--ink)); }
+.context-menu button.plain.destructive:enabled:hover { background: color-mix(in srgb, #e74e58 12%, var(--panel)); }
+button.confirm-delete { background: #b92b38; color: white; border-color: transparent; }
+button.confirm-delete:enabled:hover { background: #a02431; }
+.folder-picker { margin: 20px 0 12px; }
+.folder-picker small { color: var(--quiet); margin-left: 6px; }
+.folder-picker .file-path { font-family: monospace; font-size: 13px; overflow-wrap: anywhere; }
+.folder-picker .folder-choice svg { width: 16px; height: 16px; }

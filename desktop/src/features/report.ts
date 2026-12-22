@@ -1,0 +1,33 @@
+export type Totals = { requests: number, elapsed: number, timed: number, tokens: number, measured: number }
+export type Group = 'project' | 'profile' | 'chat'
+export type UsageRow = Record<Group, string> & Totals
+
+export function period(now: Date, days: number) {
+  const midnight = (offset: number) => +new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+  return { start: midnight(1 - days), end: midnight(1) }
+}
+
+const blank = (): Totals => ({ requests: 0, elapsed: 0, timed: 0, tokens: 0, measured: 0 })
+
+function add(total: Totals, row: Totals) {
+  total.requests += row.requests
+  total.elapsed += row.elapsed
+  total.tokens += row.tokens
+  total.timed += row.timed
+  total.measured += row.measured
+}
+
+export function aggregate(rows: UsageRow[], group: Group, project: string) {
+  const total = blank()
+  const items = new Map<string, Totals>()
+  for (const row of rows) {
+    if (project && row.project !== project) continue
+    const id = row[group]
+    const item = items.get(id) ?? blank()
+    add(item, row)
+    items.set(id, item)
+    add(total, row)
+  }
+  const sorted = [...items].sort((a, b) => b[1].tokens - a[1].tokens || b[1].requests - a[1].requests)
+  return { total, sorted }
+}

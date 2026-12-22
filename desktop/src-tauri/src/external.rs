@@ -150,6 +150,7 @@ mod tests {
             "UPDATE chats SET model='codex-model', effort='low';
              INSERT INTO turns(project,chat,profile,identity,text,answer,context,state,error,created)
              VALUES('first','first','codex','user','question','answer','','done','',1);
+             INSERT INTO profile_logins VALUES ('codex','user');
              INSERT INTO chat_sessions VALUES('first','codex','user','session',1);"
         ).unwrap();
         let web = entry("web:9", 0);
@@ -160,6 +161,7 @@ mod tests {
             .unwrap();
         assert_eq!(second.profiles.len(), 1);
         assert_eq!(second.chats[0].turns, 3);
+        assert_eq!(second.chats[0].recipient.as_ref().unwrap().id, "codex");
         assert_eq!(second.chats[0].title, "first question");
         assert_eq!(second.chats[0].model.as_deref(), Some("codex-model"));
         assert_eq!(second.projects[0].turns, 3);

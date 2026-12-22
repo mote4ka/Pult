@@ -11,10 +11,13 @@ use std::{
 };
 use tauri::State;
 
+// UTF-16 code units, matching JS string length in the review dialog.
+pub(crate) const MAX_SHARED_CHARS: usize = 512_000;
+
 const REVIEW: Failure =
     Failure("Контекст изменился. Откройте «Контекст» и проверьте текст и получателя ещё раз.");
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
     pub project: String,
@@ -24,6 +27,8 @@ pub struct Review {
     pub version: String,
     pub fresh: bool,
     pub context: String,
+    #[serde(default)]
+    pub shared: Vec<crate::context_log::Source>,
     pub revision: i64,
     pub stamp: Option<String>,
 }
@@ -54,13 +59,30 @@ pub struct Approvals(Arc<Mutex<Grants>>);
 impl Approvals {
     pub(crate) fn issue(&self, db: &Store, mut review: Review) -> Result<String> {
         if review.context.trim().is_empty()
-            || review.context.encode_utf16().count() > 24000
+            || review.context.encode_utf16().count() > MAX_SHARED_CHARS
             || review.identity.is_empty()
             || review.version.is_empty()
         {
             return Err(REVIEW);
         }
-        review.check(&db.open()?)?;
+        let connection = db.open()?;
+        review.check(&connection)?;
+        // Bind the receipt to this one-time approval. Source IDs describe
+        // reviewed text only and never fetch additional content for the model.
+        if !review.shared.is_empty() {
+            let mut query = connection.prepare(
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND chat=?2 AND state='done')",
+            )?;
+            let mut previous = 0;
+            for source in &review.shared {
+                if source.id <= previous
+                    || !query.query_row(params![source.id, review.chat], |r| r.get::<_, bool>(0))?
+                {
+                    return Err(REVIEW);
+                }
+                previous = source.id;
+            }
+        }
         if let Some(stamp) = &review.stamp {
             db.verify_repository(&review.project, stamp)?;
         }
@@ -123,9 +145,22 @@ mod tests {
             version: "1".into(),
             fresh: false,
             context: "confirmed".into(),
+            shared: vec![],
             revision: 0,
             stamp: None,
         };
+        let mut large = review();
+        large.context = "🙂".repeat(MAX_SHARED_CHARS / 2);
+        assert!(tokens.issue(&db, large).is_ok());
+        let mut oversized = review();
+        oversized.context = "x".repeat(MAX_SHARED_CHARS + 1);
+        assert!(tokens.issue(&db, oversized).is_err());
+        let mut invalid = review();
+        invalid.shared.push(crate::context_log::Source {
+            id: 99,
+            shortened: false,
+        });
+        assert!(tokens.issue(&db, invalid).is_err());
         let first = tokens.issue(&db, review()).unwrap();
         assert!(tokens.take("other", &first).is_err());
         let approved = tokens.take("first", &first).unwrap();

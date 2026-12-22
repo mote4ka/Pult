@@ -1,7 +1,13 @@
+pub(crate) mod background;
+mod notice;
+pub(crate) mod queue;
+mod reconnect;
+pub(crate) mod steer;
+
 use crate::{
     context::{Approvals, Review},
     domain::{Failure, Result, Snapshot},
-    providers::{Account, Client, Config, Generation},
+    providers::{Account, Client, Config, Event, Generation, Progress},
     storage::{current_settings, permitted, Store},
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -15,18 +21,20 @@ use tauri::{ipc::Channel, State};
 use tokio::{sync::oneshot, time::timeout};
 
 const BUSY: Failure = Failure("В этом чате уже готовится ответ.");
+pub(crate) const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LOGIN_BUSY: Failure = Failure("Дождитесь завершения входа или отправки в этом профиле.");
 const VERSION: Failure =
     Failure("Версия Codex CLI изменилась. Обновите список и проверьте получателя.");
 const STALE: Failure = Failure("Проверьте получателя и обновите данные профиля.");
-const STOP: Failure = Failure("Запрос остановлен.");
-const EXPIRED: Failure = Failure("Время ожидания CLI истекло. Проверьте подключение.");
+pub(crate) const STOP: Failure = Failure("Запрос остановлен.");
 const DRIFT: &str =
     "В этом профиле был другой вход. Верните прежний аккаунт или добавьте отдельный профиль.";
 const UNAVAILABLE: Failure = Failure("Профиль выключен или закрыт для этого проекта.");
 
 #[derive(Default)]
 pub struct Runtime {
+    pub(crate) workers: background::Workers,
+    pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
     inspections: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -35,8 +43,8 @@ pub struct Runtime {
 // One browser login at a time. Chats in other profiles remain independent.
 #[derive(Clone, Eq, Hash, PartialEq)]
 enum Slot {
-    Local,
     Login,
+    Local,
     Chat(String),
 }
 
@@ -44,6 +52,7 @@ struct Running {
     profile: String,
     operation: String,
     stop: Option<oneshot::Sender<()>>,
+    input: Option<steer::Route>,
 }
 
 pub(crate) struct Registration<'a> {
@@ -96,6 +105,7 @@ impl Runtime {
                 profile: profile.into(),
                 operation: operation.into(),
                 stop: Some(stop),
+                input: None,
             },
         );
         Ok((
@@ -107,15 +117,17 @@ impl Runtime {
         ))
     }
 
+    fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Login, profile, &format!("login:{profile}"))
+    }
+
+    // A single in-flight inference keeps a second pane or the agent queue
+    // from loading another model while the first one is generating.
     pub(crate) fn register_local(
         &self,
         operation: &str,
     ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
         self.register(Slot::Local, "ollama", operation)
-    }
-
-    fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
-        self.register(Slot::Login, profile, &format!("login:{profile}"))
     }
 
     pub(crate) fn register_chat(
@@ -140,7 +152,7 @@ impl Runtime {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     chat: String,
@@ -152,11 +164,25 @@ pub struct Request {
     operation: String,
     revision: i64,
     text: String,
+    #[serde(default)]
+    attachments: Vec<crate::attachments::Attachment>,
     context: String,
     approval: Option<String>,
     #[serde(skip)]
     review: Option<Review>,
     fresh: bool,
+}
+
+fn message_text(text: &str) -> &str {
+    if text.trim().is_empty() {
+        crate::language::label(
+            "Describe the attached material.",
+            "Опиши прикреплённые материалы.",
+            "请描述所附材料。",
+        )
+    } else {
+        text
+    }
 }
 
 impl Request {
@@ -181,21 +207,23 @@ impl Request {
     }
 
     fn prompt(&self) -> Result<String> {
-        if self.text.trim().is_empty()
+        crate::attachments::validate(&self.attachments)?;
+        if (self.text.trim().is_empty() && self.attachments.is_empty())
             || self.text.encode_utf16().count() > 32000
-            || self.context.encode_utf16().count() > 24000
+            || self.context.encode_utf16().count() > crate::context::MAX_SHARED_CHARS
             || uuid::Uuid::parse_str(&self.operation).is_err()
             || self.identity.is_empty()
         {
             return Err(Failure("Проверьте текст сообщения, контекст и получателя."));
         }
+        let message = message_text(&self.text);
         Ok(if self.context.trim().is_empty() {
-            self.text.clone()
+            message.to_owned()
         } else {
             format!(
                 "User-approved background (quoted JSON):\n{}\n\nUser message:\n{}",
                 serde_json::json!(&self.context),
-                self.text
+                message
             )
         })
     }
@@ -212,7 +240,7 @@ impl Store {
         Config::new(&p, self.file.parent().ok_or(STALE)?)
     }
 
-    fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
+    pub(crate) fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
         if !permitted(&self.open()?, project, profile, true)? {
             return Err(UNAVAILABLE);
         }
@@ -296,7 +324,11 @@ impl Store {
         if !r.context.is_empty() {
             r.review.as_ref().ok_or(STALE)?.check(&tx)?;
         }
-        let title = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = if r.text.trim().is_empty() {
+            r.attachments.first().ok_or(STALE)?.name().to_owned()
+        } else {
+            r.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
         let created = crate::storage::now_millis();
         tx.execute(
             "UPDATE chats SET modified=(SELECT revision FROM workspace), updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
@@ -319,6 +351,13 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
+        if !r.attachments.is_empty() {
+            let previews: Vec<_> = r.attachments.iter().map(|file| file.preview()).collect();
+            tx.execute(
+                "INSERT INTO turn_attachments(turn,previews) VALUES(?1,?2)",
+                params![id, serde_json::json!(previews).to_string()],
+            )?;
+        }
         if tx.execute(
             "INSERT OR IGNORE INTO operations VALUES(?1,?2)",
             params![r.operation, id],
@@ -334,11 +373,32 @@ impl Store {
         Ok(id)
     }
 
+    #[cfg(test)]
     fn finish(&self, id: i64, outcome: &Result<(String, String)>, partial: &str) -> Result<()> {
+        self.complete(
+            id,
+            outcome,
+            &Progress {
+                partial: partial.into(),
+                ..Default::default()
+            },
+            0,
+        )
+    }
+
+    fn complete(
+        &self,
+        id: i64,
+        outcome: &Result<(String, String)>,
+        progress: &Progress,
+        elapsed: i64,
+    ) -> Result<()> {
+        let partial = progress.partial.as_str();
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
+                progress.context_info.record(&tx, id, session)?;
                 tx.execute("INSERT INTO chat_sessions SELECT chat,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
                 ("done", answer.as_str(), "")
             }
@@ -348,9 +408,25 @@ impl Store {
                 e.0,
             ),
         };
+        if progress.step_offset > 0 {
+            tx.execute(
+                "UPDATE turn_context_info SET info=json_set(info,'$.stepOffset',?2)
+                 WHERE turn=?1 AND json_type(info,'$.followUps')='array'",
+                params![id, progress.step_offset],
+            )?;
+        }
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
             params![id, state, answer, error],
+        )?;
+        tx.execute(
+            "INSERT INTO turn_details(turn,elapsed,tokens,steps) VALUES(?1,?2,?3,?4)",
+            params![
+                id,
+                elapsed,
+                progress.tokens,
+                serde_json::json!(&progress.steps).to_string()
+            ],
         )?;
         tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
         tx.execute(
@@ -420,7 +496,7 @@ impl Store {
     }
 }
 
-// Switching only probes the target. No prompt or session from the old profile crosses this boundary.
+// Switching changes routing only. The full live check still happens before sending.
 #[tauri::command]
 pub async fn choose_profile(
     state: State<'_, Store>,
@@ -429,7 +505,17 @@ pub async fn choose_profile(
     approvals: State<'_, Approvals>,
 ) -> Result<(Snapshot, Account)> {
     state.check_selection(&state.open()?, &choice)?;
-    let status = inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?;
+    let cached = runtime
+        .cache
+        .lock()
+        .map_err(|_| STALE)?
+        .get(&choice.profile)
+        .filter(|a| a.recent_for_switch(&choice.identity, &choice.version, crate::providers::now()))
+        .cloned();
+    let status = match cached {
+        Some(account) => account,
+        None => inspect_profile(state.clone(), runtime.clone(), choice.profile.clone()).await?,
+    };
     let snapshot = state.select_verified(&choice, &status)?;
     approvals.revoke(&choice.project)?;
     Ok((snapshot, status))
@@ -439,7 +525,7 @@ async fn inspect(cfg: &Config) -> Result<Account> {
     if !cfg.installed() {
         return Ok(Account::missing_cli());
     }
-    timeout(Duration::from_secs(40), async {
+    crate::providers::timing::measure("inspect_profile", async {
         let version = cfg.version().await?;
         let mut client = Client::connect(cfg, &[], false, None).await?;
         client.close(false).await;
@@ -447,7 +533,6 @@ async fn inspect(cfg: &Config) -> Result<Account> {
         Ok::<_, Failure>(client.status)
     })
     .await
-    .map_err(|_| EXPIRED)?
 }
 
 #[tauri::command]
@@ -484,30 +569,12 @@ pub async fn login_profile(
     runtime: State<'_, Runtime>,
     profile: String,
     project: String,
-) -> Result<()> {
-    login_inner(state, runtime, profile, project, None).await
-}
-
-#[tauri::command]
-pub async fn login_web_profile(
-    state: State<'_, Store>,
-    runtime: State<'_, Runtime>,
-    profile: String,
-    project: String,
+    copy_only: bool,
     link: Channel<String>,
-) -> Result<()> {
-    login_inner(state, runtime, profile, project, Some(link)).await
-}
-
-async fn login_inner(
-    state: State<'_, Store>,
-    runtime: State<'_, Runtime>,
-    profile: String,
-    project: String,
-    link: Option<Channel<String>>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
     let cfg = state.login_config(&project, &profile)?;
+    let _profile = queue::profile_guard(&state, &profile, true)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
     let cached = runtime
         .cache
@@ -525,16 +592,12 @@ async fn login_inner(
         if state.login_config(&project, &profile)?.dir != cfg.dir {
             return Err(STALE);
         }
-        if let Some(link) = link {
-            timeout(
-                Duration::from_secs(600),
-                crate::providers::device_login(&cfg, &current.servers, link),
-            )
-            .await
-            .map_err(|_| Failure("Время подтверждения устройства истекло."))?
-        } else {
-            cfg.sign_in().await
-        }
+        timeout(
+            LOGIN_TIMEOUT,
+            crate::providers::sign_in(&cfg, &current.servers, copy_only, link),
+        )
+        .await
+        .map_err(|_| Failure("За 10 минут подтверждение не пришло. Начните вход заново."))?
     };
     let result = tokio::select! {
         biased;
@@ -550,20 +613,12 @@ pub fn cancel_turn(runtime: State<'_, Runtime>, operation: String) -> Result<()>
     runtime.cancel(&operation)
 }
 
-#[tauri::command]
-pub async fn send_message(
-    state: State<'_, Store>,
-    runtime: State<'_, Runtime>,
-    request: Request,
-    approvals: State<'_, Approvals>,
-    stream: Channel<String>,
-) -> Result<()> {
-    let _activity = state.activity(false)?;
-    let mut request = request;
-    request.authorize_context(&approvals)?;
-    let prompt = request.prompt()?;
-    let (_registration, mut stop) =
-        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
+async fn connect_for_send(
+    runtime: &Runtime,
+    cfg: &Config,
+    request: &Request,
+    session: Option<&str>,
+) -> Result<Client> {
     let cached = runtime
         .cache
         .lock()
@@ -576,46 +631,159 @@ pub async fn send_message(
     if cached.version != request.version {
         return Err(VERSION);
     }
+    if cfg.version().await? != request.version {
+        return Err(VERSION);
+    }
+    let client = Client::connect(cfg, &cached.servers, true, session).await?;
+    client.status.authorize(&request.identity)?;
+    request.generation.check(&client.status)?;
+    if request
+        .attachments
+        .iter()
+        .any(|v| matches!(v, crate::attachments::Attachment::Image { .. }))
+        && !client
+            .status
+            .models
+            .iter()
+            .any(|m| m.id == request.generation.model && m.images)
+    {
+        return Err(crate::attachments::NO_IMAGES);
+    }
+    Ok(client)
+}
+
+// Local Codex threads are owned by the native login, never a project or a pooled profile.
+#[tauri::command]
+pub async fn send_codex_thread(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    request: Request,
+    head: String,
+    stream: Channel<Event>,
+) -> Result<String> {
+    let _activity = state.activity(false)?;
+    let _profile = queue::profile_guard(&state, &request.profile, false)?;
+    let id = request.chat.strip_prefix("local:").ok_or(STALE)?;
+    uuid::Uuid::parse_str(id).map_err(|_| STALE)?;
+    if request.profile != "codex"
+        || !request.project.is_empty()
+        || request.fresh
+        || !request.context.is_empty()
+        || request.approval.is_some()
+        || head.len() > 256
+    {
+        return Err(STALE);
+    }
+    let prompt = request.prompt()?;
+    let (_registration, mut stop) =
+        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
+    let mut cfg = state.config("codex")?;
+    if cfg.dir != Config::local_history(state.file.parent().ok_or(STALE)?)?.dir {
+        return Err(Failure("Для отправки нужен стандартный каталог Codex."));
+    }
+    let (mut client, cwd) = tokio::select! {
+        biased;
+        _=&mut stop=>return Err(STOP),
+        res=crate::providers::timing::measure("send_codex_thread.prepare", async {
+            let mut client = connect_for_send(&runtime, &cfg, &request, Some(id)).await?;
+            let cwd = crate::providers::local::prepare_reply(&mut client, id, &head).await?;
+            state.config("codex")?;
+            state.bind_status("codex", &mut client.status)?;
+            client.status.authorize(&request.identity)?;
+            Ok::<_, Failure>((client, cwd))
+        })=>res?,
+    };
+    // Keep the original Codex project association. The CLI has already launched in
+    // the isolated workdir and this turn gets no Pult file tools.
+    cfg.cwd = cwd;
+    let mut progress = Progress {
+        inbox: Some(runtime.listen(&request, &client.status, None)?),
+        attachments: request.attachments,
+        ..Default::default()
+    };
+    let result = tokio::select! {
+        biased;
+        _=&mut stop=>Err(STOP),
+        res = client.chat(&cfg, Some(id), &prompt, &request.generation, &mut progress, &stream) => res,
+    };
+    client.close(result.is_err()).await;
+    result.map(|(answer, _)| answer)
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    request: Request,
+    approvals: State<'_, Approvals>,
+    stream: Channel<Event>,
+) -> Result<()> {
+    let _activity = state.activity(false)?;
+    let _profile = queue::profile_guard(&state, &request.profile, false)?;
+    let _chat = queue::chat_guard(&state, &request.chat)?;
+    let mut request = request;
+    request.authorize_context(&approvals)?;
+    run_project(&state, &runtime, request, stream).await
+}
+
+async fn run_project(
+    state: &Store,
+    runtime: &Runtime,
+    mut request: Request,
+    stream: Channel<Event>,
+) -> Result<()> {
+    let started = std::time::Instant::now();
+    let prompt = request.prompt()?;
+    let (_registration, mut stop) =
+        runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
     let mut client = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
-        res=timeout(Duration::from_secs(45),async {
-            if cfg.version().await?!=request.version {return Err(VERSION)}
-            Client::connect(&cfg,&cached.servers,true,session.as_deref()).await
-        })=>res.map_err(|_|EXPIRED)??,
+        res=crate::providers::timing::measure("send_message.prepare",connect_for_send(runtime,&cfg,&request,session.as_deref()))=>res?,
     };
-    client.status.authorize(&request.identity)?;
-    request.generation.check(&client.status)?;
     if let Some(stamp) = request.review.as_ref().and_then(|r| r.stamp.clone()) {
         let project = request.project.clone();
+        let db = state.clone();
         tokio::select! {
             biased;
             _=&mut stop=>return Err(STOP),
-            res=crate::worker(state.clone(),move |db| db.verify_repository(&project,&stamp))=>res?,
+            res=tauri::async_runtime::spawn_blocking(move || db.verify_repository(&project,&stamp))=>res.map_err(|_| STALE)??,
         }
     }
-    let id = state.begin(&request)?;
-    let mut partial = String::new();
-    let mut delta = |part: &str| {
-        partial.push_str(part);
-        stream.send(part.to_owned()).map_err(|_| STOP)
+    let mut progress = Progress {
+        files: state.file_area(&request.project)?,
+        ..Default::default()
     };
+    if let Some(area) = &mut progress.files {
+        area.bind(
+            &request.operation,
+            &request.profile,
+            runtime.prompts.clone(),
+        );
+    }
+    let id = state.begin(&request)?;
+    progress.inbox = Some(runtime.listen(&request, &client.status, Some(id))?);
+    if let Some(review) = request.review {
+        progress.context_info.shared = review.shared;
+    }
+    progress.attachments = std::mem::take(&mut request.attachments);
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res=timeout(Duration::from_secs(600),client.chat(&cfg,session.as_deref(),&prompt,&request.generation,&mut delta))=>res.unwrap_or(Err(EXPIRED)),
+        res = client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream) => res,
     };
+    let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
-    state.finish(id, &outcome, &partial)?;
+    state.complete(id, &outcome, &progress, elapsed)?;
     outcome.map(|_| ())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn request() -> Request {
+    pub(super) fn request() -> Request {
         Request {
             chat: "first".into(),
             generation: Generation {
@@ -629,6 +797,7 @@ mod tests {
             operation: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             text: "hello".into(),
+            attachments: vec![],
             approval: None,
             review: None,
             context: "".into(),
@@ -654,6 +823,7 @@ mod tests {
                 version: r.version.clone(),
                 fresh: r.fresh,
                 context: r.context.clone(),
+                shared: vec![],
                 revision: 0,
                 stamp: None,
             };
@@ -677,6 +847,51 @@ mod tests {
         assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
     }
 
+    #[test]
+    fn large_handoff_survives_update_and_restore_without_resuming_a_stale_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("workspace.sqlite"),
+            source: dir.path().join("source"),
+        };
+        let mut r = request();
+        r.context = "history 🙂\n".repeat(10_000);
+        let tokens = Approvals::default();
+        let review = Review {
+            project: r.project.clone(),
+            chat: r.chat.clone(),
+            profile: r.profile.clone(),
+            identity: r.identity.clone(),
+            version: r.version.clone(),
+            fresh: false,
+            context: r.context.clone(),
+            shared: vec![],
+            revision: 0,
+            stamp: None,
+        };
+        r.approval = Some(tokens.issue(&db, review).unwrap());
+        r.authorize_context(&tokens).unwrap();
+        let id = db.begin(&r).unwrap();
+        db.finish(id, &Ok(("Answer".into(), "session".into())), "")
+            .unwrap();
+        drop(db.backup_for_update().unwrap());
+        let copy = db.copies().unwrap().remove(0);
+        let reopened = Store {
+            file: db.file.clone(),
+            source: db.source.clone(),
+        };
+        let first = reopened.history(&r.chat).unwrap().remove(0);
+        assert_eq!(first.context, r.context);
+        assert_eq!(first.context_info.unwrap().turns, vec![id]);
+        let revision = reopened.workspace().unwrap().revision;
+        reopened.restore(&copy.id, revision).unwrap();
+        let restored = reopened.history(&r.chat).unwrap().remove(0);
+        assert_eq!(restored.context, r.context);
+        assert_eq!(restored.answer, "Answer");
+        assert!(restored.cursor.is_none());
+        assert!(restored.context_info.is_none());
+    }
+
     #[tokio::test]
     async fn cancellation_is_scoped_and_registration_lives_until_cleanup() {
         let runtime = Runtime::default();
@@ -689,6 +904,19 @@ mod tests {
         assert!(runtime.register_chat("atlas", "codex", "c").is_err());
         drop(a);
         assert!(runtime.register_chat("atlas", "codex", "c").is_ok());
+    }
+
+    #[tokio::test]
+    async fn local_inference_is_serialized_across_panes_and_cancelled_independently() {
+        let runtime = Runtime::default();
+        let (guard, stopped) = runtime.register_local("local:first").unwrap();
+        let (_cli, mut cli_stop) = runtime.register_chat("chat", "codex", "request").unwrap();
+        assert!(runtime.register_local("local:second").is_err());
+        runtime.cancel("local:first").unwrap();
+        stopped.await.unwrap();
+        assert!(cli_stop.try_recv().is_err());
+        drop(guard);
+        assert!(runtime.register_local("local:second").is_ok());
     }
 
     #[test]
@@ -704,6 +932,7 @@ mod tests {
             .apply(
                 0,
                 CreateChat {
+                    group: None,
                     project: "first".into(),
                 },
             )
@@ -718,6 +947,7 @@ mod tests {
             .apply(
                 snapshot.revision,
                 ReuseChat {
+                    group: None,
                     project: "first".into(),
                     id: a.chat.clone()
                 }
@@ -761,6 +991,45 @@ mod tests {
     }
 
     #[test]
+    fn changing_work_folder_invalidates_cursors_but_keeps_answer_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("absent"),
+        };
+        let r = request();
+        let id = db.begin(&r).unwrap();
+        let progress = Progress {
+            steps: vec![crate::providers::Step::Note("First step".into())],
+            tokens: Some(851),
+            ..Default::default()
+        };
+        db.complete(id, &Ok(("Answer".into(), "thread".into())), &progress, 3100)
+            .unwrap();
+        assert!(db.cursor(&r).unwrap().is_some());
+        let revision = db.workspace().unwrap().revision;
+        db.apply(
+            revision,
+            crate::domain::Change::LinkFiles {
+                project: r.project.clone(),
+                root: "chosen".into(),
+                fingerprint: "test".into(),
+            },
+        )
+        .unwrap();
+        assert!(db.cursor(&r).unwrap().is_none());
+        let turn = db.history(&r.chat).unwrap().remove(0);
+        assert_eq!(turn.answer, "Answer");
+        assert_eq!(turn.elapsed, Some(3100));
+        assert_eq!(turn.tokens, Some(851));
+        assert_eq!(
+            turn.steps,
+            [crate::providers::Step::Note("First step".into())]
+        );
+        assert!(db.begin(&r).is_err());
+    }
+
+    #[test]
     fn old_sessions_migrate_and_new_chats_never_share_history_or_cursors() {
         use crate::domain::Change::*;
         let dir = tempfile::tempdir().unwrap();
@@ -800,6 +1069,7 @@ mod tests {
             .apply(
                 3,
                 CreateChat {
+                    group: None,
                     project: "first".into(),
                 },
             )
@@ -1137,13 +1407,58 @@ mod tests {
     }
 
     #[test]
+    fn file_only_message_keeps_preview_but_not_payload_across_backup_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("absent"),
+        };
+        let mut r = request();
+        r.text.clear();
+        r.attachments
+            .push(crate::attachments::Attachment::Document {
+                name: "notes.md".into(),
+                text: "private body".into(),
+            });
+        assert!(r.prompt().is_ok());
+        let id = db.begin(&r).unwrap();
+        db.finish(id, &Ok(("ok".into(), "thread".into())), "")
+            .unwrap();
+        let state = db.workspace().unwrap();
+        assert_eq!(state.chats[0].title, "notes.md");
+        let copy = db.backup().unwrap().remove(0);
+        db.apply(
+            state.revision,
+            crate::domain::Change::DeleteChat { id: r.chat.clone() },
+        )
+        .unwrap();
+        assert!(!db
+            .open()
+            .unwrap()
+            .prepare("SELECT 1 FROM turn_attachments")
+            .unwrap()
+            .exists([])
+            .unwrap());
+        db.restore(&copy.id, db.workspace().unwrap().revision)
+            .unwrap();
+        let history = serde_json::json!(db.history(&r.chat).unwrap());
+        assert_eq!(history[0]["attachments"][0]["name"], "notes.md");
+        assert!(!history.to_string().contains("private body"));
+    }
+
+    #[test]
     fn empty_or_oversized_input_is_refused() {
         let mut r = request();
         assert_eq!(r.prompt().unwrap(), "hello");
-        r.context = "1".repeat(24001);
+        r.context = "🙂".repeat(crate::context::MAX_SHARED_CHARS / 2);
+        assert!(r.prompt().unwrap().contains(&r.context));
+        r.context.push('1');
         assert!(r.prompt().is_err());
         r.context.clear();
         r.text = " ".into();
         assert!(r.prompt().is_err());
     }
 }
+
+#[cfg(test)]
+mod live_handoff;

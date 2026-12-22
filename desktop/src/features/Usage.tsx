@@ -1,13 +1,17 @@
+import { locale, quotaText, statusText, tr } from '../i18n'
 import { age, clockChanged, localTime, maskAddress } from '../state/daily'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Forecasts } from './forecast'
+import { QuotaCharts } from './QuotaCharts'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Profile } from '../ipc/workspace'
 import type { QuotaJournal } from './quotaJournal'
-import { currentStatus } from './quota'
+import { currentStatus, provisionalReset } from './quota'
 import { ProfileChecks } from './profileChecks'
 import { describe } from '../ipc/workspace'
 
 export interface Model {
+  images?: boolean
   id: string
   label: string
   default: boolean
@@ -15,6 +19,7 @@ export interface Model {
   preferred: string | null
 }
 export interface Status {
+  inspectionFailed?: boolean
   missingCli?: boolean
   models: Model[]
   identity: string
@@ -25,7 +30,7 @@ export interface Status {
   reason: string
   login: string | null
   ready: boolean
-  windows: { label: string, left: number, reset: number | null }[]
+  windows: { label: string, left: number, reset: number | null, durationMins?: number | null }[]
   stale?: boolean
   checkedAt: number
 }
@@ -37,7 +42,7 @@ async function inspect(profile: string): Promise<Status> {
   } catch (e) {
     return {
       models: [], identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
-      reason: describe(e), checkedAt: 0, login: null,
+      reason: describe(e), checkedAt: 0, login: null, inspectionFailed: true,
     }
   }
 }
@@ -47,9 +52,26 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   const [now, setNow] = useState(() => new Date())
   const latest = useRef(raw)
   useEffect(() => { latest.current = raw }, [raw])
-  const [checks] = useState(() => new ProfileChecks(inspect, (id, value) => {
+  const [checking, setChecking] = useState(() => new Set<string>())
+  const [checks] = useState(() => new ProfileChecks(async id => {
+    setChecking(prev => new Set(prev).add(id))
+    try { return await inspect(id) }
+    finally {
+      setChecking(prev => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
+  }, (id, value) => {
     setAccounts(prev => {
       const current = prev[id]
+      // A failed probe is not a sign-out. Keep drafts and steering tied to
+      // the authenticated pipe, but never let stale quota authorize a new turn.
+      if (value.inspectionFailed && current?.identity) {
+        return { ...prev, [id]: { ...value, identity: current.identity, version: current.version,
+          models: current.models, user: current.user, space: current.space, plan: current.plan } }
+      }
       if (current && !current.stale && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
         return { ...prev, [id]: { ...current, stale: true } }
       }
@@ -114,9 +136,13 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
     return result
   }, [raw, masked, now])
   return {
-    now, accounts,
+    now, accounts, checking,
     update: (id: string, value: Status) => checks.update(id, value),
-    refresh: (id?: string) => checks.refresh(id),
+    refresh: (id?: string) => {
+      setAccounts(prev => Object.fromEntries(Object.entries(prev).map(([key, status]) =>
+        [key, (!id || id === key) && status?.missingCli ? undefined : status])))
+      checks.refresh(id)
+    },
   }
 }
 
@@ -125,52 +151,99 @@ export function recipient(a: Status) {
 }
 
 function clock(seconds: number) {
-  return new Date(seconds * 1000).toLocaleString('ru', {
+  return new Date(seconds * 1000).toLocaleString(locale, {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   })
 }
 
-export function Usage({ status: a, compact = false }: { status?: Status | undefined, compact?: boolean }) {
-  if (!a) return <small>Проверяю вход и лимиты…</small>
+function resetIn(seconds: number) {
+  if (seconds < 60) return tr("in <1 min")
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  const parts = days
+    ? [tr("{0} d", days), hours % 24 && tr("{0} h", hours % 24)]
+    : [hours && tr("{0} h", hours), minutes % 60 && tr("{0} min", minutes % 60)]
+  return tr("in {0}", parts.filter(Boolean).join(" "))
+}
+
+export function Usage({ status: a, compact = false, now = Date.now() / 1000 }: {
+  status?: Status | undefined, compact?: boolean, now?: number,
+}) {
+  if (!a) return <small>{tr("Checking sign-in and limits…")}</small>
+  // The shared 30-second clock may predate a newly returned CLI snapshot.
+  const time = Math.max(Math.floor(now), a.checkedAt || 0)
   return <div className="usage">
     {a.user && <small className="recipient">{recipient(a)}</small>}
-    {a.windows.map((w, i) => <div key={w.label + i} className="quota" title={w.reset ? 'Сброс ' + clock(w.reset) : 'Время сброса неизвестно'}>
-      <span>{w.label}</span>
-      <meter min={0} max={100} value={w.left} aria-label={'Осталось за период ' + w.label} />
-      <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
-      {!compact && <small>{w.reset ? 'до ' + clock(w.reset) : 'Без даты сброса'}</small>}
-    </div>)}
-    {a.ready && !a.windows.length && <small>Остаток неизвестен</small>}
-    {a.reason && <small className="warning">{a.reason}</small>}
-    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} · Проверено {age(a.checkedAt, Date.now() / 1000)}</small>}
+    {a.windows.map((w, i) => {
+      const full = provisionalReset(w, a.checkedAt)
+      const title = full ? tr("Codex reports 100% remaining. The reset time may change after the next request.")
+        : w.reset ? tr("Resets ") + clock(w.reset) : tr("Reset time unknown")
+      return <div key={w.label + i} className="quota" title={title}>
+        <span>{quotaText(w.label)}</span>
+        <meter min={0} max={100} value={w.left} aria-label={tr("Remaining for ") + quotaText(w.label)} />
+        <strong>{w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)}%</strong>
+        {!compact && <small>{full ? tr("Full quota") : w.reset ? resetIn(w.reset - time) : tr("Reset time unknown")}</small>}
+      </div>
+    })}
+    {a.ready && !a.windows.length && <small>{tr("Remaining quota unknown")}</small>}
+    {a.reason && <small className="warning">{statusText(a.reason)}</small>}
+    {!compact && a.checkedAt > 0 && <small className="timestamp" title={clock(a.checkedAt)}>CLI {a.version} {tr("· Checked")} {age(a.checkedAt, now)}</small>}
   </div>
 }
 
-export function QuotaHistory({ journal, accounts, profiles }: {
-  journal: QuotaJournal, accounts: Accounts, profiles: Profile[],
+export function QuotaForecast({ forecasts, profiles, accounts }: {
+  forecasts: Forecasts, profiles: Profile[], accounts: Accounts,
 }) {
-  const [, redraw] = useState(0)
+  const rows = profiles.flatMap(p => {
+    const status = accounts[p.id]
+    if (!p.enabled || !status?.ready || status.stale) return []
+    return status.windows.map(w => {
+      const prediction = forecasts[p.id]?.find(f => f.label === w.label)
+      const low = prediction && prediction.depletedAt < prediction.reset
+      return <li key={p.id + ':' + w.label} className="estimate-row">
+        <span><strong>{p.name}</strong> · {quotaText(w.label)}</span>
+        <span>{prediction ? tr('{0} pp/h', prediction.rate.toLocaleString(locale, { maximumFractionDigits: 1 })) : '—'}</span>
+        <span className={low ? 'warning' : ''}>{prediction
+          ? low ? tr('May run out around {0}', clock(prediction.depletedAt)) : tr('Likely to last until reset')
+          : tr('Not enough data')}</span>
+      </li>
+    })
+  })
+  return <details className="quota-settings">
+    <summary>{tr('Quota forecast')}<small className="quota-caption">{tr('At the current usage rate')}</small></summary>
+    <small>{tr('Estimates use the last two hours of checks in one quota period. At least three checks and two drops over 15 minutes are needed.')}</small>
+    {rows.length ? <ul className="estimate-list">{rows}</ul> : <small>{tr('Not enough data')}</small>}
+  </details>
+}
+
+export function QuotaHistory({ journal, accounts, profiles, now }: {
+  journal: QuotaJournal, accounts: Accounts, profiles: Profile[], now: Date,
+}) {
+  useSyncExternalStore(journal.subscribe, journal.snapshot)
   const [open, setOpen] = useState(false)
-  const events = open ? profiles.flatMap(p => {
+  const series = open ? profiles.flatMap(p => {
     const identity = accounts[p.id]?.identity
     if (!p.enabled || !identity) return []
-    return journal.history(p.id, identity).map(e => ({ ...e, id: p.id, name: p.name }))
-  }).sort((a, b) => b.checkedAt - a.checkedAt) : []
+    return [{ id: p.id, name: p.name, samples: journal.samples(p.id, identity), events: journal.history(p.id, identity) }]
+  }) : []
+  const events = series.flatMap(p => p.events.map(e => ({ ...e, id: p.id, name: p.name })))
+    .sort((a, b) => b.checkedAt - a.checkedAt)
   return <details className="quota-settings" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>Журнал лимитов</summary>
+    <summary>{tr("Quota history")}<small className="quota-caption">{tr('Usage charts and alerts')}</small></summary>
     {open && <>
-      <small>До 20 последних событий для каждого профиля. Пороги и восстановление лимитов можно выбрать в настройках уведомлений.</small>
-      {!journal.persistent && <p className="warning">Не удалось сохранить журнал на устройстве.</p>}
+      {!journal.persistent && <p className="warning">{tr("Could not save history on this device.")}</p>}
+      <QuotaCharts series={series} now={Math.max(Math.floor(+now / 1000), Math.floor(Date.now() / 1000))} />
       <div className="flex items-center justify-between gap-3">
-        <strong>История активных профилей</strong>
-        {!!events.length && <button className="plain" onClick={() => {
-          journal.clearHistory()
-          redraw(n => n + 1)
-        }}>Очистить журнал</button>}
+        <strong>{tr("Active profile history")}</strong>
+        {(events.length > 0 || series.some(s => s.samples.length > 0)) &&
+          <button className="plain" title={tr('Clear events and chart data for all profiles')}
+            onClick={() => journal.clearHistory()}>{tr("Clear history")}</button>}
       </div>
+      <small>{tr("Up to 20 recent events per profile. Choose thresholds and recovery alerts in notification settings.")}</small>
       {events.length ? <ol>{events.map((e, i) => <li key={e.id + ':' + e.checkedAt + ':' + i}>
-        <small>{clock(e.checkedAt)}</small> <b>{e.name}</b> · {e.message}
-      </li>)}</ol> : <small>Для проверенных профилей событий пока нет.</small>}
+        <small>{clock(e.checkedAt)}</small> <b>{e.name}</b> · {quotaText(e.message)}
+      </li>)}</ol> : <small>{tr("No events yet for verified profiles.")}</small>}
     </>}
   </details>
 }

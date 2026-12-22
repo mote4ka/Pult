@@ -20,7 +20,7 @@ for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML
 const post=(path,b={})=>fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Pult':'1'},body:JSON.stringify(b)})
 async function api(path,b) {
   const res=await post(path,b)
-  if(!res.ok && res.status!==400) throw Error('Нет связи с Пультом. Проверьте локальный сервер.')
+  if(!res.ok && res.status!==400) throw Error('Нет связи с Pult. Проверьте локальный сервер.')
   const r=await res.json()
   if(r.error) throw Error(r.error)
   return r
@@ -79,7 +79,7 @@ function quota(w) {
 function renderNav() {
   const p=current()
   $('project').textContent=data.project.name
-  document.title=data.project.name+' · Пульт'
+  document.title=data.project.name+' · Pult'
   $('projects').innerHTML=data.projects.map(x=>`<button data-act="project" data-id="${x.id}" class="${x.id===project?'selected':''}">${icon('folder')}<span class="truncate">${esc(x.name)}</span></button>`).join('')
   $('profiles').innerHTML=data.profiles.map(x=>`<button class="${p.id===x.id?'selected':''}" data-act="pick" data-id="${x.id}" title="${esc(identity(x)||info(x))}">${avatar(x)}${stack(x.name,info(x))}${dot(x)}</button>`).join('')
   $('target').innerHTML=`<button class="account plain" data-act="accounts">${avatar(p)}${stack(p.name,identity(p)||info(p))}${icon('down')}</button><div class="spacer"></div>`+
@@ -100,7 +100,7 @@ const drawing=`<svg viewBox="0 0 148 76" fill="none" stroke-linecap="round" stro
 function empty() {
   const p=current(), waiting=busyCheck.has(active)
   const title=waiting?'Проверяю вход…':p.ready?'С чего начнём?':!p.enabled?'Аккаунт выключен':p.login?'Подключите '+provider(p):'Проверьте подключение'
-  const hint=waiting?'Подключаю локальный клиент.':p.ready?'История останется в проекте. При смене аккаунта вы сами выберете, что увидит следующий собеседник.':!p.enabled?'Верните аккаунт в пул или выберите другой.':p.login?'Войдите через официальный клиент. Пароль и ключи в Пульте не нужны.':p.reason
+  const hint=waiting?'Подключаю локальный клиент.':p.ready?'История останется в проекте. При смене аккаунта вы сами выберете, что увидит следующий собеседник.':!p.enabled?'Верните аккаунт в пул или выберите другой.':p.login?'Войдите через официальный клиент. Пароль и ключи в Pult не нужны.':p.reason
   const actions=waiting?'':p.ready?btn('note',data.project.note?'Заметка проекта':'Добавить заметку','','','note')+btn('about','Как устроен чат','plain'):
     p.enabled?(p.login?btn('login','Как войти','primary',active):btn('refresh','Проверить ещё раз','',active))+btn('accounts','Все аккаунты','plain'):btn('accounts','Управление пулом')
   return `<div class="empty">${drawing}<h2>${esc(title)}</h2><p>${esc(hint)}</p><div class="line">${actions}</div></div>`
@@ -137,7 +137,7 @@ async function reload() {
   if(!profile(active)) active=data.profiles.find(x=>x.enabled)?.id||'codex'
   render()
 }
-function report(e){show(e instanceof TypeError?'Нет связи с сервером Пульта. Проверьте запуск приложения.':e.message)}
+function report(e){show(e instanceof TypeError?'Нет связи с сервером Pult. Проверьте запуск приложения.':e.message)}
 function modal(title,html) {
   dialog.innerHTML=`<div class="title"><h2 id="modal-title">${esc(title)}</h2>${mini('close','Закрыть','close')}</div>${html}<div id="issue" role="alert" class="warn"></div>`
   if(!dialog.open) dialog.showModal()
@@ -169,8 +169,8 @@ function context(p,reset=false) {
   targetId=p.id
   targetIdentity=p.identity
   const txt=(!switching && !reset && attached) || excerpt(target) || data.project.note
-  const subtitle=reset?'Прежняя сессия останется в CLI. Пульт начнёт новую при отправке.':
-    target.seen?'Пульт продолжит сессию этого аккаунта. Ниже только новые реплики после его последнего ответа.':'Пульт создаст отдельную сессию при первой отправке.'
+  const subtitle=reset?'Прежняя сессия останется в CLI. Pult начнёт новую при отправке.':
+    target.seen?'Pult продолжит сессию этого аккаунта. Ниже только новые реплики после его последнего ответа.':'Pult создаст отдельную сессию при первой отправке.'
   modal(reset?'Начать новую сессию':switching?'Сменить аккаунт':'Контекст сообщения',`<div class="account">${avatar(p)}${stack(p.name,identity(p)||label(p))}</div>
     <p>${esc(subtitle)} Проверьте текст и удалите лишнее. Он уйдёт только со следующим сообщением.</p>
     <div class="controls"><div class="line">${btn('excerpt','Реплики · '+sourceTurns(target).length)}${data.project.note?btn('insert-note','Заметка'):''}${btn('clear','Очистить','plain')}</div><small id="count"></small></div>
@@ -364,15 +364,15 @@ async function action(a,id,el) {
       msg.value=t.text;edit();msg.focus();break
     }
     case 'about':
-      modal('Данные и подписки',`<p>Пульт хранит текст чатов и заметки в локальной базе SQLite. Каждый аккаунт получает отдельную сессию для каждого проекта.</p>
-      <p>При смене профиля проверьте фрагмент переписки. Он отправится вместе с вопросом. Внешние файлы и токены Пульт к нему не прикладывает.</p>
+      modal('Данные и подписки',`<p>Pult хранит текст чатов и заметки в локальной базе SQLite. Каждый аккаунт получает отдельную сессию для каждого проекта.</p>
+      <p>При смене профиля проверьте фрагмент переписки. Он отправится вместе с вопросом. Внешние файлы и токены Pult к нему не прикладывает.</p>
       <p>Работают установленные Codex CLI и Claude Code. Запросы расходуют лимит плана. Если у провайдера включены дополнительные кредиты, возможны списания. Для Claude остаток здесь недоступен.</p>
-      <p>Этап 0 · Личный локальный прототип. Чтобы начать заново, откройте управление пулом и нажмите «…» у текущего аккаунта.</p><div class="actions">${btn('quit','Остановить Пульт','plain')}<span class="spacer"></span>${btn('close','Понятно','primary')}</div>`);break
+      <p>Этап 0 · Личный локальный прототип. Чтобы начать заново, откройте управление пулом и нажмите «…» у текущего аккаунта.</p><div class="actions">${btn('quit','Остановить Pult','plain')}<span class="spacer"></span>${btn('close','Понятно','primary')}</div>`);break
     case 'quit':
-      modal('Остановить Пульт?',`<p>История сохранится. Неотправленные черновики вкладки пропадут. Для повторного запуска используйте npm start.</p><div class="actions">${btn('close','Отмена','plain')}${btn('confirm-quit','Остановить','primary')}</div>`);break
+      modal('Остановить Pult?',`<p>История сохранится. Неотправленные черновики вкладки пропадут. Для повторного запуска используйте npm start.</p><div class="actions">${btn('close','Отмена','plain')}${btn('confirm-quit','Остановить','primary')}</div>`);break
     case 'confirm-quit':
       await api('quit')
-      document.body.innerHTML='<main><div class="empty"><h2>Пульт остановлен</h2><p>Теперь эту вкладку можно закрыть.</p></div></main>'
+      document.body.innerHTML='<main><div class="empty"><h2>Pult остановлен</h2><p>Теперь эту вкладку можно закрыть.</p></div></main>'
       break
   }
 }

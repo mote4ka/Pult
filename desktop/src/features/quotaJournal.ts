@@ -1,22 +1,35 @@
+import { forecast, imminent } from './forecast'
 import { known, recovery } from './quota'
 import type { Status } from './Usage'
 
 const storageKey = 'pult.quota.v1'
-const levels = [20, 5] as const
+const levels = [20, 5, 0] as const
+export const week = 7 * 86400
+// At the regular 15-minute cadence a week with both windows takes 1,344 samples.
+const maxSamples = 1536
+export type QuotaSample = { checkedAt: number, label: string, left: number, reset: number | null }
+type AlertOptions = { forecast?: boolean, warning: boolean, critical: boolean, exhausted?: boolean, recovery: boolean }
 type Level = typeof levels[number]
-type Reading = Status['windows'][number] & { warned: Level[] }
+type Reading = Status['windows'][number] & { warned: Level[], forecastSent?: boolean }
 type Entry = { checkedAt: number, message: string }
 type RecordForProfile = {
-  identity: string, checkedAt: number, windows: Reading[], history: Entry[]
+  identity: string, checkedAt: number, windows: Reading[], history: Entry[], samples?: QuotaSample[]
 }
 
 const validTime = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 8_640_000_000_000
 const validLeft = (n: number) => Number.isFinite(n) && n >= 0 && n <= 100
+function validSamples(samples: QuotaSample[]) {
+  return Array.isArray(samples) && samples.length <= maxSamples &&
+    samples.every((s, i) => s && validTime(s.checkedAt) && (!i || s.checkedAt >= samples[i - 1]!.checkedAt)
+      && typeof s.label === 'string' && known(s.label) && validLeft(s.left)
+      && (s.reset === null || (validTime(s.reset) && s.reset > s.checkedAt)))
+}
 function validRecord(r: RecordForProfile) {
   return typeof r.identity === 'string' && r.identity && validTime(r.checkedAt)
     && Array.isArray(r.windows) && r.windows.every((w: Reading) => known(w.label)
       && validLeft(w.left) && (w.reset === null || validTime(w.reset))
       && Array.isArray(w.warned) && w.warned.every(n => levels.includes(n)))
+    && (r.samples === undefined || validSamples(r.samples))
     && Array.isArray(r.history) && r.history.length <= 20
     && r.history.every((e: Entry) => validTime(e.checkedAt) && typeof e.message === 'string')
 }
@@ -26,6 +39,13 @@ function validRecord(r: RecordForProfile) {
 export class QuotaJournal {
   private records = new Map<string, RecordForProfile>()
   persistent = true
+  private revision = 0
+  private listeners = new Set<() => void>()
+  snapshot = () => this.revision
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn)
+    return () => { this.listeners.delete(fn) }
+  }
 
   constructor() {
     try {
@@ -46,6 +66,8 @@ export class QuotaJournal {
       }))
       this.persistent = true
     } catch { this.persistent = false }
+    this.revision++
+    for (const fn of this.listeners) fn()
   }
 
   retain(ids: string[]) {
@@ -64,12 +86,20 @@ export class QuotaJournal {
     return record?.identity === identity ? record.history : []
   }
 
+  samples(id: string, identity: string): readonly QuotaSample[] {
+    const record = this.records.get(id)
+    return record?.identity === identity ? record.samples ?? [] : []
+  }
+
   clearHistory() {
-    for (const record of this.records.values()) record.history = []
+    for (const record of this.records.values()) {
+      record.history = []
+      record.samples = []
+    }
     this.save()
   }
 
-  observe(id: string, status: Status, options = { warning: true, critical: true, recovery: true }) {
+  observe(id: string, status: Status, options: AlertOptions = { warning: true, critical: true, recovery: true }) {
     const events: QuotaEvent[] = []
     const { identity, checkedAt } = status
     if (!identity || status.stale || !validTime(checkedAt)) return events
@@ -90,7 +120,7 @@ export class QuotaJournal {
     if (options.recovery && recovered.length) {
       events.push({ kind: 'recovery', text: 'Лимит восстановлен · ' + recovered.join(' · ') })
     }
-    const windows = readings.map(({ label, left, reset }) => {
+    const windows: Reading[] = readings.map(({ label, left, reset }) => {
       const old = prior.windows.find(w => w.label === label)
       // A moved deadline alone can be a correction. With no deadline, re-arm
       // only once the remaining quota has actually risen above the low zone.
@@ -101,12 +131,22 @@ export class QuotaJournal {
       const crossed = levels.filter(n => left <= n && !warned.includes(n))
       if (crossed.length) {
         warned.push(...crossed)
-        const kind = crossed.includes(5) && options.critical ? 'critical'
+        const kind = crossed.includes(0) && options.exhausted !== false ? 'exhausted'
+          : crossed.includes(5) && options.critical ? 'critical'
           : crossed.includes(20) && options.warning ? 'warning' : undefined
         const percent = left > 0 && left < 1 ? '<1' : Math.floor(left)
-        if (kind) events.push({ kind, text: label + ' · осталось ' + percent + '%' })
+        if (kind === 'exhausted') events.push({ kind, text: label + ' · лимит исчерпан' })
+        else if (kind) events.push({ kind, text: label + ' · осталось ' + percent + '%' })
       }
-      return { label, left, reset: reset ?? (expired || renewed ? null : old?.reset ?? null), warned }
+      let forecastSent = !newPeriod && old?.forecastSent === true
+      if (options.forecast && !forecastSent && previous?.checkedAt !== checkedAt && !crossed.length) {
+        const estimate = forecast(previous?.samples ?? [], { label, left, reset, checkedAt })
+        if (estimate && imminent(estimate, checkedAt)) {
+          events.push({ kind: 'forecast', text: label + ' · возможное исчерпание в течение часа' })
+          forecastSent = true
+        }
+      }
+      return { label, left, reset: reset ?? (expired || renewed ? null : old?.reset ?? null), warned, forecastSent }
     })
     // A partial response must not erase the other window's warning flags.
     for (const old of previous?.windows ?? []) {
@@ -118,13 +158,18 @@ export class QuotaJournal {
       ...events.map(e => ({ checkedAt, message: e.text })),
       ...(previous?.history ?? []),
     ].slice(0, 20)
-    this.records.set(id, { identity, checkedAt, windows, history })
+    // Keep only actual observations. Missing windows retain their warning
+    // markers above, but must never become invented points on the chart.
+    const samples = (previous?.samples ?? []).filter(s => s.checkedAt >= checkedAt - week
+      && (s.checkedAt !== checkedAt || !readings.some(w => w.label === s.label)))
+    for (const { label, left, reset } of readings) samples.push({ checkedAt, label, left, reset })
+    this.records.set(id, { identity, checkedAt, windows, history, samples: samples.slice(-maxSamples) })
     this.save()
     return events
   }
 }
 
-export type QuotaEvent = { kind: 'warning' | 'critical' | 'recovery', text: string }
+export type QuotaEvent = { kind: 'warning' | 'critical' | 'exhausted' | 'recovery' | 'forecast', text: string }
 
 function legacyMarkers(id: string, identity: string, readings: Status['windows']): Reading[] {
   return readings.flatMap(({ label }) => {

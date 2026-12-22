@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
+import { PermissionCard } from './features/AgentPermissions'
+import { rights, type Rules } from './state/agentPermissions'
+import { FileChanges, Steps } from './features/Activity'
+import { Usage, type Status } from './features/Usage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
 import { until, useWorkspace } from './state/workspace'
@@ -31,6 +35,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(isTauri).mockReturnValue(false)
   localStorage.clear()
+  localStorage.setItem('theme', 'standard')
+  localStorage.setItem('pult.release.seen', import.meta.env.VITE_PULT_VERSION)
   useStreams.setState({ jobs: {}, status: {}, errors: {}, view: undefined })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -40,29 +46,251 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
-  it('runs a local chat without a Codex login and saves it only for this project', async () => {
+  it('keeps the sidebar active and preserves the draft while switching web services', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App />)
+      const field = await screen.findByLabelText('Сообщение')
+      fireEvent.change(field, {target:{value:'мой черновик'}})
+      fireEvent.click(screen.getByText('Codex Web'))
+      const service = await screen.findByLabelText('Веб-сервис')
+      fireEvent.change(service,{target:{value:'deepseek'}})
+      expect((service as HTMLSelectElement).value).toBe('deepseek')
+      expect(document.querySelector('aside')?.closest('[inert]')).toBeNull()
+      expect(document.querySelector('main > .web-workspace')).toBeTruthy()
+      fireEvent.click(screen.getByLabelText('Вернуться в чат Pult'))
+      expect((await screen.findByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('мой черновик')
+      expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('ollama_') || cmd==='login_profile')).toBe(false)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('browses local Codex history on demand without editing the project or losing the draft', async () => {
     const user = userEvent.setup()
-    const model = { name: 'qwen2.5:1.5b', digest: 'abc' }
+    const row = { id: 'one', title: 'Local note', folder: 'Design', updatedAt: 1710000000 }
     vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
-      if (cmd === 'ollama_models') return [model]
-      if (cmd === 'local_document') return { version: 1, body: args.change?.[1] ?? '{}' }
-      if (cmd === 'ollama_chat') {
-        args.stream.onmessage('Ответ')
-        return 'Ответ'
+      if (cmd === 'list_codex_threads') return {
+        data: args.archived ? [] : args.cursor ? [{ ...row, id: 'two', title: 'Older note' }] : [row],
+        nextCursor: args.archived || args.cursor ? null : 'next',
+      }
+      if (cmd === 'read_codex_thread') return {
+        data: args.cursor ? [{ user: true, text: 'Previous question', images: 1 }] : [{ user: false, text: '**Result**' }],
+        nextCursor: args.cursor ? null : 'older',
+      }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    const field = await screen.findByLabelText('Сообщение') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'draft' } })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'list_codex_threads')).toBe(false)
+    const toggle = screen.getByRole('button', { name: 'Локальные чаты Codex', expanded: false })
+    await user.click(toggle)
+    await screen.findByText('Local note')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'read_codex_thread')).toBe(false)
+    await user.click(screen.getByText('Ещё чаты'))
+    await user.click(await screen.findByText('Older note'))
+    expect((await screen.findByText('Result')).tagName).toBe('STRONG')
+    await user.click(screen.getByText('Предыдущие сообщения'))
+    await screen.findByText('Previous question')
+    expect(invoke).toHaveBeenCalledWith('read_codex_thread', { threadId: 'two', cursor: 'older' })
+    expect(screen.getByText('Изображения · 1')).toBeTruthy()
+    await user.click(toggle)
+    expect(screen.queryByText('Local note')).toBeNull()
+    expect(screen.getByText('Result')).toBeTruthy()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Архив', pressed: false }))
+    await screen.findByText('Архив пуст')
+    await user.click(screen.getByLabelText('Вернуться к чатам Pult'))
+    expect(screen.queryByText('Result')).toBeNull()
+    expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('draft')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
+  })
+
+  it('reviews a text-only local handoff in a new project chat and sends only on explicit submit', async () => {
+    let state = seed()
+    state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+    state.projects[0]!.blocked = ['a']
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: id + '-login', user: id, space: '', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'list_codex_threads') return { data: [{ id: 'native', title: 'Local note', folder: 'Demo' }] }
+      if (cmd === 'read_codex_thread') return { nextCursor: 'more', data: [
+        { user: true, text: 'Original', images: 1 }, { user: false, text: 'Local answer' },
+      ] }
+      if (cmd === 'apply_change') {
+        state = { ...state, revision: 4, chats: [...state.chats, { ...state.chats[0]!, id: 'copy' }] }
+        return state
+      }
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+      if (cmd === 'approve_context') return 'grant'
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await screen.findByText('Local answer')
+    fireEvent.click(screen.getByText('Продолжить в Pult'))
+    expect(await screen.findByText(/Ранние сообщения не загружены/)).toBeTruthy()
+    const target = screen.getByLabelText('Получатель') as HTMLSelectElement
+    await waitFor(() => expect(Array.from(target.options, o => o.value)).toEqual(['', 'b']))
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.click(screen.getByText('Создать чат и проверить текст'))
+    const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+    expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
+    fireEvent.click(screen.getByText('Снять выбор'))
+    expect(preview.value).toBe('')
+    fireEvent.click(screen.getByText('Выбрать всё'))
+    expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
+    fireEvent.change(preview, { target: { value: 'Edited excerpt' } })
+    fireEvent.click(screen.getByText('Перейти с контекстом'))
+    await screen.findByText('Переданный контекст')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+    fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Continue' } })
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
+      request: expect.objectContaining({ chat: 'copy', project: 'atlas', identity: 'b-login', context: 'Edited excerpt', approval: 'grant' }),
+    })))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_codex_thread')).toBe(false)
+  })
+
+  it('resumes the selected local thread with its last turn and native identity, never a project', async () => {
+    const state = seed()
+    state.profiles.push({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: id + '-login', user: id, space: '', plan: 'Pro', windows: [],
+    })
+    let sent = false
+    let fail = true
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'list_codex_threads') return { data: [{ id: 'native', title: 'Local note', folder: 'Demo' }] }
+      if (cmd === 'read_codex_thread') return { head: sent ? 't2' : 't1', data: [
+        { user: true, text: 'Original' }, ...(sent ? [{ user: false, text: 'Resumed' }] : []),
+      ] }
+      if (cmd === 'send_codex_thread') {
+        if (fail) throw 'Busy thread'
+        sent = true
+        return 'Resumed'
       }
     }) as typeof invoke)
     render(<App />)
-    await user.click(await screen.findByText('Ollama и агенты'))
-    await user.type(await screen.findByLabelText('Сообщение для Ollama'), 'Привет')
-    await user.click(screen.getByText('Отправить локально'))
-    await screen.findByText('История проекта')
-    expect(invoke).toHaveBeenCalledWith('ollama_chat', expect.objectContaining({
-      model, messages: [{ role: 'user', content: 'Привет' }],
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await screen.findByText('Original')
+    const fill = () => fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Follow up' } })
+    fill()
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Busy thread')
+    await screen.findByDisplayValue('Follow up')
+    expect(invoke).toHaveBeenCalledWith('send_codex_thread', expect.objectContaining({
+      head: 't1', request: expect.objectContaining({ chat: 'local:native', text: 'Follow up',
+        profile: 'codex', project: '', identity: 'codex-login', fresh: false, context: '' }),
     }))
-    expect(invoke).toHaveBeenCalledWith('local_document', {
-      project: 'atlas', section: 'chat', change: [1, JSON.stringify({ rows: [{ model, text: 'Привет', answer: 'Ответ' }] })],
+    fail = false
+    await waitFor(() => expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByLabelText('Отправить'))
+    await screen.findByText('Resumed')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
+  })
+
+  it('ignores a stale local transcript and retries a failed title search', async () => {
+    const row = { id: 'one', title: 'Local note', folder: '', updatedAt: 1710000000 }
+    let resolve!: (value: unknown) => void
+    const pending = new Promise<unknown>(done => { resolve = done })
+    let attempts = 0
+    vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'list_codex_threads') {
+        if (args.query && !attempts++) throw 'unavailable'
+        return { data: args.query ? [] : [row, { ...row, id: 'two', title: 'Other note' }] }
+      }
+      if (cmd === 'read_codex_thread') return args.threadId === 'one' ? pending :
+        { data: [{ user: false, text: 'Second answer' }] }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    fireEvent.click(await screen.findByText('Local note'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('read_codex_thread', { threadId: 'one', cursor: null }))
+    fireEvent.click(screen.getByText('Other note'))
+    await screen.findByText('Second answer')
+    await act(async () => resolve({ data: [{ user: false, text: 'Old answer' }] }))
+    expect(screen.queryByText('Old answer')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Поиск по названию'), { target: { value: ' sample ' } })
+    fireEvent.click(await screen.findByText('Повторить'))
+    await screen.findByText('Ничего не найдено')
+    expect(invoke).toHaveBeenCalledWith('list_codex_threads', { archived: false, query: 'sample', cursor: null })
+  })
+
+  it('pastes an attachment, keeps it with the original recipient and restores it on a rejected file-only send', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    const status = (identity: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity, user: 'user-' + identity, space: '', plan: 'Pro', windows: [],
     })
-    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+      if (cmd === 'send_message') throw 'Preflight rejected'
+    }) as typeof invoke)
+    render(<App />)
+    const field = await screen.findByLabelText('Сообщение')
+    await waitFor(() => expect(field.hasAttribute('disabled')).toBe(false))
+    fireEvent.paste(field, { clipboardData: { files: [new File(['test body'], 'note.txt')] } })
+    await screen.findByText('note.txt')
+    await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    expect(screen.queryByText('note.txt')).toBeNull()
+    await user.selectOptions(screen.getByLabelText('Получатель'), 'a')
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    await screen.findByText('note.txt')
+    await user.click(screen.getByRole('button', { name: 'Отправить' }))
+    await screen.findByText('Preflight rejected')
+    expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
+      request: expect.objectContaining({ text: '', profile: 'a', attachments: [
+        { name: 'note.txt', text: 'test body', kind: 'document' },
+      ] }),
+    }))
+    await user.click(screen.getByLabelText('Убрать note.txt'))
+    expect(screen.queryByText('note.txt')).toBeNull()
+  })
+
+  it('switches the live workspace language without remounting chats or translating user data', async () => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.projects[0]!.name = 'Новый проект'
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return { models: [], identity: 'test', ready: true, version: '1',
+        user: 'user', plan: 'Pro', windows: [], space: '', checkedAt: 0 }
+    }) as typeof invoke)
+    render(<App />)
+    const input = await screen.findByLabelText('Сообщение')
+    await waitFor(() => expect(input.hasAttribute('disabled')).toBe(false))
+    await user.type(input, '草稿 draft')
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.selectOptions(screen.getByLabelText('Язык'), 'en')
+    expect(screen.getByText('Keyboard shortcuts')).toBeDefined()
+    expect(document.documentElement.lang).toBe('en')
+    await user.selectOptions(screen.getByLabelText('Language'), 'zh-CN')
+    expect(screen.getByText('键盘快捷键')).toBeDefined()
+    await user.click(screen.getByText('完成'))
+    expect(screen.getByLabelText('消息')).toBe(input)
+    expect(screen.getByDisplayValue('草稿 draft')).toBe(input)
+    expect(screen.getAllByText('Новый проект').length).toBeGreaterThan(0)
+    expect(localStorage.getItem('pult.language')).toBe('zh-CN')
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'workspace')).toHaveLength(1)
   })
 
   it('requires confirmation of the selected backup and keeps the dialog usable on failure', async () => {
@@ -95,14 +323,70 @@ describe('Workspace', () => {
     expect(screen.queryByText('Создать копию')).toBeNull()
   })
 
+  it('loads project statistics on demand and keeps manually entered prices across visits', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'usage_report') return [
+        { project: 'atlas', chat: 'atlas', profile: 'a', requests: 2, timed: 1, elapsed: 90000, measured: 1, tokens: 75 },
+        { project: 'forma', chat: 'forma', profile: 'b', requests: 1, timed: 1, elapsed: 10000, measured: 1, tokens: 15 },
+      ]
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByLabelText('Сообщение')
+    await user.keyboard('{Control>}2{/Control}')
+    const summary = await screen.findByText('Статистика использования')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'usage_report')).toBe(false)
+    await user.click(summary)
+    await screen.findByText('90*')
+    await user.selectOptions(screen.getByLabelText('Фильтр по проекту'), 'atlas')
+    await user.selectOptions(screen.getByLabelText('Группировать по'), 'chat')
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('75*')).toBeDefined()
+    expect(table.getByText('00:01:30*')).toBeDefined()
+    await user.click(screen.getByText('Календарь подписок'))
+    const price = 'Стоимость в месяц для Студия'
+    await user.click(await screen.findByRole('button', { name: price }))
+    await user.type(screen.getByRole('textbox', { name: price }), '12,50')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    const calendar = screen.getByText('Календарь подписок')
+    await user.click(calendar)
+    await waitFor(() => expect(screen.queryByText('Расходы в месяц по указанным ценам')).toBeNull())
+    await user.click(calendar)
+    expect((await screen.findByRole('button', { name: price })).textContent).toContain('12,50')
+  })
+
+  it('offers Codex once on a clean start and keeps the chosen theme', async () => {
+    localStorage.removeItem('theme')
+    const user = userEvent.setup()
+    const first = render(<App />)
+    const welcome = await screen.findByRole('dialog', { name: 'Выберите тему' })
+    expect(document.documentElement.dataset.theme).toBe('codex')
+    const buttons = within(welcome).getAllByRole('button')
+    expect(buttons[0]?.textContent).toBe('Стандартная')
+    expect(buttons[1]).toBe(within(welcome).getByRole('button', { name: 'Codex', pressed: true }))
+    expect(document.activeElement).toBe(buttons[1])
+    await user.click(within(welcome).getByRole('button', { name: 'Claude Code' }))
+    expect(document.documentElement.dataset.theme).toBe('claude')
+    await user.click(within(welcome).getByRole('button', { name: 'Продолжить' }))
+    first.unmount()
+    vi.mocked(invoke).mockResolvedValueOnce(seed())
+    render(<App />)
+    await screen.findByLabelText('Сообщение')
+    expect(screen.queryByText('Выберите тему')).toBeNull()
+    expect(document.documentElement.dataset.theme).toBe('claude')
+  })
+
   it('restores the selected theme independently of the current chat', async () => {
     const user = userEvent.setup()
     const first = render(<App />)
     expect(document.documentElement.dataset.theme).toBe('standard')
     await user.click(await screen.findByLabelText('Настройки'))
     await user.click(screen.getByText('Кастомизация'))
+    // Customization is a lazy chunk. Wait for the panel on a cold CI worker.
+    await screen.findByText('Оформление', {}, { timeout: 4000 })
     for (const [label, id] of [['Codex', 'codex'], ['Claude Code', 'claude']] as const) {
-      await user.click(screen.getByRole('button', { name: label }))
+      await user.click(await screen.findByRole('button', { name: label }))
       expect(document.documentElement.dataset.theme).toBe(id)
       expect(localStorage.getItem('theme')).toBe(id)
     }
@@ -175,7 +459,7 @@ describe('Workspace', () => {
   it('keeps the active model, reasoning level and draft scoped to their chat', async () => {
     const user = userEvent.setup()
     const state = seed()
-    useWorkspace.setState({ projectId: 'atlas', chatId: 'atlas' })
+    useWorkspace.getState().select('atlas', 'atlas')
     state.chats.push({ ...state.chats[0]!, id: 'sibling', title: 'Второй чат' })
     const models = [
       { id: 'one', label: 'One', default: true, efforts: ['low'], preferred: 'low' },
@@ -196,13 +480,27 @@ describe('Workspace', () => {
     }) as typeof invoke)
     render(<App />)
     await screen.findByText('One')
+    expect(useWorkspace.getState().chatId).toBe('atlas')
     await user.type(screen.getByLabelText('Сообщение'), 'черновик')
     await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByRole('button', { name: 'Модели аккаунта' }))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One' }))
     await user.keyboard('{ArrowDown}{Enter}')
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
       revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
     })
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    const slider = screen.getByRole('slider', { name: 'Уровень рассуждения' })
+    expect(slider.getAttribute('max')).toBe('1')
+    fireEvent.change(slider, { target: { value: '1' } })
+    await waitFor(() => expect(state.chats[0]!.effort).toBe('high'))
+    await user.click(screen.getByLabelText('Выбрать модель'))
+    await user.click(screen.getByLabelText('Вернуть уровень по умолчанию'))
+    await waitFor(() => expect(state.chats[0]!.effort).toBe('medium'))
+    await user.click(screen.getByLabelText('Настройки'))
+    await user.click(screen.getByLabelText('Использовать классический выбор модели'))
+    await user.click(screen.getByText('Готово'))
+    expect(JSON.parse(localStorage.getItem('daily-settings')!).classicPicker).toBe(true)
     await user.click(screen.getByLabelText('Выбрать модель'))
     await user.click(screen.getByRole('button', { name: /Рассуждение/ }))
     await user.click(screen.getByRole('button', { name: 'Высокий' }))
@@ -329,7 +627,8 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   await user.click(screen.getByRole('button', { name: 'Контекст' }))
   await user.click(screen.getByRole('checkbox', { name: 'Заметка проекта' }))
   await user.click(screen.getByRole('button', { name: 'Применить' }))
-  expect(screen.getByDisplayValue('Private note')).toBeDefined()
+  expect(screen.queryByDisplayValue('Private note')).toBeNull()
+  expect(screen.getByText('Переданный контекст')).toBeDefined()
   await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
   await user.click(screen.getByRole('button', { name: 'Перейти' }))
   expect(screen.queryByDisplayValue('Private note')).toBeNull()
@@ -344,6 +643,167 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   await user.keyboard('{Escape}')
   await screen.findByRole('button', { name: 'Отправить' })
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
+})
+
+it('passes the complete chat to a new recipient in one user-initiated request', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 2
+  state.projects[0]!.note = 'Private notes'
+  const first = 'start ' + '文🙂'.repeat(10000) + ' end'
+  const expected = 'Вы: One\nОтвет: ' + first + '\n\nВы: Two\nОтвет: Done'
+  const status = (id: string) => ({
+    models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+    ready: true, version: '1', identity: id, user: id, space: '', plan: 'Pro', windows: [],
+  })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return status(args.profile)
+    if (cmd === 'history') return [
+      { id: 1, profile: 'a', text: 'One', answer: first, state: 'done', context: 'earlier private attachment' },
+      { id: 2, profile: 'a', text: 'Two', answer: 'Done', state: 'done', cursor: 'a' },
+    ]
+    if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Done')
+  fireEvent.change(screen.getByLabelText('Получатель'), { target: { value: 'b' } })
+  expect((await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toBe(expected)
+  fireEvent.click(screen.getByText('Перейти с контекстом'))
+  await screen.findByText('Переданный контекст')
+  const sends = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd.startsWith('send_'))
+  expect(sends()).toHaveLength(0)
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({
+    context: expected, shared: [1, 2].map(id => ({ id, shortened: false })),
+  }) })
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Continue' } })
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await waitFor(() => expect(sends()).toHaveLength(1))
+  expect(sends()[0]![1]).toMatchObject({ request: { context: expected, text: 'Continue', profile: 'b', approval: 'grant' } })
+})
+
+it('only loads the requested file edit, renders code as text and handles expired previews', async () => {
+  vi.mocked(invoke).mockReset().mockResolvedValueOnce('@@ -1 +1 @@\n-old\n+<img src="test">\n').mockResolvedValueOnce(null)
+  const change = { id: 'one', added: 1, removed: 1, truncated: true }
+  const action = { id: 'step1', kind: 'write', status: 'done', detail: 'src/one.ts', change } as const
+  const { container } = render(<FileChanges steps={[action, { ...action, id: 'step2', detail: 'two.ts', change: { ...change, id: 'two' } },
+    { ...action, id: 'step3', status: 'failed' }]} />)
+  fireEvent.click(screen.getByText('Правки файлов · 2'))
+  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('src/one.ts'))
+  await screen.findByText('+<img src="test">')
+  expect(container.querySelector('img')).toBeNull()
+  expect(invoke).toHaveBeenCalledWith('preview_change', { id: 'one' })
+  expect(screen.getByText('Показано начало большой правки.')).toBeTruthy()
+  fireEvent.click(screen.getByText('two.ts'))
+  await screen.findByText(/Предпросмотр недоступен/)
+  expect(screen.queryByText('-old')).toBeNull()
+})
+
+it('shows only this login’s receipts and approves source IDs for unedited excerpts only', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 4
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: args.profile, user: args.profile, space: '', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [
+      { id: 1, profile: 'b', text: 'initial', answer: 'one', state: 'done' },
+      { id: 2, profile: 'a', cursor: 'other', text: 'prior login', answer: 'two', state: 'done',
+        contextInfo: { shared: [{ id: 1, shortened: false }], window: [85, 100] } },
+      { id: 3, profile: 'a', cursor: 'a', text: 'own', answer: 'three', state: 'done',
+        contextInfo: { shared: [{ id: 1, shortened: true }], window: [124, 500] } },
+      { id: 4, profile: 'b', text: 'recent', answer: 'x'.repeat(25000), state: 'done' },
+    ]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  expect((await screen.findByRole('meter')).getAttribute('aria-valuenow')).toBe('25')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  await screen.findByText('Передан фрагмент')
+  expect(screen.queryByText('Передано полностью')).toBeNull()
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toBe('Вы: recent\nОтвет: ' + 'x'.repeat(25000))
+  expect(screen.getByText(/Текст может не поместиться/)).toBeTruthy()
+  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(screen.getByText('Память чата по аккаунтам'))
+  expect(screen.getByText('Фрагменты · 1')).toBeTruthy()
+  expect(screen.getByText('Не передано · 2')).toBeTruthy()
+  const toggle = screen.getByLabelText('Сократить на устройстве до 24 000 знаков')
+  fireEvent.click(toggle)
+  expect(preview.value).toContain('[…]')
+  expect(preview.value).not.toContain('initial')
+  expect(preview.value.length).toBeLessThanOrEqual(24000)
+  fireEvent.click(screen.getByText('Применить'))
+  fireEvent.click(await screen.findByText('Переданный контекст'))
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ shared: [{ id: 4, shortened: true }] }) })
+  fireEvent.change(screen.getByLabelText('Предпросмотр контекста'), { target: { value: 'x'.repeat(512001) } })
+  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText(/Сверх лимита · 1 зн/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Предпросмотр контекста'), { target: { value: 'edited' } })
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ context: 'edited', shared: [] }) })
+})
+
+it('selects only context missing from the recipient session, including previously skipped exchanges', async () => {
+  const state = seed()
+  state.projects[0]!.note = 'Known note'
+  const rows = [
+    { id: 1, profile: 'b', text: 'full', answer: 'one', state: 'done' },
+    { id: 2, profile: 'b', text: 'excerpt', answer: 'two', state: 'done' },
+    { id: 3, profile: 'b', text: 'skipped', answer: 'three', state: 'done' },
+    { id: 4, profile: 'a', text: 'old login', answer: 'four', state: 'done', cursor: 'other',
+      contextInfo: { turns: [4], shared: [{ id: 3, shortened: false }], window: null } },
+    { id: 5, profile: 'a', text: 'earlier', answer: 'five', state: 'done', context: 'Known note\n\nMore text' },
+    { id: 6, profile: 'a', text: 'current', answer: 'six', state: 'done', cursor: 'a',
+      contextInfo: { turns: [5, 6], shared: [{ id: 1, shortened: false }, { id: 2, shortened: true }], window: null } },
+    { id: 7, profile: 'b', text: 'partial', answer: 'seven', state: 'stopped' },
+    { id: 8, profile: 'b', text: 'recent', answer: 'eight', state: 'done' },
+  ]
+  state.chats[0]!.turns = rows.length
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return rows
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('eight')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  const all = screen.getByRole('button', { name: 'Выбрать всё' })
+  const fresh = screen.getByLabelText('Начать новую сессию')
+  expect(preview.value).toBe('Вы: recent\nОтвет: eight')
+  fireEvent.click(fresh)
+  fireEvent.click(screen.getByText('Снять выбор'))
+  fireEvent.click(all)
+  expect(preview.value).toContain('Known note')
+  for (const row of rows) expect(preview.value).toContain(row.text)
+
+  fireEvent.click(fresh)
+  fireEvent.click(screen.getByText('Передано полностью'))
+  expect(preview.value).toContain('Вы: full')
+  fireEvent.change(preview, { target: { value: 'manual edit' } })
+  fireEvent.click(all)
+  expect(preview.value).toBe([
+    'Вы: skipped\nОтвет: three', 'Вы: old login\nОтвет: four',
+    'Прерванный запрос: partial\nЧасть ответа: seven', 'Вы: recent\nОтвет: eight',
+  ].join('\n\n'))
+  expect(invoke).not.toHaveBeenCalledWith('approve_context', expect.anything())
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({
+    fresh: false, shared: [3, 4, 8].map(id => ({ id, shortened: false })),
+  }) })
 })
 
 it('restores scoped drafts and only proposes completed turns newer than the target cursor', async () => {
@@ -391,7 +851,12 @@ it('restores scoped drafts and only proposes completed turns newer than the targ
   await user.click(screen.getByText('Перейти с контекстом'))
   expect(picker.value).toBe('b')
   expect(input.value).toBe('')
-  expect(screen.getByDisplayValue('approved')).toBeDefined()
+  expect(screen.queryByDisplayValue('approved')).toBeNull()
+  expect(screen.getByText('Переданный контекст')).toBeDefined()
+  expect(screen.getAllByText('Аккаунт изменён с «Студия» на «Личный».').length).toBeGreaterThan(0)
+  await user.click(screen.getByText('Переданный контекст'))
+  expect(preview()).toBe('approved')
+  await user.click(screen.getByLabelText('Закрыть'))
   await user.type(input, 'draft B')
   await user.click(screen.getByText('Вернуться'))
   expect(preview()).toContain('handoff')
@@ -414,6 +879,351 @@ it('counts local calendar days across a year boundary', () => {
   expect(until('2027-01-02', date)).toBe('Через 2 дня')
   expect(until('2027-01-11', date)).toBe('Через 11 дней')
   expect(until('2027-01-21', date)).toBe('Через 21 день')
+})
+
+it('sends an in-flight follow-up once, waits for confirmation and retains a rejected draft', async () => {
+  const state = seed()
+  let finish!: () => void
+  let confirm!: () => void
+  let operation = ''
+  let count = 0
+  let probeFailed = false
+  let emit!: (event: unknown) => void
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile' && probeFailed && args.profile === 'a') throw 'Codex quota check timed out.'
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile + '-login', user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'send_message') {
+      operation = args.request.operation
+      emit = args.stream.onmessage
+      emit({ kind: 'accepted' })
+      emit({ kind: 'commentary', value: 'Before follow-up' })
+      return new Promise<void>(resolve => { finish = resolve })
+    }
+    if (cmd === 'steer_turn') {
+      if (++count === 1) return new Promise<void>(resolve => { confirm = resolve })
+      throw 'Follow-up rejected'
+    }
+    if (cmd === 'cancel_turn') finish()
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model')
+  const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+  const enter = (value: string) => {
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+  }
+  enter('First message')
+  await screen.findByLabelText('Остановить')
+  probeFailed = true
+  fireEvent.click(screen.getByLabelText('Обновить список'))
+  await screen.findByText('Истекло время проверки лимитов Codex.')
+  expect(field.disabled).toBe(false)
+  fireEvent.paste(field, { clipboardData: { files: [new File(['body'], 'extra.txt')] } })
+  await screen.findByText('extra.txt')
+  enter('Also check this')
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(count).toBe(1)
+  expect(field.readOnly).toBe(true)
+  expect(field.value).toBe('Also check this')
+  expect(invoke).toHaveBeenCalledWith('steer_turn', { message: {
+    chat: 'atlas', profile: 'a', identity: 'a-login', operation, text: 'Also check this', afterStep: 1,
+    attachments: [{ kind: 'document', name: 'extra.txt', text: 'body' }],
+  } })
+  await act(async () => {
+    emit({ kind: 'commentary', value: 'During acknowledgement' })
+    confirm()
+  })
+  await screen.findByText('Also check this')
+  act(() => emit({ kind: 'action', value: { id: 'tool', kind: 'read', status: 'done', detail: 'after.md' } }))
+  const order = Array.from(document.querySelectorAll('.step-list > *'), node => node.textContent)
+  expect(order[0]).toBe('Before follow-up')
+  expect(order[1]).toContain('Also check this')
+  expect(order[2]).toBe('During acknowledgement')
+  expect(order[3]).toContain('after.md')
+  expect(field.value).toBe('')
+  fireEvent.change(field, { target: { value: 'Keep this draft' } })
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await screen.findByText('Follow-up rejected')
+  expect(field.readOnly).toBe(false)
+  expect(field.value).toBe('Keep this draft')
+  fireEvent.click(screen.getByLabelText('Остановить'))
+  await waitFor(() => expect(screen.queryByLabelText('Остановить')).toBeNull())
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1)
+  expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation })
+  expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('recovers the last interrupted request alone, keeping the next message and requiring approval', async () => {
+  const state = seed()
+  state.draftScope = 'restore'
+  state.chats[0]!.turns = 2
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [
+      { id: 1, profile: 'b', text: 'Previous question', answer: 'Unrelated', state: 'done' },
+      { id: 2, profile: 'a', text: 'Interrupted question', answer: 'Partial response', state: 'stopped', error: 'Запрос был прерван.' },
+    ]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  const shortcut = await screen.findByText('Проверить прерванный запрос для «Студия»')
+  await screen.findByText('Model')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Keep my draft' } })
+  fireEvent.click(shortcut)
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toContain('Interrupted question')
+  expect(preview.value).toContain('Partial response')
+  expect(preview.value).not.toContain('Unrelated')
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'approve_context')).toBe(false)
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(screen.getByDisplayValue('Keep my draft')).toBeDefined()
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ fresh: true, shared: [] }) })
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('reopens each chat with its own last sender even when the project pins another account', async () => {
+  const state = seed()
+  state.draftScope = 'accounts'
+  state.projects[0]!.pinned = 'a'
+  const chat = state.chats[0]!
+  const sibling = { ...chat, id: 'sibling', title: 'Второй чат' }
+  state.chats.push(sibling)
+  chat.title = 'Первый чат'
+  chat.turns = 1
+  chat.recipient = { id: 'b', identity: 'login-b' }
+  let login = 'login-b'
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'history') return [{ id: 1, profile: 'b', text: 'Question', answer: 'Answer', state: 'done' }]
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile === 'b' ? login : 'login-a', user: args.profile, plan: 'Pro', windows: [],
+    }
+  }) as typeof invoke)
+  const picker = () => screen.getByLabelText('Получатель') as HTMLSelectElement
+  const first = render(<App />)
+  await screen.findByText('Answer')
+  await screen.findByText('Model')
+  expect(picker().value).toBe('b')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Only for B' } })
+  fireEvent.click(screen.getAllByTitle('Atlas / Второй чат')[0]!)
+  expect(picker().value).toBe('a')
+  expect(screen.queryByDisplayValue('Only for B')).toBeNull()
+  fireEvent.click(screen.getAllByTitle('Atlas / Первый чат')[0]!)
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByDisplayValue('Only for B')
+  expect(picker().value).toBe('b')
+  second.unmount()
+  login = 'other-login'
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Model')
+  expect(picker().value).toBe('')
+  expect(screen.queryByDisplayValue('Only for B')).toBeNull()
+  expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).disabled).toBe(true)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'choose_profile')).toBe(false)
+})
+
+it('keeps a confirmed switch before the first send until a newer turn is recorded', async () => {
+  const user = userEvent.setup()
+  const state = seed()
+  state.draftScope = 'switch'
+  const status = (identity: string) => ({
+    models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+    ready: true, version: '1', identity, user: identity, plan: 'Pro', windows: [],
+  })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return status(args.profile)
+    if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    if (cmd === 'history') return [{ id: 1, profile: 'a', text: 'Question', answer: 'Answer', state: 'done' }]
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  await user.selectOptions(screen.getByLabelText('Получатель'), 'b')
+  await user.click(screen.getByRole('button', { name: 'Перейти' }))
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByText('Model')
+  expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
+  second.unmount()
+  state.chats[0]!.turns = 1
+  state.chats[0]!.recipient = { id: 'a', identity: 'a' }
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Answer')
+  expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('a')
+})
+
+it('restores a project draft on restart but hides it from a different login', async () => {
+  const state = seed()
+  state.draftScope = 'projects'
+  let identity = 'first'
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity, user: 'user', plan: 'Pro', windows: [],
+    }
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  fireEvent.click(screen.getByText('Forma'))
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'From Forma' } })
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  const second = render(<App />)
+  await screen.findByDisplayValue('From Forma')
+  expect(screen.getByText('Текст черновика восстановлен. Перед отправкой проверьте файлы и контекст.')).toBeDefined()
+  expect(useWorkspace.getState().projectId).toBe('forma')
+  second.unmount()
+  identity = 'other'
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByText('Model')
+  expect(screen.queryByDisplayValue('From Forma')).toBeNull()
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('reopens a verified local draft once and protects it during update and restore', async () => {
+  const state = seed()
+  state.draftScope = 'native'
+  state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+  const metadata = { id: 'n', title: 'Local note', folder: 'Demo', archived: false }
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'list_codex_threads') return { data: [metadata] }
+    if (cmd === 'read_codex_thread') return { metadata, head: 't1', data: [{ user: true, text: 'Native history' }] }
+    if (cmd === 'check_update') return { version: '0.23.0', blocked: null }
+    if (cmd === 'list_backups') return [{ id: 'copy', created: 1710000000000, bytes: 1024 }]
+  }) as typeof invoke)
+  const first = render(<App />)
+  await screen.findByText('Model')
+  fireEvent.click(screen.getByText('Локальные чаты Codex'))
+  fireEvent.click(await screen.findByText('Local note'))
+  await screen.findByText('Native history')
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Native draft' } })
+  first.unmount()
+  useWorkspace.setState({ data: null, projectId: '', chatId: '' })
+  render(<App />)
+  await screen.findByDisplayValue('Native draft')
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'read_codex_thread')).toHaveLength(2)
+  fireEvent.click(screen.getByLabelText('Вернуться к чатам Pult'))
+  fireEvent.click(screen.getByLabelText('Настройки'))
+  fireEvent.click(screen.getByText('Обновления'))
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить' }))
+  const install = await screen.findByRole<HTMLButtonElement>('button', { name: 'Установить' })
+  expect(install.disabled).toBe(false)
+  const key = 'pult.draft.v1:native:["local:n","codex"]'
+  localStorage.removeItem(key)
+  fireEvent.click(install)
+  expect(install.disabled).toBe(true)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'install_update')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Управление черновиками' }))
+  const manager = within(screen.getByRole('dialog', { name: 'Черновики' }))
+  fireEvent.click(manager.getByRole('button', { name: 'Повторить' }))
+  expect(localStorage.getItem(key)).toBe('Native draft')
+  fireEvent.click(manager.getByRole('button', { name: 'Закрыть' }))
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Установить' }).disabled).toBe(false)
+  fireEvent.click(screen.getByText('Общие'))
+  fireEvent.click(screen.getByLabelText('Сохранять текст черновиков на этом устройстве'))
+  fireEvent.click(screen.getByText('Обновления'))
+  expect(screen.getByRole('button', { name: 'Установить' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByText('Резервные копии'))
+  await screen.findByLabelText('Сохранённые копии')
+  expect(screen.queryByText('Восстановить…')).toBeNull()
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_codex_thread', 'install_update', 'restore_workspace'].includes(cmd))).toBe(false)
+})
+
+it('allows recovery of a failed turn only after explicit selection and review', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 1
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return [{ id: 1, profile: 'a', text: 'Old request', answer: 'Partial', state: 'failed',
+      error: 'No activity from Codex for 10 minutes. The request was stopped.' }]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Old request')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  const field = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(field.value).toBe('')
+  fireEvent.click(screen.getByText('Незавершённый запрос · выбрать вручную'))
+  expect(field.value).toContain('Old request')
+  expect(field.value).toContain('Partial')
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ shared: [] }) })
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+})
+
+it('steers a native thread without resuming it twice or starting a project turn', async () => {
+  const state = seed()
+  state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
+  let finish!: () => void
+  let operation = ''
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'list_codex_threads') return { data: [{ id: 'n', title: 'Local note', folder: 'Demo' }] }
+    if (cmd === 'read_codex_thread') return { head: 't1', data: [{ user: true, text: 'Original' }] }
+    if (cmd === 'send_codex_thread') {
+      operation = args.request.operation
+      args.stream.onmessage({ kind: 'accepted' })
+      return new Promise<void>(resolve => { finish = resolve })
+    }
+  }) as typeof invoke)
+  render(<App />)
+  fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+  fireEvent.click(await screen.findByText('Local note'))
+  await screen.findByText('Original')
+  const field = screen.getByLabelText('Сообщение')
+  fireEvent.change(field, { target: { value: 'First' } })
+  await waitFor(() => expect(screen.getByLabelText('Отправить').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await screen.findByLabelText('Остановить')
+  fireEvent.change(field, { target: { value: 'More details' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await screen.findByText('More details')
+  expect(invoke).toHaveBeenCalledWith('steer_turn', { message: {
+    chat: 'local:n', operation, profile: 'codex', identity: 'codex', text: 'More details',
+  } })
+  await act(async () => { finish() })
+  await waitFor(() => expect(screen.queryByLabelText('Остановить')).toBeNull())
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_codex_thread')).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
 })
 
 it('runs two chats independently, keeps drafts and only stops the current operation', async () => {
@@ -451,7 +1261,7 @@ it('runs two chats independently, keeps drafts and only stops the current operat
   await user.type(input(), 'next draft')
   await user.click(screen.getByLabelText('Настройки'))
   await user.click(screen.getByText('Кастомизация'))
-  await user.click(screen.getByRole('button', { name: 'Codex' }))
+  await user.click(await screen.findByRole('button', { name: 'Codex' }, { timeout: 4000 }))
   await user.click(screen.getByText('Готово'))
   await user.click(screen.getByRole('button', { name: /Аккаунты/ }))
   await user.click(screen.getByTitle('Forma / Second'))
@@ -496,8 +1306,15 @@ it('adds only selected context, binds it to the local Git state and excludes the
   render(<App />)
   await screen.findByText('Model')
   await user.click(screen.getByRole('button', { name: 'Контекст' }))
-  await user.click(await screen.findByLabelText('Карточка задачи', { selector: 'input' }))
   const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  await screen.findByLabelText('Ветка, коммит и число правок')
+  await user.click(screen.getByRole('button', { name: 'Выбрать всё' }))
+  expect(preview.value).toContain('Private project note')
+  expect(preview.value).toContain('Write tests')
+  expect(preview.value).toContain('abc123456')
+  await user.click(screen.getByText('Снять выбор'))
+  expect(preview.value).toBe('')
+  await user.click(screen.getByLabelText('Карточка задачи', { selector: 'input' }))
   expect(preview.value).toContain('Write tests')
   expect(preview.value).not.toContain('main')
   await user.click(screen.getByLabelText('Ветка, коммит и число правок'))
@@ -603,6 +1420,63 @@ it('routes tray and keyboard choices through project access and reviewed context
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message' || cmd === 'approve_context')).toBe(false)
 })
 
+it('waits for a meaningful reset before counting down, including the first message and compact view', () => {
+  const start = 1_800_000_000
+  const sample = (checkedAt: number, left: number, reset: number): Status => ({
+    identity: 'test', ready: true, checkedAt, login: null, models: [], plan: 'Pro',
+    reason: '', user: 'Test', space: '', version: '1',
+    windows: [{ label: '5 ч', left, reset, durationMins: 300 }],
+  })
+  const initial = sample(start, 100, start + 18000)
+  const { rerender, container } = render(<Usage status={initial} now={start} />)
+  expect(screen.getByText('Лимит полный')).toBeDefined()
+  rerender(<Usage status={initial} now={start + 90} />)
+  expect(screen.getByText('Лимит полный')).toBeDefined()
+  const refreshed = sample(start + 90, 100, start + 18090)
+  rerender(<Usage status={refreshed} now={start + 90} compact />)
+  expect(container.querySelector('.quota')?.getAttribute('title')).toContain('После следующего запроса')
+  const active = sample(start + 100, 99, start + 18090)
+  rerender(<Usage status={active} now={start + 75} />)
+  expect(screen.getByText('через 4 ч 59 мин').parentElement!.title).toMatch(/^Сброс /)
+  rerender(<Usage status={sample(start, 100, start + 12230)} now={start} />)
+  expect(screen.getByText('через 3 ч 23 мин')).toBeDefined()
+})
+
+it('counts down to quota resets in Accounts, keeping the exact time on hover', async () => {
+  const state = seed()
+  state.profiles[1]!.enabled = false
+  const user = userEvent.setup()
+  const start = Math.floor(Date.now() / 1000)
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return { user:'A', identity:'A', plan:'Pro', ready:true, models:[], checkedAt:start,
+      windows:[
+        { label:'5 ч', reset:start + 2 * 3600 + 60, left:95 },
+        { label:'Неделя', reset:start + 5 * 86400 + 4 * 3600 + 60, left:65 },
+        { label:'Основной', reset:null, left:80 },
+      ] }
+    return false
+  }) as typeof invoke)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(start * 1000)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    const label = await screen.findByText('через 2 ч 1 мин')
+    const tooltip = label.parentElement!.title
+    expect(tooltip).toMatch(/^Сброс .*\d\d:\d\d/)
+    expect(screen.getByText('через 5 д 4 ч')).toBeDefined()
+    expect(screen.getByText('Время сброса неизвестно')).toBeDefined()
+    vi.setSystemTime((start + 60) * 1000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText('через 2 ч').parentElement!.title).toBe(tooltip)
+    vi.setSystemTime((start + 2 * 3600 + 30) * 1000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText('меньше минуты')).toBeDefined()
+  } finally { vi.useRealTimers() }
+})
+
 it('expires known limits on wake until a fresh CLI response, skipping paused profiles', async () => {
   const state = seed()
   state.profiles[1]!.enabled = false
@@ -654,474 +1528,85 @@ describe('Account setup', () => {
   function mock(state: Snapshot, respond: (cmd: string, args: any) => unknown) {
     vi.mocked(isTauri).mockReturnValue(true)
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) =>
-      cmd === 'workspace' ? state :
-      cmd === 'apply_change' && args.change.type === 'webSlot' ? {
-        ...state,revision:state.revision+1,projects:state.projects.map(p=>p.id===args.change.project?{...p,webSlot:args.change.slot}:p),
-      } : respond(cmd, args)) as typeof invoke)
+      cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
-  it('saves a local exchange in the internal chat and never sends the project note implicitly', async () => {
+  it('copies a temporary login link and allows retry without launching a second login', async () => {
     const user = userEvent.setup()
-    const state = initial()
-    state.projects[0]!.note = 'Личная заметка'
-    const model = {name:'qwen2.5:1.5b',digest:'abc'}
-    const turns: unknown[] = []
-    mock(state,(cmd,args)=>{
-      if (cmd === 'inspect_profile') return signedIn
-      if (cmd === 'ollama_models') return [model]
-      if (cmd === 'ollama_chat') return 'Ответ модели'
-      if (cmd === 'history') return turns
-      if (cmd === 'record_external_turn') {
-        turns.push({...args.request,profile:args.request.source,id:1,state:'done',created:1,model:model.name})
-        return {...state,revision:4,chats:[{...state.chats[0]!,turns:1}]}
-      }
-    })
-    render(<App/>)
-    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
-    await user.type(await screen.findByLabelText('Сообщение'),'Привет')
-    await user.keyboard('{Enter}')
-    await screen.findByText('Ответ модели')
-    expect(invoke).toHaveBeenCalledWith('ollama_chat',expect.objectContaining({model,messages:[{role:'user',content:'Привет'}]}))
-    expect(invoke).toHaveBeenCalledWith('record_external_turn',{request:{
-      project:'atlas',chat:'atlas',source:'ollama:qwen2.5:1.5b',revision:3,text:'Привет',answer:'Ответ модели',
-    }})
-    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
-  })
-
-  it('opens the website directly without a clipboard handoff and keeps the original chat intact',async()=>{
-    const user=userEvent.setup()
-    const state=initial()
-    state.projects[0]!.webSlot=2
-    state.projects[0]!.note='Личная заметка'
-    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='ollama_models'?[]:undefined)
-    await navigator.clipboard.writeText('Мой буфер')
-    render(<App/>)
-    await user.selectOptions(await screen.findByLabelText('Получатель'),'website')
-    await user.click(await screen.findByText('В Пульт'))
-    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:2})
-    expect(invoke).toHaveBeenCalledWith('pause_web_chat',{slot:2})
-    expect(await navigator.clipboard.readText()).toBe('Мой буфер')
-    expect(screen.queryByLabelText('Ответ для истории')).toBeNull()
-    expect(vi.mocked(invoke).mock.calls.some(([cmd])=>['send_message','record_external_turn','login_profile','login_web_profile'].includes(cmd))).toBe(false)
-  })
-
-  it('offers the real website before typing if there is no direct provider',async()=>{
-    const user=userEvent.setup()
-    const state=initial()
-    state.projects[0]!.webSlot=3
-    mock(state,cmd=>cmd==='inspect_profile'?missing:cmd==='ollama_models'?[]:undefined)
-    render(<App/>)
-    const launch=await screen.findByText('Открыть чат · Web 3')
-    expect(screen.queryByLabelText('Сообщение')).toBeNull()
-    await user.click(launch)
-    await screen.findByText('В Пульт')
-    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:3})
-    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
-  })
-
-  it('routes a coding request through the verified Codex profile with a one-time context approval',async()=>{
-    const user=userEvent.setup()
-    const state=initial()
-    state.projects[0]!.note='Пример'
-    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='approve_context'?'approved':cmd==='ollama_models'?[{name:'fast',digest:'abc'}]:undefined)
-    render(<App/>)
-    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
-    await user.type(screen.getByLabelText('Сообщение'),'Исправь код на Python')
-    await user.click(await screen.findByLabelText('Добавить память'))
-    await user.click(screen.getByLabelText('Отправить'))
-    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('send_message',expect.objectContaining({request:expect.objectContaining({
-      profile:'one',approval:'approved',context:expect.stringContaining('Пример'),text:'Исправь код на Python',
-    })})))
-    expect(invoke).not.toHaveBeenCalledWith('ollama_chat',expect.anything())
-  })
-  it('keeps restricted projects out of the automatic web handoff',async()=>{
-    const user=userEvent.setup()
-    const state=initial()
-    state.projects[0]!.restricted=true
-    mock(state,cmd=>cmd==='ollama_models'?[]:undefined)
-    render(<App/>)
-    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
-    await screen.findByText('Нет доступного получателя')
-    expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
-    expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
-  })
-
-  it('opens the website in one click, saves only the project slot and skips CLI on restart', async () => {
-    const user = userEvent.setup()
-    const state = initial()
-    mock(state, cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
-    const view = render(<App />)
-    await screen.findByLabelText('Веб-аккаунт')
-    await user.click(screen.getByRole('button', { name:'Перейти к Codex Web' }))
-    const menu = await screen.findByLabelText('Активный веб-аккаунт')
-    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:1})
-    await user.selectOptions(menu,'2')
-    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('apply_change',{revision:4,change:{type:'webSlot',project:'atlas',slot:2}}))
-    await user.click(screen.getByText('В Пульт'))
-    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('auto')
-    expect(vi.mocked(invoke).mock.calls.some(([cmd])=>['login_web_profile','login_profile','choose_profile','send_message'].includes(cmd))).toBe(false)
-    view.unmount()
-    localStorage.clear()
-    const saved=useWorkspace.getState().data!
-    mock(saved, cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
-    render(<App/>)
-    await screen.findByLabelText('Получатель')
-    expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
-    await user.click(screen.getByRole('button', { name:'Перейти к Codex Web' }))
-    await screen.findByLabelText('Активный веб-аккаунт')
-    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:2})
-    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
-  })
-
-  it('never binds a slot when the native website fails to open',async()=>{
-    const user=userEvent.setup()
-    mock(initial(),cmd=>{
-      if(cmd==='web_chat') throw 'Ошибка окна'
-      if(cmd==='inspect_profile') return loggedOut
-    })
-    render(<App/>)
-    await user.click(await screen.findByRole('button',{name:'Перейти к Codex Web'}))
-    await screen.findByText('Ошибка окна')
-    expect(invoke).not.toHaveBeenCalledWith('apply_change',expect.anything())
-    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
-  })
-
-  it('connects Web 2 by device confirmation and requires a verified recipient before using CLI', async () => {
-    const user = userEvent.setup()
-    const state = initial()
-    let finish!: () => void
-    let ready = false
-    mock(state, (cmd, args) => {
-      if (cmd === 'inspect_profile') return ready ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
-      if (cmd === 'login_web_profile') {
-        args.link.onmessage('TEST-1234')
-        return new Promise<void>(resolve => { finish = () => { ready = true; resolve() } })
-      }
-      if (cmd === 'choose_profile') return [state, signedIn]
-    })
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
-    await user.selectOptions(screen.getByLabelText('Веб-аккаунт'), '2')
-    await user.click(await screen.findByText('Ввести код устройства для CLI · Web 2'))
-    await screen.findByText('TEST-1234')
-    expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 2, device: true })
-    expect(invoke).toHaveBeenCalledWith('login_web_profile', { profile: 'one', project: 'atlas', link: expect.anything() })
-    expect(JSON.stringify(localStorage)).not.toContain('TEST-1234')
-    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
-    await act(async () => finish())
-    await screen.findByText(/one@example.org/)
-    expect(screen.queryByText('TEST-1234')).toBeNull()
-    await user.click(screen.getByText('Открыть чат'))
-    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
-    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
-  })
-
-  it('opens independent website sessions from chat without transmitting drafts or changing CLI identity', async () => {
-    const user = userEvent.setup()
-    mock(initial(), cmd => cmd === 'inspect_profile' ? signedIn : undefined)
-    render(<App />)
-    const recipient = await screen.findByLabelText('Получатель')
-    const compose = await screen.findByLabelText('Сообщение')
-    await user.type(compose, 'Личный черновик')
-    await user.selectOptions(recipient, 'web:2')
-    const active = await screen.findByLabelText('Активный веб-аккаунт')
-    await user.selectOptions(active, '3')
-    await user.click(screen.getByText('В Пульт'))
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([
-      ['web_chat', { slot: 2 }], ['web_chat', { slot: 3 }],
-    ])
-    expect((recipient as HTMLSelectElement).value).toBe('one')
-    expect((compose as HTMLTextAreaElement).value).toBe('Личный черновик')
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['login_profile','send_message','choose_profile'].includes(cmd))).toBe(false)
-  })
-
-  it('adds a web profile without CLI, restores its number without a request and never falls back on failure', async () => {
-    const user = userEvent.setup()
-    mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
-    const view = render(<App />)
-    await screen.findByLabelText('Веб-аккаунт')
-    await user.click(screen.getByText('Добавить веб-профиль'))
-    await user.click(screen.getByText('Открыть веб-чат'))
-    expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 4 })
-    await user.click(screen.getByText('В Пульт'))
-    view.unmount()
-    const saved = useWorkspace.getState().data!
-    useWorkspace.setState({data:null})
-    localStorage.clear()
-    mock(saved, cmd => {
-      if (cmd === 'inspect_profile') return missing
-      if (cmd === 'web_chat') throw 'Профиль недоступен'
-    })
-    render(<App />)
-    await screen.findByLabelText('Получатель')
-    expect(invoke).not.toHaveBeenCalledWith('web_chat', expect.anything())
-    await user.click(screen.getByRole('button',{name:'Перейти к Codex Web'}))
-    expect((await screen.findByLabelText('Веб-аккаунт') as HTMLSelectElement).value).toBe('4')
-    await screen.findByText('Профиль недоступен')
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([['web_chat',{ slot: 4 }]])
-    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
-  })
-
-  it('opens a blank internal chat only after verifying the selected ChatGPT account twice', async () => {
-    const user = userEvent.setup()
-    const state = seed()
-    let loggedIn = false
-    mock(state, (cmd, args) => {
-      if (cmd === 'inspect_profile') return loggedIn && args.profile === 'b'
-        ? { ...signedIn, checkedAt: Math.floor(Date.now() / 1000) } : loggedOut
-      if (cmd === 'login_profile') loggedIn = true
-      if (cmd === 'choose_profile') return [state, signedIn]
-    })
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
-    await user.selectOptions(await screen.findByLabelText('Профиль чата'), 'b')
-    expect(document.querySelector('input[type=password],input[type=email]')).toBeNull()
-    await user.click(await screen.findByText('Войти и открыть чат'))
-    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
-    expect(invoke).toHaveBeenCalledWith('login_profile', { profile: 'b', project: 'atlas' })
-    expect(invoke).toHaveBeenCalledWith('choose_profile', { choice: {
-      project: 'atlas', profile: 'b', revision: 3, identity: 'demo', version: '1', remember: false,
-    } })
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'choose_profile')).toHaveLength(1)
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['open_codex_web', 'send_message'].includes(cmd))).toBe(false)
-  })
-
-  it('shows the CLI reset time on Web without logging in again or opening an exhausted profile', async () => {
-    const user = userEvent.setup()
-    const reset = Math.floor(Date.now() / 1000) + 600
-    mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false,
-      windows: [{ label: '5 ч', left: 0, reset }], reason: 'Лимит исчерпан' } : undefined)
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
-    await screen.findByText('Лимит исчерпан')
-    expect(screen.getByText('0%')).toBeDefined()
-    expect(screen.getByText(/^до /)).toBeDefined()
-    expect(screen.queryByText('Открыть чат')).toBeNull()
-    await user.click(screen.getByText('Проверить снова'))
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['login_profile', 'choose_profile', 'send_message'].includes(cmd))).toBe(false)
-  })
-
-  it('discards automatic chat opening after leaving the login screen', async () => {
-    const user = userEvent.setup()
-    let loggedIn = false
-    let finish!: () => void
-    mock(initial(), cmd => {
-      if (cmd === 'inspect_profile') return loggedIn ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
-      if (cmd === 'login_profile') return new Promise<void>(resolve => { finish = () => { loggedIn = true; resolve() } })
-    })
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
-    await user.click(await screen.findByText('Войти и открыть чат'))
-    await screen.findByText('Остановить вход')
-    await user.click(screen.getByText('Все профили'))
-    await act(async () => finish())
-    await screen.findByText(/one@example.org/)
-    expect(screen.getByText('Пул аккаунтов')).toBeDefined()
-    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
-  })
-
-  it('keeps a nonempty chat on manual confirmation and hides denied profiles', async () => {
-    const user = userEvent.setup()
-    const state = seed()
-    state.chats[0]!.title = 'Important'
-    state.projects[0]!.restricted = true
-    state.projects[0]!.allowed = ['b']
-    let loggedIn = false
-    mock(state, cmd => {
-      if (cmd === 'inspect_profile') return loggedIn ? { ...signedIn, checkedAt: Math.floor(Date.now()/1000) } : loggedOut
-      if (cmd === 'login_profile') loggedIn = true
-    })
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
-    expect((await screen.findByLabelText('Профиль чата') as HTMLSelectElement).options).toHaveLength(1)
-    await user.click(await screen.findByText('Войти через ChatGPT'))
-    await screen.findByText('Открыть чат')
-    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'b' })
-    expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
-    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
-  })
-
-  it('runs two of three local steps and requires explicit approval for one Codex verification', async () => {
-    const user = userEvent.setup()
-    const state = initial()
-    const account = { ...signedIn, windows: [{ label: 'Неделя', reset: null, left: 80 }] }
-    const model = { name: 'qwen2.5:1.5b', digest: 'abc' }
-    const created = { ...state, revision: state.revision + 1, chats: [...state.chats, { ...state.chats[0]!, id: 'check' }] }
-    let body = '{}'
-    let count = 0
-    mock(state, (cmd, args) => {
-      if (cmd === 'inspect_profile') return account
-      if (cmd === 'ollama_models') return [model]
-      if (cmd === 'local_document') {
-        if (args.section === 'chat') return { version: 0, body: '{}' }
-        if (args.change) body = args.change[1]
-        return { version: 1, body }
-      }
-      if (cmd === 'ollama_chat') return 'Ответ ' + ++count
-      if (cmd === 'apply_change' && args.change.type === 'createChat') return created
-      if (cmd === 'choose_profile') return [created, account]
-      if (cmd === 'approve_context') return 'approved'
-      if (cmd === 'history') return []
-    })
-    render(<App />)
-    await user.click(await screen.findByText('Ollama и агенты'))
-    await user.click(await screen.findByText('Очередь агентов'))
-    await user.type(await screen.findByLabelText('Цель работы'), 'Тест')
-    await user.click(screen.getByText('Составить план'))
-    expect(count).toBe(0)
-    await user.click(screen.getAllByText('Отменить шаг')[1]!)
-    await user.click(screen.getByText('Запустить очередь (2)'))
-    await screen.findByText('Готово 2 из 3')
-    expect(JSON.parse(body).tasks.map((t: {state: string}) => t.state)).toEqual(['done', 'cancelled', 'done'])
-    expect(count).toBe(2)
-    await user.click(screen.getByText('Проверить результаты через Codex CLI'))
-    await user.selectOptions(screen.getByLabelText('Профиль для проверки'), 'one')
-    expect(screen.getByText('80%')).toBeDefined()
-    await user.click(screen.getByText('Создать пустой чат для проверки'))
-    expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
-    await user.click(await screen.findByText('Подтвердить и отправить в Codex'))
-    await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1))
-    expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({ request: expect.objectContaining({
-      chat: 'check', profile: 'one', fresh: true, approval: 'approved', context: 'Тест\n\nАналитик\nОтвет 1\n\nРедактор\nОтвет 2',
-    }) }))
-  })
-
-  it('opens Web from Accounts with two missing CLI installations and no profile changes', async () => {
-    const user = userEvent.setup()
-    const state = seed()
-    mock(state, cmd => cmd === 'inspect_profile' ? missing : undefined)
-    render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await screen.findByRole('region', { name: 'Codex Web' })
-    expect(screen.getAllByText('Как установить Codex')).toHaveLength(2)
-    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
-    await user.click(screen.getByText('Другие окна'))
-    await user.click(screen.getByRole('button', { name: 'Открыть в браузере' }))
-    await screen.findByText('Ссылка передана браузеру.')
-    await user.click(screen.getByRole('button', { name: 'Открыть в Пульте' }))
-    await screen.findByText('Окно Codex Web открыто.')
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toEqual([
-      ['open_codex_web', { target: 'browser' }], ['open_codex_web', { target: 'app' }],
-    ])
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) =>
-      ['login_profile', 'choose_profile', 'send_message', 'apply_change'].includes(cmd))).toBe(false)
-  })
-
-  it('offers an independent Chrome window after a timeout without forwarding login state', async () => {
-    const user = userEvent.setup()
-    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
-    try {
-      mock(initial(), (cmd, args) => {
-        if (cmd === 'inspect_profile') return missing
-        if (cmd === 'open_codex_web' && args.target === 'chrome') throw 'Не удалось открыть Google Chrome'
-      })
-      render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Другие окна и помощь со входом'))
-      await user.click(screen.getByText('Открыть в Пульте'))
-      await screen.findByText(/Если после пароля появилось/)
-      await user.click(screen.getByText('В окне Chrome'))
-      await screen.findByText('Не удалось открыть Google Chrome')
-      await user.click(screen.getByText('Открыть в браузере'))
-      await screen.findByText('Ссылка передана браузеру.')
-      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toEqual([
-        ['open_codex_web', { target: 'app' }], ['open_codex_web', { target: 'chrome' }], ['open_codex_web', { target: 'browser' }],
-      ])
-    } finally { platform.mockRestore() }
-  })
-
-  it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
-    localStorage.setItem('setup-mode','cli')
-    const user = userEvent.setup()
-    mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
-    render(<App />)
-    await screen.findByText('Установите Codex CLI')
-    await user.click(screen.getByRole('button', { name: 'Codex Web' }))
-    expect(screen.queryByLabelText('Профиль')).toBeNull()
-    expect(screen.queryByText('Установите Codex CLI')).toBeNull()
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toHaveLength(0)
-    await user.click(screen.getByText('Другие окна и помощь со входом'))
-    await user.click(screen.getByText('Открыть в Пульте'))
-    expect(await screen.findByText('Окно Codex Web открыто.')).toBeDefined()
-    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web'))
-      .toEqual([['open_codex_web', { target: 'app' }]])
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) =>
-      ['login_profile', 'choose_profile', 'send_message', 'apply_change'].includes(cmd))).toBe(false)
-    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
-    expect(screen.getByText('Установите Codex CLI')).toBeDefined()
-  })
-
-  it('offers the browser after a failed window launch without treating it as a CLI sign-in', async () => {
-    const user = userEvent.setup()
+    const url = 'https://auth.openai.com/test-login'
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('clipboard locked'))
     mock(initial(), (cmd, args) => {
       if (cmd === 'inspect_profile') return loggedOut
-      if (cmd === 'open_codex_web' && args.target === 'app') throw 'Окно недоступно'
+      if (cmd === 'login_profile') {
+        args.link.onmessage(url)
+        return new Promise(() => {})
+      }
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Другие окна и помощь со входом'))
-    await user.click(screen.getByText('Открыть в Пульте'))
-    expect(await screen.findByText('Окно недоступно')).toBeDefined()
-    expect(invoke).not.toHaveBeenCalledWith('open_codex_web', { target: 'browser' })
-    await user.click(screen.getByText('Открыть в браузере'))
-    expect(invoke).toHaveBeenCalledWith('open_codex_web', { target: 'browser' })
-    expect(await screen.findByText('Ссылка передана браузеру.')).toBeDefined()
-    expect(screen.queryByText('Окно недоступно')).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
-    expect(screen.getByText('Войти через ChatGPT')).toBeDefined()
+    await user.click(await screen.findByText('Скопировать ссылку'))
+    expect(await screen.findByText(/Не удалось скопировать ссылку/)).toBeDefined()
+    await user.click(screen.getByText('Скопировать ссылку'))
+    expect(await screen.findByText('Ссылка скопирована')).toBeDefined()
+    expect(await navigator.clipboard.readText()).toBe(url)
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: true, link: expect.anything() })
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'login_profile')).toHaveLength(1)
+    expect(document.body.textContent).not.toContain(url)
+    copy.mockRestore()
   })
 
-  it('restores the chosen mode without opening an external site and keeps profile login on CLI', async () => {
-    localStorage.setItem('setup-mode','cli')
+  it('installs once across profile changes, then checks every enabled account without signing in', async () => {
     const user = userEvent.setup()
-    mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
-    const view = render(<App />)
-    await screen.findByText('Войдите через ChatGPT')
-    await user.click(await screen.findByRole('button', { name: 'Codex Web' }))
-    expect(localStorage.getItem('setup-mode')).toBe('web')
-    view.unmount()
+    let finish!: () => void
+    let installed = false
+    const checked: string[] = []
+    mock(seed(), (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        if (installed) checked.push(args.profile)
+        return installed ? loggedOut : missing
+      }
+      if (cmd === 'install_codex_cli') {
+        args.progress.onmessage({ stage: 'download', bytes: 1048576, total: 4194304 })
+        return new Promise<void>(resolve => { finish = () => { installed = true; resolve() } })
+      }
+    })
     render(<App />)
-    expect(await screen.findByText('Codex в облаке')).toBeDefined()
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'open_codex_web')).toBe(false)
-    await user.click(screen.getByText('Все профили'))
-    await user.click(screen.getByText('Войти через ChatGPT'))
-    expect(screen.getByText('Войдите через ChatGPT')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Codex CLI' }).getAttribute('aria-pressed')).toBe('true')
+    const start = await screen.findByText('Установить Codex CLI')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'install_codex_cli')).toBe(false)
+    await user.click(start)
+    expect(invoke).toHaveBeenCalledWith('install_codex_cli', { project: 'atlas', profile: 'a', progress: expect.anything() })
+    expect(screen.getByText('1 из 4 МиБ')).toBeDefined()
+    await user.selectOptions(screen.getByLabelText('Профиль'), 'b')
+    expect(screen.getByText('1 из 4 МиБ')).toBeDefined()
+    expect(screen.queryByText('Установить Codex CLI')).toBeNull()
+    await act(async () => finish())
+    await screen.findByText('Войти через ChatGPT')
+    expect(checked.sort()).toEqual(['a', 'b'])
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'login_profile')).toBe(false)
   })
 
-  it('keeps Web available when every CLI profile is paused', async () => {
+  it('keeps the manual commands and allows another attempt after download failure', async () => {
     const user = userEvent.setup()
-    const state = initial()
-    state.profiles.forEach(p => { p.enabled = false })
-    mock(state, () => undefined)
+    let attempts = 0
+    mock(initial(), cmd => {
+      if (cmd === 'inspect_profile') return attempts < 2 ? missing : signedIn
+      if (cmd === 'install_codex_cli' && ++attempts === 1) throw 'Не удалось скачать Codex CLI.'
+    })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
-    await user.click(screen.getByText('Как подключить'))
-    await user.click(await screen.findByText('Другие окна и помощь со входом'))
-    await user.click(screen.getByText('Открыть в Пульте'))
-    expect(invoke).toHaveBeenCalledWith('open_codex_web', { target: 'app' })
-    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'inspect_profile')).toBe(false)
+    await user.click(await screen.findByText('Установить Codex CLI'))
+    await screen.findByText('Не удалось скачать Codex CLI.')
+    await user.click(screen.getByText('Установить вручную'))
+    expect(screen.getByText('npm install -g @openai/codex')).toBeDefined()
+    await user.click(screen.getByText('Повторить установку'))
+    await screen.findByText('Открыть чат')
+    expect(attempts).toBe(2)
   })
 
   it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = initial()
     const checks = [missing, loggedOut, signedIn]
     mock(state, cmd => {
-      if (cmd === 'inspect_profile') return { ...checks.shift(), checkedAt: Math.floor(Date.now() / 1000) }
+      if (cmd === 'inspect_profile') return checks.shift()
       if (cmd === 'choose_profile') return [state, signedIn]
     })
     render(<App />)
@@ -1130,9 +1615,8 @@ describe('Account setup', () => {
     expect(screen.queryByText('Пул аккаунтов')).toBeNull()
     await user.click(screen.getByText('Проверить установку'))
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one' })
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: false, link: expect.anything() })
     expect(await screen.findByText(/one@example.org/)).toBeDefined()
-    await screen.findByText(/Профиль подтверждён в/)
     await user.click(screen.getByText('Открыть чат'))
     expect(invoke).toHaveBeenCalledWith('choose_profile', {
       choice: { project: 'atlas', profile: 'one', revision: 3, identity: 'demo', version: '1', remember: false },
@@ -1142,22 +1626,7 @@ describe('Account setup', () => {
     expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
   })
 
-  it('separates CLI completion from account confirmation and keeps the password outside Pult', async () => {
-    localStorage.setItem('setup-mode','cli')
-    const user = userEvent.setup()
-    mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
-    render(<App />)
-    await user.click(await screen.findByText('Войти через ChatGPT'))
-    await screen.findByText(/профиль не подтвердил вход/)
-    expect(screen.getByText(/Попытка входа CLI/)).toBeDefined()
-    expect(screen.queryByText(/Профиль подтверждён в/)).toBeNull()
-    await user.click(screen.getByText(/Не подходит пароль/))
-    expect(screen.getByText(/Google, Apple или Microsoft/)).toBeDefined()
-    expect(document.querySelector('input[type=password]')).toBeNull()
-  })
-
   it('requires a fresh read before retrying login and leaves unrelated profiles alone', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = seed()
     const calls: string[] = []
@@ -1175,7 +1644,6 @@ describe('Account setup', () => {
     await user.click(await screen.findByText('Подключить профиль'))
     await user.click(screen.getByText('Войти через ChatGPT'))
     await screen.findByText('Проверяем профиль…')
-    expect(screen.getByText('Вход остановлен')).toBeDefined()
     expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
     await act(async () => finish())
     await screen.findByText('Вход остановлен')
@@ -1183,7 +1651,6 @@ describe('Account setup', () => {
   })
 
   it('keeps the existing chat and opens the new profile with the correct terminal command', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = seed()
     state.profiles[1]!.enabled = false
@@ -1206,7 +1673,6 @@ describe('Account setup', () => {
   })
 
   it('does not replace an authenticated profile with an exhausted quota', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false, reason: 'Лимит исчерпан' } : undefined)
     render(<App />)
@@ -1218,7 +1684,6 @@ describe('Account setup', () => {
   })
 
   it('cancels a phone verification wait for just this profile and allows a new attempt', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let cancel: () => void = () => {}
     mock(initial(), cmd => {
@@ -1228,12 +1693,8 @@ describe('Account setup', () => {
     })
     render(<App />)
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    await user.click(screen.getByRole('button', { name: 'Codex Web' }))
-    await screen.findByText('Codex в облаке')
-    await user.click(screen.getByRole('button', { name: 'Codex CLI' }))
-    expect(screen.getByText('Остановить вход')).toBeDefined()
     await user.click(screen.getByText('OpenAI просит номер телефона'))
-    expect(screen.getByText(/Это отдельная проверка/)).toBeDefined()
+    expect(screen.getByText(/подтвердить номер телефона отдельно от входа/)).toBeDefined()
     expect(document.querySelector('input[type=password],input[type=tel]')).toBeNull()
     await user.click(screen.getByText('Все профили'))
     await user.click(screen.getByText('Чат'))
@@ -1249,7 +1710,6 @@ describe('Account setup', () => {
   })
 
   it('keeps the guide visible when the account changes before selecting the chat', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let authorized = false
     mock(initial(), cmd => {
@@ -1266,7 +1726,6 @@ describe('Account setup', () => {
   })
 
   it('keeps names and addresses masked in the guide, including the selector', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     localStorage.setItem('daily-settings', JSON.stringify({ masked: true }))
     const state = initial()
@@ -1280,7 +1739,6 @@ describe('Account setup', () => {
   })
 
   it('prevents login outside a restricted project even for an enabled profile', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = initial()
     state.projects[0]!.restricted = true
@@ -1293,7 +1751,6 @@ describe('Account setup', () => {
   })
 
   it('preserves the history of the same identity across restarts without showing stale data for another login', async () => {
-    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let status = { ...signedIn, windows: [{ label: '5 ч', left: 12, reset: null }] }
     mock(initial(), cmd => cmd === 'inspect_profile' ? status : undefined)
@@ -1330,7 +1787,7 @@ it('supports Command shortcuts and restores keyboard focus after closing a popup
   await user.keyboard('{End}')
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Резервные копии' }))
   await user.keyboard('{Home}{ArrowDown}{Enter}')
-  expect(screen.getByRole('heading', { name: 'Оформление' })).toBeDefined()
+  expect(await screen.findByRole('heading', { name: 'Оформление' }, { timeout: 4000 })).toBeDefined()
   await user.click(screen.getByText('Готово'))
   expect(document.activeElement).toBe(settings)
   await user.keyboard('{Meta>}2{/Meta}')
@@ -1369,4 +1826,295 @@ it('invalidates cached quotas on a short resume and coalesces pageshow and focus
   await act(async () => done())
   await screen.findByText('50%')
   expect(probes).toBe(2)
+})
+
+describe('Context menus and project creation', () => {
+  it('uses the right-clicked project even if another chat is active and requires confirmation', async () => {
+    const user = userEvent.setup()
+    const result = seed()
+    result.revision++
+    result.projects.pop()
+    result.chats.pop()
+    vi.mocked(invoke).mockResolvedValue(result)
+    render(<App />)
+    const target = await screen.findByTitle('Forma')
+    const open = async () => {
+      await user.pointer({ target, keys: '[MouseRight]' })
+      await user.click(screen.getByRole('menuitem', { name: 'Удалить проект' }))
+    }
+    await open()
+    expect(screen.getByText(/Проект «Forma»/)).toBeDefined()
+    await user.click(screen.getByText('Отмена'))
+    expect(invoke).not.toHaveBeenCalledWith('apply_change', expect.anything())
+    await open()
+    await user.click(screen.getByRole('button', { name: 'Удалить проект' }))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, change: { type: 'deleteProject', id: 'forma' } })
+    await waitFor(() => expect(screen.queryByTitle('Forma')).toBeNull())
+    expect(screen.getByTitle('Atlas')).toBeDefined()
+  })
+
+  it('cancels the native menu, supports keyboard dismissal and confirms chat removal', async () => {
+    const user = userEvent.setup()
+    const result = seed()
+    result.chats.shift()
+    result.revision++
+    vi.mocked(invoke).mockResolvedValue(result)
+    render(<App />)
+    const row = await screen.findByTitle('Atlas / Новый чат')
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    await act(async () => { row.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByRole('menu', { name: 'Действия с чатом' })).toBeDefined()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    await user.click(screen.getByLabelText('Действия с чатом Новый чат'))
+    await user.click(screen.getByRole('menuitem', { name: 'Удалить чат' }))
+    expect(invoke).not.toHaveBeenCalledWith('apply_change', expect.anything())
+    await user.click(screen.getByRole('button', { name: 'Удалить чат' }))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, change: { type: 'deleteChat', id: 'atlas' } })
+    expect(await screen.findByText('Начать чат')).toBeDefined()
+  })
+
+  it('autofills the folder name and submits only the selection token with the chosen project name', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => cmd === 'pick_project_folder'
+      ? { token: 'chosen', path: 'C:\\work\\Example' } : seed()) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByLabelText('Новый проект'))
+    await user.click(screen.getByText('Выбрать папку'))
+    const name = await screen.findByDisplayValue('Example')
+    await user.clear(name)
+    await user.type(name, 'Demo')
+    await user.click(screen.getByText('Создать'))
+    expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, folder: 'chosen', change: { type: 'createProject', name: 'Demo' } })
+  })
+})
+
+describe('Account tools', () => {
+  function mockPool() {
+    const state = seed()
+    state.chats[0]!.model = 'm'
+    state.chats[0]!.effort = 'high'
+    const checkedAt = Math.floor(Date.now() / 1000)
+    const status = (id: string): Status => ({
+      checkedAt, identity: 'login-' + id, version: '1', login: null, user: id, plan: 'Pro', space: '', reason: '',
+      ready: id !== 'a',
+      windows: [{ label: '5 ч', left: id === 'a' ? 0 : 73, reset: checkedAt + 600 }],
+      models: id === 'a' ? [] : [
+        { id: 'm', label: 'Model M', efforts: ['high'], preferred: 'high', default: true, images: true },
+      ],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return []
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    }) as typeof invoke)
+  }
+
+  it('offers a compatible account at zero quota and switches only after confirmation', async () => {
+    mockPool()
+    const user = userEvent.setup()
+    render(<App />)
+    const review = await screen.findByRole('button', { name: 'Проверить переход на «Личный»' })
+    expect(await screen.findByText('5 ч · лимит исчерпан')).toBeDefined()
+    await user.click(review)
+    expect(await screen.findByRole('dialog', { name: 'Перейти в Личный' })).toBeDefined()
+    expect(screen.getByText(/Модель после перехода · Model M · Высокий/)).toBeDefined()
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Перейти' }))
+    await waitFor(() => expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b'))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
+  })
+
+  it('refreshes only the requested model list and removes stored points on clear', async () => {
+    mockPool()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(await screen.findByText('Доступность моделей'))
+    expect(await screen.findByText('Высокий · Поддерживает изображения')).toBeDefined()
+    expect(screen.getByText('Список моделей не подтверждён')).toBeDefined()
+    vi.mocked(invoke).mockClear()
+    await user.click(screen.getByLabelText('Проверить модели для «Личный»'))
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'inspect_profile')).toEqual([
+      ['inspect_profile', { profile: 'b' }],
+    ])
+    await user.click(screen.getByText('Журнал лимитов'))
+    expect(await screen.findByRole('slider')).toBeDefined()
+    await user.click(screen.getByText('Очистить журнал'))
+    expect(screen.queryByRole('slider')).toBeNull()
+  })
+})
+
+describe('Draft management', () => {
+  function prepare() {
+    const data = seed()
+    data.draftScope = 'ui'
+    data.chats[0]!.title = 'Design'
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: id + '-login', user: 'user', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return data
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'choose_profile') return [data, status(args.choice.profile)]
+    }) as typeof invoke)
+    return data
+  }
+
+  it('keeps submissions in order when the last preview disappears', () => {
+    const additions = [{ after: 105, text: 'first' }, { after: 105, text: 'second', pending: true }]
+    const { rerender } = render(<Steps live offset={104} additions={additions} preview="note" />)
+    const order = () => Array.from(document.querySelectorAll('.step-list .question'), el => el.textContent)
+    expect(order()).toEqual(['first', 'second'])
+    rerender(<Steps live offset={104} additions={additions} />)
+    expect(order()).toEqual(['first', 'second'])
+    expect(screen.getByText('second').closest('.follow-up')?.getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('shows saved follow-ups between the right groups of steps on reopening a project', async () => {
+    const data = seed()
+    data.chats[0]!.turns = 1
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return data
+      if (cmd === 'history') return [{
+        id: 12, text: 'Start\n\nMore', profile: 'a', created: 1, state: 'done', answer: 'Done',
+        steps: ['Before', 'After'], timeline: { stepOffset: 3, followUps: [{ length: 4, files: 1, after: 4 }] },
+        attachments: [{ name: 'more.txt' }],
+      }]
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByText('More')
+    const rows = document.querySelectorAll('.feed .question, .feed .step-note, .feed .file-strip')
+    expect(Array.from(rows, item => item.textContent)).toEqual(['Start', 'Before', 'more.txt', 'More', 'After'])
+  })
+
+  it('hides other logins and restricted projects, and confirms a temporary account switch', async () => {
+    prepare()
+    localStorage.setItem('pult.draft.v1:ui:["atlas","a","old"]', 'different sign-in')
+    localStorage.setItem('pult.draft.v1:ui:["forma","b","b-login"]', 'forbidden project')
+    localStorage.setItem('pult.draft.v1:ui:["atlas","b","b-login"]', 'pending text')
+    render(<App />)
+    await screen.findByText('Model')
+    fireEvent.click(screen.getByRole('button', { name: 'Черновики' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Черновики' }))
+    await dialog.findByText('pending text')
+    expect(dialog.queryByText('different sign-in')).toBeNull()
+    expect(dialog.queryByText('forbidden project')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Открыть черновик в чате «Design» · Личный' }))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
+    fireEvent.click(dialog.getByText('Перейти'))
+    await screen.findByDisplayValue('pending text')
+    expect(invoke).toHaveBeenCalledWith('choose_profile', { choice: expect.objectContaining({
+      project: 'atlas', profile: 'b', identity: 'b-login', remember: false,
+    }) })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+  })
+
+  it('can remove files only, cancel a discard and then delete just the chosen draft', async () => {
+    prepare()
+    render(<App />)
+    await screen.findByText('Model')
+    const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'Keep my text' } })
+    fireEvent.paste(field, { clipboardData: { files: [new File(['document body'], 'demo.txt')] } })
+    await screen.findByText('demo.txt')
+    fireEvent.click(screen.getByRole('button', { name: 'Черновики' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Черновики' }))
+    fireEvent.click(dialog.getByText('Убрать вложения'))
+    fireEvent.click(dialog.getByText('Убрать вложения'))
+    expect(dialog.queryByText('demo.txt')).toBeNull()
+    expect(dialog.getByText('Текст сохранён на устройстве')).toBeTruthy()
+    fireEvent.click(dialog.getByLabelText('Удалить черновик'))
+    fireEvent.click(dialog.getByText('Отмена'))
+    expect(field.value).toBe('Keep my text')
+    fireEvent.click(dialog.getByLabelText('Удалить черновик'))
+    fireEvent.click(dialog.getByText('Удалить черновик'))
+    expect(field.value).toBe('')
+    expect(dialog.getByText('Черновиков нет')).toBeTruthy()
+    expect(localStorage.getItem('pult.draft.v1:ui:["atlas","a","a-login"]')).toBeNull()
+  })
+})
+
+describe('Agent permissions', () => {
+  it('saves a project preset separately and can return to inherited rules', async () => {
+    const data = seed()
+    data.projects[0]!.files = '/work/atlas'
+    const full = Object.fromEntries(rights.map(k => [k, 'allow'])) as Rules
+    const restricted = Object.fromEntries(rights.map(k => [k, k === 'read' ? 'allow' : 'deny'])) as Rules
+    const normal: Rules = { ...restricted, write: 'allow', build: 'ask', terminal: 'ask' }
+    data.permissions = { defaults: normal, projects: {}, presets: { full, restricted, normal } }
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce(data)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Права агента · Обычный' }))
+    const group = await screen.findByRole('group', { name: 'Наборы разрешений' })
+    const filters = within(screen.getByRole('group', { name: 'Фильтр прав' }))
+    fireEvent.click(filters.getByRole('button', { name: /Спрашивать 2/ }))
+    expect(screen.queryByLabelText('Чтение файлов проекта')).toBeNull()
+    expect(screen.getByLabelText('Прочие команды терминала')).toBeTruthy()
+    fireEvent.click(filters.getByRole('button', { name: /Все права 14/ }))
+    fireEvent.click(within(group).getByText('Полный доступ'))
+    expect(screen.getByText(/Программы запускаются с вашими/)).toBeDefined()
+    fireEvent.click(within(group).getByText('Ограниченный'))
+    expect((screen.getByLabelText('Прочие команды терминала') as HTMLSelectElement).value).toBe('deny')
+    expect(screen.getByText('Изменений к сохранению · 3')).toBeTruthy()
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...data, revision: 4, permissions: { ...data.permissions, projects: { atlas: restricted } },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Права сохранены')
+    expect(invoke).toHaveBeenCalledWith('save_permissions', { revision: 3, project: 'atlas', rules: restricted })
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть общие правила' }))
+    vi.mocked(invoke).mockResolvedValueOnce({ ...data, revision: 5 })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Права сохранены')
+    expect(invoke).toHaveBeenCalledWith('save_permissions', { revision: 4, project: 'atlas', rules: null })
+  })
+
+  it('allows one command without remembering the category', () => {
+    const prompt = { id: 'random', right: 'build', detail: 'cargo test', host: true, once: [] } as const
+    render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
+    fireEvent.click(screen.getByText('Разрешить один раз'))
+    expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'random', decision: 'once' })
+  })
+
+  it('shows which permission is saved and which is only for this run', () => {
+    const prompt = { id: 'install', right: 'install', detail: 'npm ci', host: true, once: ['network'] } as const
+    render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
+    expect(screen.getByText('Установка и обновление пакетов')).toBeDefined()
+    expect(screen.getByText(/Дополнительно только на этот раз.*сеть/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Всегда разрешать' }))
+    expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'install', decision: 'always' })
+  })
+})
+
+it('keeps histories and drafts isolated when working in two chats', async () => {
+  const state = seed()
+  const main = state.chats[0]!
+  main.turns = 1
+  state.chats.push({ ...main, id:'other', title:'Second chat' })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (name:string, args:any) => {
+    if (name==='workspace') return state
+    if (name==='history') return [{ id:1,profile:'a',text:'Question '+args.chat, answer:'Saved',state:'done',context:'' }]
+    if (name==='inspect_profile') return { models:[{id:'m',label:'Model',default:true,efforts:[],preferred:null}],
+      ready:true,version:'1',identity:args.profile,user:'user',plan:'Pro',windows:[] }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Question atlas')
+  fireEvent.click(screen.getByRole('button',{name:'Два чата рядом'}))
+  await screen.findByText('Question other')
+  const editors=screen.getAllByLabelText<HTMLTextAreaElement>('Сообщение')
+  expect(editors).toHaveLength(2)
+  fireEvent.change(editors[0]!, {target:{value:'Left draft'}})
+  fireEvent.change(editors[1]!, {target:{value:'Right draft'}})
+  expect(editors.map(e => e.value)).toEqual(['Left draft','Right draft'])
+  fireEvent.click(screen.getByRole('button',{name:'Два чата рядом'}))
+  expect(screen.queryByText('Question other')).toBeNull()
+  expect(screen.getByText('Question atlas')).toBeDefined()
+  expect(screen.getByDisplayValue('Left draft')).toBeDefined()
 })

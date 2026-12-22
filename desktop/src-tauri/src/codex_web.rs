@@ -1,4 +1,4 @@
-//! Independent Codex website sessions, isolated from local chat commands.
+//! Independent website sessions, isolated from local chat commands.
 use crate::domain::{Failure, Result};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -7,13 +7,11 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
 
-pub const DEVICE: &str = "https://auth.openai.com/codex/device";
 const CLOUD: &str = "https://chatgpt.com/codex/cloud";
 pub const LABEL: &str = "codex-web";
 const WINDOW_FAILED: Failure =
-    Failure("Не удалось открыть окно Codex Web. Попробуйте открыть сайт в браузере.");
-const BROWSER_FAILED: Failure =
-    Failure("Не удалось запустить браузер. Откройте chatgpt.com/codex/cloud вручную.");
+    Failure("Не удалось открыть веб-чат. Попробуйте открыть сайт в браузере.");
+const BROWSER_FAILED: Failure = Failure("Не удалось запустить браузер.");
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,13 +22,65 @@ pub enum Target {
     Chrome,
 }
 
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    Codex,
+    ChatGPT,
+    Gemini,
+    DeepSeek,
+    Kimi,
+}
+
+impl Service {
+    fn url(self) -> &'static str {
+        match self {
+            Self::Codex => CLOUD,
+            Self::ChatGPT => "https://chatgpt.com/",
+            Self::Gemini => "https://gemini.google.com/app",
+            Self::DeepSeek => "https://chat.deepseek.com/",
+            Self::Kimi => "https://www.kimi.com/",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::ChatGPT => "chatgpt",
+            Self::Gemini => "gemini",
+            Self::DeepSeek => "deepseek",
+            Self::Kimi => "kimi",
+        }
+    }
+
+    fn allows(self, url: &Url) -> bool {
+        if matches!(self, Self::Codex | Self::ChatGPT) {
+            return allowed(url);
+        }
+        if !secure(url) {
+            return false;
+        }
+        match url.host_str() {
+            Some("accounts.google.com" | "challenges.cloudflare.com") => true,
+            Some("gemini.google.com" | "consent.google.com") => self == Self::Gemini,
+            Some("chat.deepseek.com" | "platform.deepseek.com") => self == Self::DeepSeek,
+            Some("www.kimi.com" | "kimi.com" | "auth.kimi.com") => self == Self::Kimi,
+            _ => false,
+        }
+    }
+}
+
 // Apply this check to top-level redirects as well as links. Never forward a
 // redirected URL (which may contain OAuth state) to the system browser.
-fn allowed(url: &Url) -> bool {
+fn secure(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none()
+}
+
+fn allowed(url: &Url) -> bool {
+    secure(url)
         && matches!(
             url.host_str(),
             Some(
@@ -70,7 +120,7 @@ fn show_web(app: &AppHandle) -> Result<()> {
     let navigation = app.clone();
     let popup = app.clone();
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .title("Codex Web · chatgpt.com · Пульт")
+        .title("Codex Web · chatgpt.com · Pult")
         .inner_size(1140.0, 780.0)
         .min_inner_size(640.0, 480.0)
         .resizable(true)
@@ -90,7 +140,7 @@ fn show_web(app: &AppHandle) -> Result<()> {
         .on_download(|_, _| false)
         .on_page_load(|window, page| {
             if let Some(host) = page.url().host_str().filter(|_| allowed(page.url())) {
-                let _ = window.set_title(&format!("Codex Web · {host} · Пульт"));
+                let _ = window.set_title(&format!("Codex Web · {host} · Pult"));
             }
         });
 
@@ -145,7 +195,7 @@ async fn start_browser_process(
     }
 }
 
-async fn show_browser() -> Result<()> {
+async fn show_browser(service: Service) -> Result<()> {
     use std::process::Stdio;
     use tokio::process::Command;
 
@@ -162,7 +212,7 @@ async fn show_browser() -> Result<()> {
     let mut command = Command::new("xdg-open");
 
     let launch = command
-        .arg(CLOUD)
+        .arg(service.url())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -170,15 +220,19 @@ async fn show_browser() -> Result<()> {
     match tokio::time::timeout(std::time::Duration::from_secs(12), launch).await {
         Ok(Ok(exit)) if exit.success() => Ok(()),
         Ok(_) => Err(BROWSER_FAILED),
-        Err(_) => Err(Failure("Браузер не подтвердил запуск. Проверьте его окно или откройте chatgpt.com/codex/cloud вручную.")),
+        Err(_) => Err(Failure("Браузер не подтвердил запуск. Проверьте его окно.")),
     }
 }
 
 #[tauri::command]
-pub async fn open_codex_web(app: AppHandle, target: Target) -> Result<()> {
+pub async fn open_codex_web(
+    app: AppHandle,
+    target: Target,
+    service: Option<Service>,
+) -> Result<()> {
     match target {
         Target::App => show_web(&app),
-        Target::Browser => show_browser().await,
+        Target::Browser => show_browser(service.unwrap_or(Service::Codex)).await,
         #[cfg(target_os = "macos")]
         Target::Chrome => {
             start_browser_process(chrome_command(), std::time::Duration::from_secs(2)).await
@@ -198,56 +252,104 @@ fn store_id(slot: u8) -> Result<[u8; 16]> {
 }
 
 const PANEL: &str = "codex-panel-";
-const BAR: f64 = 64.0;
-// Only the foreground site may set the title. A retained panel can navigate
-// while the user is working in the local chat.
+// Coordinates are fractions of the content area, not CSS pixels. This keeps
+// browser zoom and high-DPI screens independent of native logical units.
+#[derive(Deserialize, Clone, Copy)]
+pub struct Bounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Bounds {
+    fn measure(self, width: f64, height: f64) -> Result<tauri::Rect> {
+        if ![self.left, self.top, self.right, self.bottom]
+            .iter()
+            .all(|n| (0.0..=1.0).contains(n))
+        {
+            return Err(WINDOW_FAILED);
+        }
+        let x = (self.left * width).ceil();
+        let y = (self.top * height).ceil();
+        let w = (self.right * width).floor() - x;
+        let h = (self.bottom * height).floor() - y;
+        if y < 1.0 || w < 1.0 || h < 1.0 {
+            return Err(WINDOW_FAILED);
+        }
+        Ok(tauri::Rect {
+            position: tauri::LogicalPosition::new(x, y).into(),
+            size: tauri::LogicalSize::new(w, h).into(),
+        })
+    }
+
+    fn rect(self, window: &tauri::Window) -> Result<tauri::Rect> {
+        let scale = window.scale_factor().map_err(|_| WINDOW_FAILED)?;
+        let size = window
+            .inner_size()
+            .map_err(|_| WINDOW_FAILED)?
+            .to_logical::<f64>(scale);
+        self.measure(size.width, size.height)
+    }
+}
+
+// Preserve all pre-existing Codex profiles, also used by ChatGPT. Give
+// unrelated services separate cookie stores even for the same slot number.
+fn service_store(service: Service, slot: u8) -> Result<[u8; 16]> {
+    let mut bytes = store_id(slot)?;
+    bytes[14] = match service {
+        Service::Codex | Service::ChatGPT => b'0',
+        Service::Gemini => b'g',
+        Service::DeepSeek => b'd',
+        Service::Kimi => b'k',
+    };
+    Ok(bytes)
+}
+
+fn panel_label(service: Service, slot: u8) -> String {
+    format!("{PANEL}{}-{slot}", service.key())
+}
+
 static FOREGROUND: AtomicU8 = AtomicU8::new(0);
 
 #[tauri::command]
-pub async fn pause_web_chat(app: AppHandle, slot: u8) -> Result<()> {
-    store_id(slot)?;
-    let view = app
-        .get_webview(&format!("{PANEL}{slot}"))
-        .ok_or(WINDOW_FAILED)?;
-    view.hide().map_err(|_| WINDOW_FAILED)?;
-    FOREGROUND.store(0, Ordering::Release);
-    let _ = view.window().set_title("Пульт");
-    if let Some(main) = app.get_webview("main") {
-        let _ = main.set_focus();
-    }
-    Ok(())
-}
-
-fn panel_size(window: &tauri::Window) -> Result<tauri::LogicalSize<f64>> {
-    let scale = window.scale_factor().map_err(|_| WINDOW_FAILED)?;
-    let mut size = window
-        .inner_size()
-        .map_err(|_| WINDOW_FAILED)?
-        .to_logical::<f64>(scale);
-    size.height = (size.height - BAR).max(1.0);
-    Ok(size)
-}
-
-#[tauri::command]
-pub async fn resize_web_chat(app: AppHandle) -> Result<()> {
+pub async fn pause_web_chat(app: AppHandle) -> Result<()> {
     let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
-    let size = panel_size(&window)?;
     for view in window
         .webviews()
         .into_iter()
         .filter(|v| v.label().starts_with(PANEL))
     {
-        view.set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(0.0, BAR).into(),
-            size: size.into(),
-        })
-        .map_err(|_| WINDOW_FAILED)?;
+        if view.hide().is_err() {
+            view.close().map_err(|_| WINDOW_FAILED)?;
+        }
+    }
+    FOREGROUND.store(0, Ordering::Release);
+    let _ = window.set_title("Pult");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resize_web_chat(app: AppHandle, bounds: Bounds) -> Result<()> {
+    let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
+    let rect = bounds.rect(&window)?;
+    for view in window
+        .webviews()
+        .into_iter()
+        .filter(|v| v.label().starts_with(PANEL))
+    {
+        view.set_bounds(rect).map_err(|_| WINDOW_FAILED)?;
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<()> {
+pub async fn web_chat(
+    app: AppHandle,
+    slot: u8,
+    service: Service,
+    bounds: Option<Bounds>,
+) -> Result<()> {
     let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
     let previous: Vec<_> = window
         .webviews()
@@ -259,10 +361,11 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             view.close().map_err(|_| WINDOW_FAILED)?;
         }
         FOREGROUND.store(0, Ordering::Release);
-        let _ = window.set_title("Пульт");
+        let _ = window.set_title("Pult");
         return Ok(());
     }
-    let id = store_id(slot)?;
+    let id = service_store(service, slot)?;
+    let rect = bounds.ok_or(WINDOW_FAILED)?.rect(&window)?;
     #[cfg(target_os = "macos")]
     if slot > 1 {
         let supported = std::process::Command::new("/usr/bin/sw_vers")
@@ -278,29 +381,25 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             ));
         }
     }
-    // A CLI device challenge never reuses the retained conversation.
-    let label = if device == Some(true) {
-        format!("{PANEL}device-{slot}")
-    } else {
-        format!("{PANEL}{slot}")
-    };
+    let label = panel_label(service, slot);
     if let Some(view) = previous.iter().find(|v| v.label() == label) {
-        resize_web_chat(app.clone()).await?;
+        view.set_bounds(rect).map_err(|_| WINDOW_FAILED)?;
         view.show().map_err(|_| WINDOW_FAILED)?;
         FOREGROUND.store(slot, Ordering::Release);
-        let _ = view.set_focus();
         if let Ok(url) = view.url() {
-            if let Some(host) = url.host_str().filter(|_| allowed(&url)) {
-                let _ = window.set_title(&format!("Web {slot} · {host} · Пульт"));
+            if let Some(host) = url.host_str().filter(|_| service.allows(&url)) {
+                let _ = window.set_title(&format!("Web {slot} · {host} · Pult"));
             }
         }
         return Ok(());
     }
-    let url =
-        Url::parse(if device == Some(true) { DEVICE } else { CLOUD }).map_err(|_| WINDOW_FAILED)?;
+    for view in previous {
+        view.close().map_err(|_| WINDOW_FAILED)?;
+    }
+    let url = Url::parse(service.url()).map_err(|_| WINDOW_FAILED)?;
     let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
         .devtools(false)
-        .on_navigation(allowed)
+        .on_navigation(move |url| service.allows(url))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
@@ -308,10 +407,10 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             if FOREGROUND.load(Ordering::Acquire) != slot {
                 return;
             }
-            if let Some(host) = page.url().host_str().filter(|_| allowed(page.url())) {
+            if let Some(host) = page.url().host_str().filter(|_| service.allows(page.url())) {
                 let _ = view
                     .window()
-                    .set_title(&format!("Web {slot} · {host} · Пульт"));
+                    .set_title(&format!("Web {slot} · {host} · Pult"));
             }
         });
     #[cfg(any(target_os = "macos", windows))]
@@ -320,36 +419,85 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
     #[cfg(any(target_os = "linux", windows))]
     let view = {
         let dir = app.path().app_local_data_dir().map_err(|_| WINDOW_FAILED)?;
-        if slot > 1 {
-            view.data_directory(dir.join(format!("codex-web-{}", id[15] as char)))
+        if id[14] != b'0' {
+            view.data_directory(dir.join(format!("pult-{}-{slot}", service.key())))
+        } else if slot > 1 {
+            view.data_directory(dir.join(format!("codex-web-{slot}")))
         } else if cfg!(target_os = "linux") {
             view.data_directory(dir.join("codex-web"))
         } else {
             view
         }
     };
-    let next = window
-        .add_child(
-            view,
-            tauri::LogicalPosition::new(0.0, BAR),
-            panel_size(&window)?,
-        )
+    window
+        .add_child(view, rect.position, rect.size)
         .map_err(|_| WINDOW_FAILED)?;
-    for view in previous {
-        if view.close().is_err() {
-            let _ = next.close();
-            return Err(WINDOW_FAILED);
-        }
-    }
     FOREGROUND.store(slot, Ordering::Release);
-    let _ = window.set_title(&format!("Web {slot} · Пульт"));
-    let _ = next.set_focus();
+    let _ = window.set_title(&format!("Web {slot} · {} · Pult", service.key()));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_panel_stays_inside_measured_chat() {
+        let panel = Bounds {
+            left: 0.215,
+            top: 0.141,
+            right: 1.0,
+            bottom: 0.99,
+        };
+        let rect = panel.measure(1001.0, 803.0).unwrap();
+        assert_eq!(
+            rect.position,
+            tauri::Position::Logical(tauri::LogicalPosition::new(216.0, 114.0))
+        );
+        assert_eq!(
+            rect.size,
+            tauri::Size::Logical(tauri::LogicalSize::new(785.0, 680.0))
+        );
+        for bad in [-1.0, 0.0, 0.1, 1.1, f64::NAN] {
+            assert!(Bounds {
+                right: bad,
+                ..panel
+            }
+            .measure(1010.0, 800.0)
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn providers_accept_only_their_own_sites_and_have_distinct_stores() {
+        let mut stores = std::collections::HashSet::new();
+        for service in [
+            Service::Codex,
+            Service::Gemini,
+            Service::DeepSeek,
+            Service::Kimi,
+        ] {
+            assert!(service.allows(&Url::parse(service.url()).unwrap()));
+            for bad in [
+                "https://gemini.google.com.evil.test/",
+                "file:///tmp/test",
+                "http://chat.deepseek.com",
+                "https://user@www.kimi.com",
+                "https://www.kimi.com:8443",
+            ] {
+                assert!(!service.allows(&Url::parse(bad).unwrap()));
+            }
+            for slot in 1..=9 {
+                assert!(stores.insert(service_store(service, slot).unwrap()));
+            }
+        }
+        assert!(!Service::Gemini.allows(&Url::parse(Service::DeepSeek.url()).unwrap()));
+        assert!(serde_json::from_str::<Service>("\"chatgpt\"").is_ok());
+        assert_eq!(
+            service_store(Service::ChatGPT, 2).unwrap(),
+            store_id(2).unwrap()
+        );
+    }
 
     #[test]
     fn distinct_web_stores_keep_the_original_session() {

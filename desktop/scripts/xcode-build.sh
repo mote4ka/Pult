@@ -4,11 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v npm >/dev/null || ! node -e 'const [m,n]=process.versions.node.split(".").map(Number);process.exit(m>22||m===22&&n>=13?0:1)' 2>/dev/null; then
-  echo "error: Для сборки из исходников нужен Node.js 22.13+ с npm. Для установки готовой версии выберите Pult Update." >&2
+  echo "error: Для сборки из исходников нужен Node.js 22.13+ с npm. Проверьте версию через node --version." >&2
   exit 1
 fi
 if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
-  echo "error: Установите стабильный Rust через rustup или выберите Pult Update." >&2
+  echo "error: Установите стабильный Rust через rustup." >&2
   exit 1
 fi
 # Xcode injects its own output paths. Keep the usual Tauri bundle location.

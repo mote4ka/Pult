@@ -31,8 +31,9 @@ it('combines crossed thresholds, preserves flags on clearing history and detects
   expect(first.observe('a', sample(100, 4))).toHaveLength(1)
   first.clearHistory()
   const second = new QuotaJournal()
-  expect(second.observe('a', sample(101, 0))).toEqual([])
-  expect(second.history('a', 'fingerprint')).toEqual([])
+  expect(second.observe('a', sample(101, 0))).toEqual([{ kind: 'exhausted', text: '5 ч · лимит исчерпан' }])
+  expect(second.history('a', 'fingerprint')).toHaveLength(1)
+  second.clearHistory()
   const third = new QuotaJournal()
   expect(third.observe('a', sample(102, 95))).toEqual([{ kind: 'recovery', text: 'Лимит восстановлен · 5 ч (досрочно)' }])
   expect(third.observe('a', sample(103, 18))).toHaveLength(1)
@@ -117,4 +118,45 @@ it('ignores ambiguous or untrusted labels and disabled recoveries', () => {
   expect(journal.observe('a', sample(101, 75), { warning: true, critical: true, recovery: false })).toEqual([])
   expect(journal.observe('a', sample(102, 75))).toEqual([])
   expect(localStorage.getItem('pult.quota.v1')).not.toContain('private')
+})
+
+it('alerts once at zero, even after 5%, and honors muted depletion across restarts', () => {
+  const journal = new QuotaJournal()
+  expect(journal.observe('a', sample(100, 4))[0]?.kind).toBe('critical')
+  expect(journal.observe('a', sample(101, .25))).toEqual([])
+  expect(journal.observe('a', sample(102, 0)).map(e => e.kind)).toEqual(['exhausted'])
+  expect(new QuotaJournal().observe('a', sample(103, 0))).toEqual([])
+  journal.observe('a', sample(104, 60))
+  const muted = { warning: false, critical: false, exhausted: false, recovery: false }
+  expect(journal.observe('a', sample(105, 0), muted)).toEqual([])
+  expect(new QuotaJournal().observe('a', sample(106, 0))).toEqual([])
+  expect(journal.observe('b', sample(107, 0)).map(e => e.kind)).toEqual(['exhausted'])
+})
+
+it('stores only observed points, replaces same-second samples and clears charts with events', () => {
+  const first = new QuotaJournal()
+  first.observe('a', sample(100, 85))
+  first.observe('a', sample(100, 83))
+  first.observe('a', { ...sample(101, 90), windows: [{ label: 'Неделя', left: 90, reset: 300 }] })
+  first.observe('a', { ...sample(102, 18), stale: true })
+  first.observe('a', sample(103, 1, 103))
+  first.observe('a', sample(99, 2))
+  const restored = new QuotaJournal()
+  expect(restored.samples('a', 'fingerprint')).toEqual([
+    { checkedAt: 100, label: '5 ч', left: 83, reset: 200 },
+    { checkedAt: 101, label: 'Неделя', left: 90, reset: 300 },
+  ])
+  expect(restored.samples('a', 'other')).toEqual([])
+  expect(localStorage.getItem('pult.quota.v1')).not.toContain('private')
+  restored.clearHistory()
+  expect(new QuotaJournal().samples('a', 'fingerprint')).toEqual([])
+})
+
+it('expires samples after seven days and forgets the old identity even if the new login has no windows', () => {
+  const journal = new QuotaJournal()
+  journal.observe('a', sample(100, 2))
+  journal.observe('a', sample(605000, 99, null))
+  expect(journal.samples('a', 'fingerprint')).toHaveLength(1)
+  journal.observe('a', { ...sample(605001, 50), identity: 'other', windows: [] })
+  expect(new QuotaJournal().samples('a', 'fingerprint')).toEqual([])
 })

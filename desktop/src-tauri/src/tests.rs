@@ -23,6 +23,45 @@ fn legacy(store: &Store) -> Connection {
 }
 
 #[test]
+fn draft_scope_is_stable_and_separates_starter_chats() {
+    let (_first_dir, first) = fixture();
+    let (_other_dir, other) = fixture();
+    let snapshot = first.workspace().unwrap();
+    let scope = snapshot.draft_scope;
+    assert_eq!(scope, first.workspace().unwrap().draft_scope);
+    assert_ne!(scope, other.workspace().unwrap().draft_scope);
+    assert_eq!(scope.len(), 64);
+}
+
+#[test]
+fn each_chat_restores_only_its_last_bound_login_after_reopening() {
+    let (_dir, store) = fixture();
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "INSERT INTO profiles(id,name,provider,enabled) VALUES('plus','Plus','codex',1);
+         INSERT INTO profile_logins VALUES('codex','pro-login'),('plus','plus-login');
+         INSERT INTO chats(id,project) VALUES('other','first'),('empty','first'),('imported','first');
+         INSERT INTO turns(project,profile,identity,text,context,answer,state,error,created,chat) VALUES
+         ('first','codex','pro-login','1','','','done','',7,'first'),
+         ('first','plus','plus-login','2','','','done','',7,'first'),
+         ('first','codex','pro-login','3','','','stopped','',7,'other'),
+         ('first','plus','unbound','4','','','done','',7,'imported');",
+    )
+    .unwrap();
+    drop(db);
+    let snapshot = store.workspace().unwrap();
+    let chat = |id: &str| snapshot.chats.iter().find(|c| c.id == id).unwrap();
+    let recipient = chat("first").recipient.as_ref().unwrap();
+    assert_eq!(recipient.id, "plus");
+    assert_eq!(recipient.identity, "plus-login");
+    assert!(!chat("first").interrupted);
+    assert_eq!(chat("other").recipient.as_ref().unwrap().id, "codex");
+    assert!(chat("other").interrupted);
+    assert!(chat("empty").recipient.is_none());
+    assert!(chat("imported").recipient.is_none());
+}
+
+#[test]
 fn pin_respects_explicit_access_even_for_direct_commands() {
     let (_dir, s) = fixture();
     let extra = s
@@ -256,7 +295,7 @@ fn newer_schema_is_never_downgraded() {
     let (_dir, s) = fixture();
     Connection::open(&s.file)
         .unwrap()
-        .execute_batch("PRAGMA user_version=9")
+        .execute_batch("PRAGMA user_version=10")
         .unwrap();
     assert!(s.workspace().is_err());
 }
@@ -265,6 +304,7 @@ fn newer_schema_is_never_downgraded() {
 fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
     let (_dir, store) = fixture();
     let reuse = || ReuseChat {
+        group: None,
         project: "first".into(),
         id: "first".into(),
     };
@@ -272,6 +312,7 @@ fn blank_chat_reuses_latest_generation_and_never_resets_a_task() {
         .apply(
             0,
             CreateChat {
+                group: None,
                 project: "first".into(),
             },
         )
@@ -460,6 +501,19 @@ fn backup_restores_wal_messages_and_keeps_a_reversible_safety_copy() {
 }
 
 #[test]
+fn update_backup_keeps_the_workspace_idle_until_install_finishes() {
+    let (_dir, store) = fixture();
+    let active = store.activity(false).unwrap();
+    assert!(store.backup_for_update().is_err());
+    drop(active);
+    let installing = store.backup_for_update().unwrap();
+    assert!(store.activity(false).is_err());
+    assert_eq!(store.copies().unwrap().len(), 1);
+    drop(installing);
+    assert!(store.activity(false).is_ok());
+}
+
+#[test]
 fn backup_rejects_bad_ids_corruption_and_concurrent_clients() {
     let (dir, store) = fixture();
     let copy = store.backup().unwrap().remove(0);
@@ -503,39 +557,139 @@ fn restore_rolls_back_if_the_replacement_workspace_is_incomplete() {
 }
 
 #[test]
-fn web_preference_survives_reopen_and_restore_without_a_cli_login() {
+fn folders_belong_to_one_project_and_deleting_them_keeps_chats() {
     let (_dir, s) = fixture();
-    let choose = |slot| WebSlot {
-        project: "first".into(),
-        slot,
-    };
-    assert!(s.apply(0, choose(0)).is_err());
-    assert!(s.apply(0, choose(10)).is_err());
-    assert!(s
+    let project = s.workspace().unwrap().projects[0].id.clone();
+    let grouped = s
         .apply(
             0,
-            WebSlot {
-                project: "missing".into(),
-                slot: 1
+            NewGroup {
+                chat: None,
+                project: project.clone(),
+                name: "Геометрия".into(),
+            },
+        )
+        .unwrap();
+    assert!(s
+        .apply(
+            1,
+            NewGroup {
+                project: project.clone(),
+                chat: None,
+                name: "геометрия".into()
             }
         )
         .is_err());
-    let first = s.apply(0, choose(3)).unwrap();
-    assert_eq!(s.workspace().unwrap().projects[0].web_slot, Some(3));
+    let group = grouped.projects[0].groups[0].id.clone();
+    let created = s
+        .apply(
+            1,
+            CreateChat {
+                project: project.clone(),
+                group: Some(group.clone()),
+            },
+        )
+        .unwrap();
+    let chat = created
+        .chats
+        .iter()
+        .find(|c| c.group.as_ref() == Some(&group))
+        .unwrap()
+        .id
+        .clone();
+    let next = s
+        .apply(
+            2,
+            CreateProject {
+                name: "Другой".into(),
+            },
+        )
+        .unwrap();
+    let other = next
+        .chats
+        .iter()
+        .find(|c| c.project != project)
+        .unwrap()
+        .id
+        .clone();
+    assert!(s
+        .apply(
+            3,
+            MoveChat {
+                id: other,
+                group: Some(group.clone())
+            }
+        )
+        .is_err());
     let copy = s.backup().unwrap().remove(0);
-    let second = s.apply(first.revision, choose(2)).unwrap();
-    assert_eq!(second.projects[0].web_slot, Some(2));
-    s.restore(&copy.id, second.revision).unwrap();
-    let data = s.workspace().unwrap();
-    assert_eq!(data.projects[0].web_slot, Some(3));
-    assert_eq!(data.projects[0].pinned, None);
-    assert_eq!(data.profiles.len(), 1);
-    assert_eq!(
-        s.open()
+    let removed = s.apply(3, RemoveGroup { id: group.clone() }).unwrap();
+    assert!(removed
+        .chats
+        .iter()
+        .any(|c| c.id == chat && c.group.is_none()));
+    s.restore(&copy.id, removed.revision).unwrap();
+    assert!(s
+        .workspace()
+        .unwrap()
+        .chats
+        .iter()
+        .any(|c| c.id == chat && c.group.as_ref() == Some(&group)));
+}
+
+#[test]
+fn deletion_removes_owned_rows_and_preserves_other_chats_and_profiles() {
+    let (_dir, store) = fixture();
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "INSERT INTO profile_logins VALUES('codex','test');
+        INSERT INTO access VALUES('first','codex');
+        INSERT INTO context_blocks VALUES('first','codex');
+        INSERT INTO chat_folders VALUES('group','first','named');
+        INSERT INTO chats(id,project,title,archived) VALUES('keep','first','archived',1);
+        INSERT INTO chat_locations VALUES('first','group');
+        INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+          VALUES(1,'first','codex','test','hello','','saved','done','',1,'first'),
+                (2,'first','codex','test','other','','survives','done','',2,'keep');
+        INSERT INTO turn_details VALUES(1,2,3,'[]');
+        INSERT INTO archived_sessions VALUES('first','codex','test','old',1);
+        INSERT INTO chat_sessions VALUES('first','codex','test','mutable',1);
+        INSERT INTO operations VALUES('op',1);",
+    )
+    .unwrap();
+    assert!(store.apply(10, DeleteChat { id: "first".into() }).is_err());
+    let saved = store.apply(0, DeleteChat { id: "first".into() }).unwrap();
+    assert_eq!(saved.chats.len(), 1);
+    assert!(saved.chats[0].archived);
+    assert_eq!(store.history("keep").unwrap()[0].answer, "survives");
+    for table in [
+        "operations",
+        "turn_details",
+        "chat_sessions",
+        "archived_sessions",
+        "chat_locations",
+    ] {
+        assert!(!db
+            .prepare(&format!("SELECT 1 FROM {table}"))
             .unwrap()
-            .query_row("SELECT count(*) FROM profile_logins", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
+            .exists([])
+            .unwrap());
+    }
+    let fresh = store
+        .apply(1, DeleteProject { id: "first".into() })
+        .unwrap();
+    assert_eq!(fresh.projects.len(), 1);
+    assert_ne!(fresh.projects[0].id, "first");
+    assert_eq!(fresh.chats.len(), 1);
+    assert_eq!(fresh.chats[0].turns, 0);
+    assert_eq!(fresh.profiles.len(), 1);
+    assert!(db
+        .prepare("SELECT 1 FROM profile_logins")
+        .unwrap()
+        .exists([])
+        .unwrap());
+    assert!(!db
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .exists([])
+        .unwrap());
 }

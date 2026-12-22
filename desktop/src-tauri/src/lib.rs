@@ -1,11 +1,21 @@
+mod analytics;
+mod attachments;
+mod changes;
 mod chat;
 pub mod codex_web;
+mod companion;
 mod context;
+mod context_log;
 mod domain;
 mod external;
+mod files;
+mod language;
 mod local_data;
 mod ollama;
+mod permissions;
+mod project_tools;
 mod providers;
+mod reader;
 mod recovery;
 mod repository;
 mod storage;
@@ -14,6 +24,8 @@ mod tests;
 mod theme;
 mod transfer;
 mod tray;
+mod updates;
+mod workbench;
 
 use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
@@ -39,6 +51,15 @@ async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
 }
 
 #[tauri::command]
+async fn usage_report(
+    state: State<'_, Store>,
+    start: i64,
+    end: i64,
+) -> Result<Vec<analytics::UsageRow>> {
+    worker(state, move |db| db.usage_report(start, end)).await
+}
+
+#[tauri::command]
 async fn list_backups(state: State<'_, Store>) -> Result<Vec<recovery::CopyInfo>> {
     worker(state, |db| db.copies()).await
 }
@@ -54,7 +75,13 @@ async fn restore_workspace(state: State<'_, Store>, id: String, revision: i64) -
 }
 
 #[tauri::command]
-async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) -> Result<Snapshot> {
+async fn apply_change(
+    state: State<'_, Store>,
+    revision: i64,
+    change: Change,
+    folder: Option<String>,
+    pending: State<'_, std::sync::Arc<files::PendingFolder>>,
+) -> Result<Snapshot> {
     if matches!(
         change,
         Change::Pin {
@@ -64,7 +91,25 @@ async fn apply_change(state: State<'_, Store>, revision: i64, change: Change) ->
     ) {
         return Err(Failure("Сначала подтвердите вход в профиль."));
     }
-    worker(state, move |db| db.apply(revision, change)).await
+    let selected = pending.inner().clone();
+    worker(state, move |db| {
+        if let Some(token) = folder {
+            let Change::CreateProject { name } = change else {
+                return Err(Failure("Папку можно выбрать только для нового проекта."));
+            };
+            return selected.create(&db, revision, name, token);
+        }
+        let _idle = if matches!(
+            change,
+            Change::UnlinkFiles { .. } | Change::DeleteChat { .. } | Change::DeleteProject { .. }
+        ) {
+            Some(db.activity(true)?)
+        } else {
+            None
+        };
+        db.apply(revision, change)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -72,52 +117,110 @@ async fn history(state: State<'_, Store>, chat: String) -> Result<Vec<Turn>> {
     worker(state, move |db| db.history(&chat)).await
 }
 
-fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
-    let path = env::var_os(key).map(PathBuf::from).unwrap_or(default);
+fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> tauri::Result<PathBuf> {
+    // An isolated profile may have no platform data directory at all.
+    let path = match env::var_os(key) {
+        Some(path) => PathBuf::from(path),
+        None => default()?,
+    };
     if path.is_absolute() {
         Ok(path)
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "Data directory must be absolute",
-        ))
+        )
+        .into())
     }
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-update-watch")) {
+        updates::watch::run();
+        return;
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-agent")) {
+        chat::background::main();
+        return;
+    }
     let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
         workspace,
-        list_backups,
-        theme::export_theme,
-        backup_workspace,
-        restore_workspace,
-        codex_web::open_codex_web,
-        codex_web::web_chat,
-        codex_web::resize_web_chat,
-        codex_web::pause_web_chat,
         local_data::local_document,
         ollama::ollama_models,
         ollama::ollama_chat,
+        external::record_external_turn,
+        reader::read_public_page,
+        codex_web::open_codex_web,
+        codex_web::web_chat,
+        codex_web::pause_web_chat,
+        codex_web::resize_web_chat,
+        workbench::browse_project,
+        workbench::git_overview,
+        workbench::git_patch,
+        workbench::git_apply,
+        list_backups,
+        updates::startup_ready,
+        updates::check_update,
+        updates::install_update,
+        #[cfg(windows)]
+        updates::local::pick_local_update,
+        #[cfg(windows)]
+        updates::local::install_local_update,
+        theme::export_theme,
+        backup_workspace,
+        restore_workspace,
         tray::connect_tray,
+        language::configure_language,
         link_repository,
+        permissions::save_permissions,
+        permissions::answer_permission,
+        files::link_files,
+        files::pick_project_folder,
         repository_status,
         approve_context,
         apply_change,
         history,
+        usage_report,
+        attachments::preview_image,
+        changes::preview_change,
+        providers::local::list_codex_threads,
+        providers::local::read_codex_thread,
+        chat::send_codex_thread,
+        chat::steer::steer_turn,
         inspect_profile,
+        providers::installer::install_codex_cli,
         login_profile,
-        chat::login_web_profile,
         choose_profile,
+        chat::background::start_agent,
+        chat::background::attach_agent,
+        chat::queue::agent_capacity,
+        chat::queue::agent_tasks,
+        chat::queue::cancel_agent,
         send_message,
-        external::record_external_turn,
         cancel_turn
     ]);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.manage(updates::local::Selection::default());
+    builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<updates::Updates>().installing() {
+                    api.prevent_close();
+                }
+            }
+        })
+        .manage(std::sync::Arc::new(files::PendingFolder::default()))
         .manage(Runtime::default())
         .manage(Approvals::default())
         .setup(|app| {
-            let dir = data_dir("PULT_DESKTOP_DATA_DIR", app.path().app_local_data_dir()?)?;
-            let legacy = data_dir("PULT_DATA_DIR", app.path().local_data_dir()?.join("Pult"))?;
+            let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
+            let legacy = data_dir("PULT_DATA_DIR", || {
+                Ok(app.path().local_data_dir()?.join("Pult"))
+            })?;
             fs::create_dir_all(&dir)?;
             app.manage(Store {
                 file: dir.join("desktop.sqlite"),
@@ -130,15 +233,7 @@ pub fn run() {
             app.manage(tray::Tray::new(available));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(web) = window.get_webview_window(codex_web::LABEL) {
-                    let _ = web.destroy();
-                }
-            }
-        })
         .invoke_handler(move |invoke| {
-            // The website must never reach project, account, or chat commands.
             invoke.message.webview_ref().label() == "main" && commands(invoke)
         })
         .run(tauri::generate_context!())

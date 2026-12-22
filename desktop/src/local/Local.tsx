@@ -1,3 +1,5 @@
+import { Economy } from './Economy'
+import { LinkAttachment } from '../features/LinkAttachment'
 import { Agents } from './AgentQueue'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
@@ -61,8 +63,9 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
           {models.map(m => <option key={m.name}>{m.name}</option>)}
         </select>
       </label>
+      <LinkAttachment text={text} disabled={!!pending} append={edit} />
       <label>Сообщение для Ollama
-        <textarea value={text} onChange={e => edit(e.target.value)} maxLength={24000} disabled={!!pending}
+        <textarea value={text} onChange={e => edit(e.target.value)} maxLength={32000} disabled={!!pending}
           placeholder="Задайте вопрос или вставьте код" />
       </label>
       {model && <small>{reason} → <strong>{model.name}</strong> · Пар сообщений из истории — {(messages.length - 1) / 2}</small>}
@@ -112,8 +115,9 @@ export function Local({ project, review }: { project: string, review: (text: str
       <small>127.0.0.1:11434 · Моделей — {models.length}</small>
       <button className="plain" disabled={loading} onClick={() => void refresh()}><RefreshCw />Обновить модели</button>
     </div>
+    <Economy />
     {problem && <p className="warning" role="alert">{problem}</p>}
-    {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите модель, например <code>ollama pull qwen2.5:1.5b</code>.</p>}
+    {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите локальную модель по вашему выбору.</p>}
     <div className="local-row">
       <button aria-pressed={!agents} onClick={() => toggle(false)}>Локальный чат</button>
       <button aria-pressed={agents} onClick={() => toggle(true)}>Очередь агентов</button>

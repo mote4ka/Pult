@@ -1,3 +1,5 @@
+import { statusText, tr } from '../i18n'
+import type { FilePreview } from '../state/attachments'
 import { invoke } from '@tauri-apps/api/core'
 
 export type Provider = 'codex'
@@ -10,8 +12,11 @@ export interface Profile {
   eventKind: EventKind | null
   eventDate: string | null
 }
+export interface ChatFolder { id: string, name: string }
 export interface Project {
   webSlot?: number | null
+  groups?: ChatFolder[]
+  files?: string | null
   id: string
   name: string
   note: string
@@ -26,6 +31,9 @@ export interface Project {
 export interface Task { goal: string, decisions: string, next: string }
 export interface Revision { branch: string, head: string, changes: number, stamp: string }
 export interface Conversation {
+  recipient?: { id: string, identity: string } | null
+  interrupted?: boolean
+  group?: string | null
   task: Task
   id: string
   project: string
@@ -37,6 +45,8 @@ export interface Conversation {
   effort: string | null
 }
 export interface Snapshot {
+  permissions?: import('../state/agentPermissions').AgentPermissions
+  draftScope?: string
   chats: Conversation[]
   revision: number
   sourceAvailable: boolean
@@ -44,7 +54,23 @@ export interface Snapshot {
   profiles: Profile[]
   projects: Project[]
 }
+export interface ToolAction {
+  id: string
+  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan'
+  status: 'running' | 'done' | 'failed'
+  detail: string
+  durationMs?: number | null
+  exitCode?: number | null
+  change?: { id: string, added: number, removed: number, truncated: boolean }
+}
+export type Step = string | ToolAction
 export interface Turn {
+  timeline?: { stepOffset: number, followUps: { after: number, length: number, files: number }[] }
+  contextInfo?: import('../state/contextBudget').ContextInfo | null
+  elapsed?: number | null
+  tokens?: number | null
+  attachments?: FilePreview[]
+  steps?: Step[]
   cursor: string | null
   id: number
   profile: string
@@ -62,14 +88,19 @@ export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
   rows.find(t => t.profile === profile && t.state === 'done' && t.cursor === identity)?.id ?? 0
 
 export type Change =
-  | { type: 'webSlot', project: string, slot: number }
-  | { type: 'createChat', project: string }
-  | { type: 'reuseChat', id: string, project: string }
+  | { type: 'newGroup', project: string, name: string, chat?: string }
+  | { type: 'renameGroup', id: string, name: string }
+  | { type: 'removeGroup', id: string }
+  | { type: 'moveChat', id: string, group: string | null }
+  | { type: 'unlinkFiles', project: string }
+  | { type: 'createChat', project: string, group?: string }
+  | { type: 'reuseChat', id: string, project: string, group?: string }
   | { type: 'renameChat', id: string, name: string }
   | { type: 'pinChat', id: string, pinned: boolean }
   | { type: 'archiveChat', id: string, archived: boolean }
   | { type: 'setModel', id: string, model: string, effort: string | null }
-  | { type: 'createProject', name: string }
+  | { type: 'createProject', name: string, folder?: string }
+  | { type: 'deleteChat' | 'deleteProject', id: string }
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
   | { type: 'createProfile', name: string, provider: Provider }
   | { type: 'pool', profile: string, enabled: boolean }
@@ -83,8 +114,10 @@ export type Change =
 
 export const workspace = () => invoke<Snapshot>('workspace')
 export const update = (revision: number, change: Change) =>
-  invoke<Snapshot>('apply_change', { revision, change })
+  change.type === 'createProject' && change.folder
+    ? invoke<Snapshot>('apply_change', { revision, change: { type: change.type, name: change.name }, folder: change.folder })
+    : invoke<Snapshot>('apply_change', { revision, change })
 export const history = (chat: string) => invoke<Turn[]>('history', { chat })
 
 export const describe = (e: unknown) =>
-  typeof e === 'string' ? e : 'Не удалось открыть хранилище. Запустите приложение через Tauri.'
+  typeof e === 'string' ? statusText(e) : tr("Could not open storage. Start the app through Tauri.")

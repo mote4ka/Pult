@@ -1,6 +1,6 @@
 //! Run on a disposable Mac runner. No account, CLI, project DB or injected JS.
 use pult_desktop::codex_web::{
-    open_codex_web, pause_web_chat, resize_web_chat, web_chat, Target, LABEL,
+    open_codex_web, pause_web_chat, resize_web_chat, web_chat, Bounds, Service, Target, LABEL,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -30,7 +30,9 @@ fn main() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 for _ in 0..2 {
-                    if open_codex_web(handle.clone(), Target::App).await.is_err()
+                    if open_codex_web(handle.clone(), Target::App, None)
+                        .await
+                        .is_err()
                         || handle.webview_windows().len() != 1
                         || handle.get_webview_window(LABEL).is_none()
                     {
@@ -47,24 +49,38 @@ fn main() {
                 )
                 .build()
                 .unwrap();
+                let bounds = Bounds {
+                    left: 0.22,
+                    top: 0.14,
+                    right: 1.0,
+                    bottom: 1.0,
+                };
                 for slot in [1, 2, 1, 0] {
-                    if web_chat(handle.clone(), slot, None).await.is_err()
-                        || resize_web_chat(handle.clone()).await.is_err()
+                    if web_chat(handle.clone(), slot, Service::Codex, Some(bounds))
+                        .await
+                        .is_err()
+                        || resize_web_chat(handle.clone(), bounds).await.is_err()
                         || handle.get_window("main").unwrap().webviews().len()
                             != if slot == 0 { 1 } else { 2 }
                         || (slot != 0
-                            && handle.get_webview(&format!("codex-panel-{slot}")).is_none())
+                            && handle
+                                .get_webview(&format!("codex-panel-codex-{slot}"))
+                                .is_none())
                     {
                         eprintln!("Web chat switching failed for slot {slot}");
                         std::process::exit(1);
                     }
                     if slot == 1 {
-                        pause_web_chat(handle.clone(), slot).await.unwrap();
-                        assert!(handle.get_webview("codex-panel-1").is_some());
-                        web_chat(handle.clone(), slot, None).await.unwrap();
+                        pause_web_chat(handle.clone()).await.unwrap();
+                        assert!(handle.get_webview("codex-panel-codex-1").is_some());
+                        web_chat(handle.clone(), slot, Service::Codex, Some(bounds))
+                            .await
+                            .unwrap();
                         assert_eq!(handle.get_window("main").unwrap().webviews().len(), 2);
-                        assert!(web_chat(handle.clone(), 10, None).await.is_err());
-                        assert!(handle.get_webview("codex-panel-1").is_some());
+                        assert!(web_chat(handle.clone(), 10, Service::Codex, Some(bounds))
+                            .await
+                            .is_err());
+                        assert!(handle.get_webview("codex-panel-codex-1").is_some());
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 }
@@ -77,7 +93,7 @@ fn main() {
                     )
                     .is_file()
                 {
-                    if open_codex_web(handle.clone(), Target::Chrome)
+                    if open_codex_web(handle.clone(), Target::Chrome, None)
                         .await
                         .is_err()
                     {

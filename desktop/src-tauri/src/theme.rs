@@ -25,14 +25,21 @@ fn write_theme(path: &Path, json: &str) -> Result<()> {
 pub async fn export_theme(json: String) -> Result<bool> {
     if json.len() > 16384
         || !serde_json::from_str::<serde_json::Value>(&json)
-            .is_ok_and(|v| v["version"] == 1 && v["theme"].is_object())
+            .is_ok_and(|v| (v["version"] == 1 || v["version"] == 2) && v["theme"].is_object())
     {
         return Err(Failure("Не удалось прочитать тему."));
     }
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Сохранить тему Пульта")
+        .set_title(crate::language::label(
+            "Save Pult theme",
+            "Сохранить тему Pult",
+            "保存 Pult 主题",
+        ))
         .set_file_name("pult-theme.json")
-        .add_filter("Тема Пульта", &["json"])
+        .add_filter(
+            crate::language::label("Pult theme", "Тема Pult", "Pult 主题"),
+            &["json"],
+        )
         .save_file()
         .await
     else {

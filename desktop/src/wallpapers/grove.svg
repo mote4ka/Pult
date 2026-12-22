@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000">
+  <defs>
+    <linearGradient id="sky" x2=".28" y2="1">
+      <stop stop-color="#9699a6"/><stop offset=".54" stop-color="#646950"/><stop offset="1" stop-color="#252700"/>
+    </linearGradient>
+    <radialGradient id="sun"><stop stop-color="#d49610"/><stop offset="1" stop-color="#a28619" stop-opacity="0"/></radialGradient>
+    <radialGradient id="leaf"><stop stop-color="#8ec271"/><stop offset="1" stop-color="#235641" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sea"><stop stop-color="#159767"/><stop offset="1" stop-color="#3c635c" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#sky)"/>
+  <ellipse cx="1530" cy="120" rx="1040" ry="950" fill="url(#sea)"/>
+  <ellipse cx="230" cy="690" rx="800" ry="650" fill="url(#sun)"/>
+  <ellipse cx="1130" cy="870" rx="860" ry="640" fill="url(#leaf)"/>
+</svg>

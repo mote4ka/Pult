@@ -16,7 +16,7 @@ use uuid::Uuid;
 const BUSY: Failure = Failure("Дождитесь окончания запросов и входа во всех окнах.");
 const ACCESS: Failure =
     Failure("Не удалось открыть хранилище копий. Проверьте права и свободное место.");
-const INVALID: Failure = Failure("Копия повреждена или несовместима с этой версией Пульта.");
+const INVALID: Failure = Failure("Копия повреждена или несовместима с этой версией Pult.");
 const TABLES: &[&str] = &[
     "workspace",
     "profiles",
@@ -28,6 +28,11 @@ const TABLES: &[&str] = &[
     "profile_logins",
     "archived_sessions",
     "operations",
+    "chat_folders",
+    "chat_locations",
+    "turn_details",
+    "turn_attachments",
+    "turn_context_info",
     "local_documents",
     "web_slots",
 ];
@@ -72,7 +77,7 @@ fn verify(db: &Connection, schema: &str) -> Result<()> {
         r.get(0)
     })?;
     let version: i64 = db.query_row(&format!("PRAGMA {schema}.user_version"), [], |r| r.get(0))?;
-    if version != 5
+    if version != 9
         || check != "ok"
         || db
             .prepare(&format!("PRAGMA {schema}.foreign_key_check"))?
@@ -192,9 +197,14 @@ impl Store {
         result
     }
 
-    pub(crate) fn backup(&self) -> Result<Vec<CopyInfo>> {
-        let _idle = self.activity(true)?;
+    pub(crate) fn backup_for_update(&self) -> Result<File> {
+        let idle = self.activity(true)?;
         self.write_copy(&self.open()?)?;
+        Ok(idle)
+    }
+
+    pub(crate) fn backup(&self) -> Result<Vec<CopyInfo>> {
+        let _idle = self.backup_for_update()?;
         self.copies()
     }
 
@@ -216,7 +226,35 @@ impl Store {
         {
             return Err(BUSY);
         }
-        // Old v5 backups predate one or both local tables.
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 5 {
+            // Upgrade only the in-memory copy, leaving the original backup intact.
+            db.execute_batch(
+                &include_str!("../migrations/006_folders.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 6 {
+            db.execute_batch(
+                &include_str!("../migrations/007_attachments.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 7 {
+            db.execute_batch(
+                &include_str!("../migrations/008_context_info.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
+        if db.query_row("PRAGMA saved.user_version", [], |row| row.get::<_, i64>(0))? == 8 {
+            db.execute_batch(
+                &include_str!("../migrations/009_agent_permissions.sql")
+                    .replace("CREATE TABLE ", "CREATE TABLE saved.")
+                    .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
+            )?;
+        }
         db.execute_batch(&crate::storage::WEB_SLOTS.replacen("web_slots", "saved.web_slots", 1))?;
         db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
             "local_documents",
@@ -247,6 +285,10 @@ impl Store {
         )?)?;
         // A remote Codex session may contain messages newer than the snapshot.
         tx.execute("DELETE FROM main.chat_sessions", [])?;
+        // Never restore filesystem grants from a backup.
+        tx.execute("DELETE FROM main.agent_projects", [])?;
+        tx.execute("DELETE FROM main.agent_defaults", [])?;
+        tx.execute("DELETE FROM main.project_files", [])?;
         for table in TABLES.iter().rev() {
             tx.execute(&format!("DELETE FROM main.{table}"), [])?;
         }
@@ -267,4 +309,75 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+#[test]
+fn restores_v5_without_modifying_the_saved_copy() {
+    restore_previous_copy(5);
+}
+
+#[test]
+fn restores_v8_without_importing_old_folder_access() {
+    restore_previous_copy(8);
+}
+
+#[cfg(test)]
+fn restore_previous_copy(previous: i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    let db = store.open().unwrap();
+    db.execute_batch("DROP TABLE agent_projects; DROP TABLE agent_defaults;")
+        .unwrap();
+    if previous == 5 {
+        db.execute("INSERT INTO web_slots VALUES('first', 3)", [])
+            .unwrap();
+        db.execute_batch(
+            "DROP TABLE turn_context_info; DROP TABLE chat_locations; DROP TABLE chat_folders;
+             DROP TABLE turn_attachments; DROP TABLE project_files; DROP TABLE turn_details;",
+        )
+        .unwrap();
+    } else {
+        db.execute_batch("DROP TABLE web_slots; DROP TABLE local_documents;")
+            .unwrap();
+        db.execute(
+            "INSERT INTO project_files VALUES('first','previous','old')",
+            [],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "UPDATE projects SET name='From backup' WHERE id='first'",
+        [],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", previous).unwrap();
+    let old = dir.path().join("old.sqlite");
+    db.execute("VACUUM INTO ?1", [old.to_str().unwrap()])
+        .unwrap();
+    drop(db);
+    let id = format!("{}-{}", "a".repeat(32), checksum(&old).unwrap());
+    let saved = store.copies_dir().unwrap().join(format!("{id}.sqlite"));
+    fs::rename(old, &saved).unwrap();
+    store
+        .open()
+        .unwrap()
+        .execute("UPDATE projects SET name='Newer' WHERE id='first'", [])
+        .unwrap();
+    let original = store.workspace().unwrap();
+    store.restore(&id, original.revision).unwrap();
+    let restored = store.workspace().unwrap();
+    assert_eq!(restored.projects[0].name, "From backup");
+    assert_eq!(restored.projects[0].web_slot, (previous == 5).then_some(3));
+    assert!(restored.projects[0].files.is_none());
+    assert_eq!(restored.projects[0].id, original.projects[0].id);
+    assert_eq!(checksum(&saved).unwrap(), &id[33..]);
+    let version: i64 = store
+        .open()
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 9);
 }

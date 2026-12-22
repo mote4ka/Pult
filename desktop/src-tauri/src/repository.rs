@@ -22,7 +22,7 @@ pub struct Revision {
     stamp: String,
 }
 
-fn identity(root: &Path) -> Result<String> {
+pub(crate) fn identity(root: &Path) -> Result<String> {
     let path = root.canonicalize().map_err(|_| MOVED)?;
     let meta = path.metadata().map_err(|_| MOVED)?;
     #[cfg(unix)]
@@ -139,7 +139,11 @@ pub async fn link_repository(
     revision: i64,
 ) -> Result<Option<Snapshot>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title("Разрешить Пульту локальную проверку папки Git")
+        .set_title(crate::language::label(
+            "Allow Pult to check the Git folder locally",
+            "Разрешить Pult локальную проверку папки Git",
+            "允许 Pult 在本地检查 Git 文件夹",
+        ))
         .pick_folder()
         .await
     else {
@@ -193,6 +197,7 @@ mod tests {
             version: "1".into(),
             fresh: false,
             context: "approved".into(),
+            shared: vec![],
             revision: 1,
             stamp: Some(original.stamp.clone()),
         };

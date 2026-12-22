@@ -1,0 +1,164 @@
+import { invoke } from '@tauri-apps/api/core'
+import { Check, ChevronDown, ChevronRight, FileCode2, Folder, GitBranch, GitCommitHorizontal, RefreshCw, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { tr } from '../i18n'
+import { describe, type Project } from '../ipc/workspace'
+import { useAgents } from '../state/agents'
+import { useStreams } from '../state/streams'
+import './workbench.css'
+
+type GitView = { branch:string, head:string, stamp:string, files:string[], history:string, origin:boolean }
+type Mode = 'files' | 'changes' | 'history'
+
+function Tree({ project, path, selected, pick }: {
+  project:string, path:string, selected:string, pick:(value:string)=>void,
+}) {
+  const [list, setList] = useState<string[]>()
+  const [error, fail] = useState('')
+  const [open, expand] = useState<string[]>([])
+  useEffect(() => {
+    let alive = true
+    invoke<string>('browse_project', { project, path:path || '.', listing:true }).then(raw => {
+      if (alive) setList((JSON.parse(raw) as string[]).sort((a,b) => Number(b.endsWith('/'))-Number(a.endsWith('/')) || a.localeCompare(b)))
+    }).catch(e => { if (alive) fail(describe(e)) })
+    return () => { alive=false }
+  }, [project,path])
+  if (error) return <small className="warning">{error}</small>
+  if (!list) return <small>…</small>
+  return <div className="work-tree">
+    {list.map(entry => {
+      const dir = entry.endsWith('/')
+      const name = dir ? entry.slice(0,-1) : entry
+      const full = path ? path+'/'+name : name
+      const expanded = open.includes(full)
+      return <div key={full}>
+        <button title={full} className="plain" aria-expanded={dir ? expanded : undefined}
+          aria-current={selected===full} disabled={entry==='… (limit 300)'}
+          onClick={() => dir ? expand(expanded ? open.filter(p => p!==full) : [...open,full]) : pick(full)}>
+          {dir ? <>{expanded ? <ChevronDown /> : <ChevronRight />}<Folder /></> : <FileCode2 />}
+          <span>{name}</span>
+        </button>
+        {dir && expanded && <Tree {...{project,selected,pick}} path={full} />}
+      </div>
+    })}
+  </div>
+}
+
+export function CodeView({ text, diff }: { text:string, diff:boolean }) {
+  const [page, setPage] = useState(0)
+  const lines = text.split('\n')
+  const count = Math.ceil(lines.length/500)
+  return <>
+    {count>1 && <div className="work-pages">
+      <button disabled={!page} onClick={() => setPage(page-1)}>←</button>
+      {page+1} / {count}
+      <button disabled={page+1>=count} onClick={() => setPage(page+1)}>→</button>
+    </div>}
+    <pre className="work-code">{lines.slice(page*500,(page+1)*500).map((line,i) =>
+      <span className={!diff ? '' : line.startsWith('+') ? 'ins' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : ''} key={i}>
+        <i aria-hidden>{page*500+i+1}</i>{line}{'\n'}
+      </span>)}</pre>
+  </>
+}
+
+export function Workbench({ project, close }: {project:Project,close:()=>void}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [mode, change] = useState<Mode>('files')
+  const [rev, reload] = useState(0)
+  const [path, pick] = useState('')
+  const [text, show] = useState<string>()
+  const [git, loaded] = useState<GitView>()
+  const [chosen, select] = useState<string[]>([])
+  const [message, edit] = useState('')
+  const [error, fail] = useState('')
+  const [busy, lock] = useState(false)
+  const [result, report] = useState('')
+  const workers = useAgents(s => !!s.tasks.length)
+  const active = useStreams(s => Object.values(s.jobs).some(Boolean)) || workers
+  const id = project.id
+  function reset(next:Mode) {
+    pick('')
+    change(next)
+    loaded(undefined)
+    reload(n => n+1)
+    select([])
+    fail('')
+    report('')
+  }
+  useEffect(() => {
+    const d = ref.current!
+    d.showModal()
+    return () => d.close()
+  }, [])
+  useEffect(() => {
+    if (mode==='files') return
+    let alive = true
+    invoke<GitView>('git_overview',{ project:id }).then(g => {
+      if (alive) { loaded(g); if (mode==='changes') pick(g.files[0] ?? '') }
+    }).catch(e => { if (alive) fail(describe(e)) })
+    return () => { alive=false }
+  }, [mode,id,rev])
+  useEffect(() => {
+    show(undefined)
+    if (!path) return
+    let alive = true
+    fail('')
+    const data = mode==='files' ? invoke<string>('browse_project',{ project:id, path, listing:false })
+      : invoke<string>('git_patch',{project:id, path, stamp:git?.stamp})
+    data.then(t => { if (alive) show(t) }).catch(e => { if (alive) fail(describe(e)) })
+    return () => { alive=false }
+  }, [git,mode,path,id])
+  async function apply(push:boolean) {
+    if (!git || busy || active) return
+    lock(true)
+    fail('')
+    report('')
+    try {
+      const ok = await invoke<boolean>('git_apply',{ project:id, stamp:git.stamp, files:push ? [] : chosen, message:push ? '' : message.trim(), push })
+      if (ok) {
+        reset(mode)
+        if (!push) edit('')
+        report(push ? tr('Push completed') : tr('Commit created'))
+      }
+    } catch (e) { fail(describe(e)) }
+    finally { lock(false) }
+  }
+  return <dialog ref={ref} className="workbench" aria-label={tr('Workspace')} onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    <header>
+      <strong className="truncate">{project.name}</strong>
+      {(['files','changes','history'] as const).map(tab => <button key={tab} disabled={busy}
+        className="plain" aria-pressed={mode===tab} onClick={() => { if(mode!==tab) reset(tab) }}>
+        {tab==='files' ? tr('Files') : tab==='changes' ? tr('Changes') : tr('Commit history')}</button>)}
+      <button className="icon ml-auto" aria-label={tr('Refresh list')} disabled={busy} onClick={() => reset(mode)}><RefreshCw /></button>
+      <button className="icon" aria-label={tr('Close')} disabled={busy} onClick={close}><X /></button>
+    </header>
+    {git && <div className="work-branch"><GitBranch />{git.branch} · {git.head.slice(0,9)}
+      <button className="plain ml-auto" disabled={busy || active || !git.origin} onClick={() => void apply(true)}><Upload />{tr('Push to origin')}</button>
+    </div>}
+    {error && <p role="alert" className="warning">{error}</p>}
+    {result && <p role="status">{result}</p>}
+    {mode==='history' ? <div className="work-history">{git?.history.trim().split('\n').map(l =>
+      <p key={l}><GitCommitHorizontal /><code>{l.slice(0,9)}</code>{l.slice(41)}</p>)}</div> :
+      <div className="work-columns">
+        <nav>
+          {mode==='files' ? <Tree project={id} path="" selected={path} pick={pick} key={rev} /> :
+            git?.files.map(file => <div key={file} className="work-item">
+              <input aria-label={tr('Include {0}', file)} type="checkbox" disabled={busy} checked={chosen.includes(file)}
+                onChange={e => select(e.target.checked ? [...chosen,file] : chosen.filter(p => p!==file))} />
+              <button className="plain" aria-current={file===path} title={file} onClick={() => pick(file)}>{file}</button>
+            </div>)}
+        </nav>
+        <section>
+          {path && <small title={path} className="truncate">{path}</small>}
+          {text !== undefined ? text || mode==='files' ? <CodeView key={path} text={text} diff={mode==='changes'} /> : <p>{tr('No text differences')}</p> :
+            !error && <div className="empty">{path || (mode==='changes' && !git) ? '…' : mode==='files' ? tr('Select a file') : tr('No changes')}</div>}
+        </section>
+      </div>}
+    {mode==='changes' && git && <footer>
+      {active ? <small>{tr('Wait for active operations to finish.')}</small> : <small>{tr('Review each selected file. Git will include all its local changes.')}</small>}
+      <input value={message} maxLength={500} disabled={busy} placeholder={tr('Commit message')} aria-label={tr('Commit message')} onChange={e => edit(e.target.value)} />
+      <button className="primary" disabled={busy || active || !chosen.length || !message.trim()} onClick={() => void apply(false)}>
+        <Check />{tr('Commit')} ({chosen.length})</button>
+    </footer>}
+  </dialog>
+}
