@@ -102,7 +102,7 @@ pub struct Turn {
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    pub context_info: Option<crate::context_log::Info>,
+    pub context_info: Option<crate::context_log::SessionInfo>,
     pub id: i64,
     pub profile: String,
     pub text: String,

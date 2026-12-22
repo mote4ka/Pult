@@ -1,4 +1,6 @@
-export const MAX_SHARED_CHARS = 24_000
+// Keep in sync with context.rs. The smaller budget is always opt-in.
+export const MAX_SHARED_CHARS = 512_000
+export const COMPACT_CHARS = 24_000
 
 // Estimate the extra input added by Request::prompt in chat.rs. This is a
 // preview, never a quota or a substitute for the token usage reported by Codex.
@@ -29,6 +31,7 @@ export interface SharedSource {
 }
 
 export interface ContextInfo {
+  turns: number[]
   shared: SharedSource[]
   window: [number, number] | null
 }

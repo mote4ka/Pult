@@ -111,7 +111,8 @@ fn message(item: &Value) -> Option<Message> {
     if text.trim().is_empty() && images == 0 {
         return None;
     }
-    let cut = text.char_indices().nth(100_000);
+    // A single loaded message must not be cut below the handoff limit.
+    let cut = text.char_indices().nth(crate::context::MAX_SHARED_CHARS);
     if let Some((index, _)) = cut {
         text.truncate(index);
     }
@@ -356,6 +357,18 @@ mod tests {
         row["source"] = json!("cli");
         row["id"] = json!("../bad");
         assert!(thread(&row).is_none());
+    }
+
+    #[test]
+    fn long_local_messages_keep_their_text_up_to_the_handoff_limit() {
+        let text = "a".repeat(150_000);
+        let row = message(&json!({"type":"agentMessage","text":text})).unwrap();
+        assert_eq!(row.text, text);
+        assert!(!row.truncated);
+        let long = "文".repeat(crate::context::MAX_SHARED_CHARS + 1);
+        let row = message(&json!({"type":"agentMessage","text":long})).unwrap();
+        assert_eq!(row.text.chars().count(), crate::context::MAX_SHARED_CHARS);
+        assert!(row.truncated);
     }
 
     #[test]

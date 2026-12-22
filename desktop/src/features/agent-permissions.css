@@ -27,8 +27,16 @@ button.policy-choice.full[aria-pressed=true] { border-color: var(--warning); col
   border-top: 1px solid var(--edge); flex-wrap: wrap; justify-content: end; }
 .policy-actions small { flex: 1 1 190px; margin-right: auto; line-height: 1.35; }
 .policy-actions .warning { width: 100%; font-size: 13px; }
-.agent-badge { gap: 5px; font-size: 12px; color: var(--quiet); }
-.agent-badge.elevated, .thread-permission { color: var(--warning); }
+.policy-filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
+.policy-filters button.plain { font-size: 12px; padding: 5px 8px; gap: 6px; }
+.policy-filters button[aria-pressed=true] { color: var(--mint); background: var(--chosen); }
+.policy-filters span { font-variant-numeric: tabular-nums; }
+.policy-changes { width: 100%; max-height: 21vh; overflow-y: auto; font-size: 12px; }
+.policy-changes summary { color: var(--mint); cursor: pointer; }
+.policy-changes div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.policy-changes span:last-child { white-space: nowrap; color: var(--dim); }
+button.agent-badge { gap: 5px; padding: 6px; font-size: 12px; color: var(--quiet); }
+button.agent-badge.elevated, .thread-permission { color: var(--warning); }
 .thread-permission { margin-left: auto; flex: none; }
 .agent-policy .policy-saved { color: var(--mint); }
 .permission-card { padding: 12px; margin-bottom: 10px; background: var(--surface); border: 1px solid var(--edge);
@@ -42,7 +50,7 @@ button.policy-choice.full[aria-pressed=true] { border-color: var(--warning); col
 .permission-buttons { justify-content: end; flex-wrap: wrap; margin-top: 9px; }
 .permission-buttons button { padding: 7px 10px; font-size: 13px; }
 @media (max-width: 940px) {
-  .agent-badge { font-size: 0; gap: 0; }
+  button.agent-badge { font-size: 0; gap: 0; }
   .policy-choices { gap: 5px; }
   button.policy-choice { padding: 9px 6px; }
 }

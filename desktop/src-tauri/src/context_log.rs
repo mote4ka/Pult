@@ -63,9 +63,8 @@ impl Info {
     }
 
     pub fn record(&self, db: &Connection, turn: i64, session: &str) -> Result<()> {
-        if self.shared.is_empty() && self.window.is_none() {
-            return Ok(());
-        }
+        // Even without usage or shared text, the session hash identifies this
+        // exchange when selecting context for a later handoff.
         let json = serde_json::to_string(self)
             .map_err(|_| crate::domain::Failure("Не удалось сохранить данные контекста."))?;
         db.execute(
@@ -78,10 +77,17 @@ impl Info {
     }
 }
 
-pub fn active(db: &Connection, chat: &str) -> Result<HashMap<i64, Info>> {
+#[derive(Default, Serialize)]
+pub struct SessionInfo {
+    pub turns: Vec<i64>,
+    pub shared: Vec<Source>,
+    pub window: Option<(i64, i64)>,
+}
+
+pub fn active(db: &Connection, chat: &str) -> Result<HashMap<i64, SessionInfo>> {
     // Keep distinct logins under one profile separate. Only the matching
     // cursor receives the aggregate, and only its last turn supplies usage.
-    let mut result = HashMap::<i64, Info>::new();
+    let mut result = HashMap::<i64, SessionInfo>::new();
     let mut stmt = db.prepare(
         "SELECT t.id, i.info, i.session_hash, s.session, s.seen
          FROM turns t JOIN turn_context_info i ON i.turn=t.id
@@ -94,14 +100,13 @@ pub fn active(db: &Connection, chat: &str) -> Result<HashMap<i64, Info>> {
             continue;
         }
         let seen = row.get::<_, i64>(4)?;
-        let latest = row.get::<_, i64>(0)? == seen;
+        let turn = row.get::<_, i64>(0)?;
+        let active = result.entry(seen).or_default();
+        active.turns.push(turn);
         if let Ok(info) = serde_json::from_str::<Info>(&row.get::<_, String>(1)?) {
-            if latest || !info.shared.is_empty() {
-                let active = result.entry(seen).or_default();
-                active.shared.extend(info.shared);
-                if latest {
-                    active.window = info.window;
-                }
+            active.shared.extend(info.shared);
+            if turn == seen {
+                active.window = info.window;
             }
         }
     }
@@ -171,13 +176,21 @@ mod tests {
              UPDATE chat_sessions SET seen=3;",
         )
         .unwrap();
+        Info::default().record(&db, 3, "first").unwrap();
         let rows = active(&db, "chat").unwrap();
         assert!(!rows.contains_key(&2));
+        let mut turns = rows[&3].turns.clone();
+        turns.sort_unstable();
+        assert_eq!(turns, vec![2, 3]);
         assert_eq!(rows[&3].window, None);
         assert_eq!(rows[&3].shared[0].id, 1);
         db.execute("UPDATE chat_sessions SET session='second'", [])
             .unwrap();
         assert!(active(&db, "chat").unwrap().is_empty());
+        Info::default().record(&db, 3, "second").unwrap();
+        let rows = active(&db, "chat").unwrap();
+        assert_eq!(rows[&3].turns, vec![3]);
+        assert!(rows[&3].shared.is_empty());
         db.execute("UPDATE chat_sessions SET session='first',identity='B'", [])
             .unwrap();
         assert!(active(&db, "chat").unwrap().is_empty());

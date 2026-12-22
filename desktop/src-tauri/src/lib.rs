@@ -1,4 +1,5 @@
 mod attachments;
+mod changes;
 mod chat;
 mod context;
 mod context_log;
@@ -99,15 +100,20 @@ async fn history(state: State<'_, Store>, chat: String) -> Result<Vec<Turn>> {
     worker(state, move |db| db.history(&chat)).await
 }
 
-fn data_dir(key: &str, default: PathBuf) -> std::io::Result<PathBuf> {
-    let path = env::var_os(key).map(PathBuf::from).unwrap_or(default);
+fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> tauri::Result<PathBuf> {
+    // An isolated profile may have no platform data directory at all.
+    let path = match env::var_os(key) {
+        Some(path) => PathBuf::from(path),
+        None => default()?,
+    };
     if path.is_absolute() {
         Ok(path)
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "Data directory must be absolute",
-        ))
+        )
+        .into())
     }
 }
 
@@ -126,8 +132,10 @@ pub fn run() {
         .manage(Runtime::default())
         .manage(Approvals::default())
         .setup(|app| {
-            let dir = data_dir("PULT_DESKTOP_DATA_DIR", app.path().app_local_data_dir()?)?;
-            let legacy = data_dir("PULT_DATA_DIR", app.path().local_data_dir()?.join("Pult"))?;
+            let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
+            let legacy = data_dir("PULT_DATA_DIR", || {
+                Ok(app.path().local_data_dir()?.join("Pult"))
+            })?;
             fs::create_dir_all(&dir)?;
             app.manage(Store {
                 file: dir.join("desktop.sqlite"),
@@ -160,6 +168,7 @@ pub fn run() {
             apply_change,
             history,
             attachments::preview_image,
+            changes::preview_change,
             providers::local::list_codex_threads,
             providers::local::read_codex_thread,
             chat::send_codex_thread,

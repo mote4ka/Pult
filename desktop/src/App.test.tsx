@@ -6,7 +6,7 @@ import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
 import { PermissionCard } from './features/AgentPermissions'
 import { rights, type Rules } from './state/agentPermissions'
-import { Steps } from './features/Activity'
+import { FileChanges, Steps } from './features/Activity'
 import { Usage, type Status } from './features/Usage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
@@ -120,6 +120,10 @@ describe('Workspace', () => {
     fireEvent.change(target, { target: { value: 'b' } })
     fireEvent.click(screen.getByText('Создать чат и проверить текст'))
     const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+    expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
+    fireEvent.click(screen.getByText('Снять выбор'))
+    expect(preview.value).toBe('')
+    fireEvent.click(screen.getByText('Выбрать всё'))
     expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
     fireEvent.change(preview, { target: { value: 'Edited excerpt' } })
     fireEvent.click(screen.getByText('Перейти с контекстом'))
@@ -554,6 +558,62 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
 })
 
+it('passes the complete chat to a new recipient in one user-initiated request', async () => {
+  const state = seed()
+  state.chats[0]!.turns = 2
+  state.projects[0]!.note = 'Private notes'
+  const first = 'start ' + '文🙂'.repeat(10000) + ' end'
+  const expected = 'Вы: One\nОтвет: ' + first + '\n\nВы: Two\nОтвет: Done'
+  const status = (id: string) => ({
+    models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+    ready: true, version: '1', identity: id, user: id, space: '', plan: 'Pro', windows: [],
+  })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return status(args.profile)
+    if (cmd === 'history') return [
+      { id: 1, profile: 'a', text: 'One', answer: first, state: 'done', context: 'earlier private attachment' },
+      { id: 2, profile: 'a', text: 'Two', answer: 'Done', state: 'done', cursor: 'a' },
+    ]
+    if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Done')
+  fireEvent.change(screen.getByLabelText('Получатель'), { target: { value: 'b' } })
+  expect((await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toBe(expected)
+  fireEvent.click(screen.getByText('Перейти с контекстом'))
+  await screen.findByText('Переданный контекст')
+  const sends = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd.startsWith('send_'))
+  expect(sends()).toHaveLength(0)
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({
+    context: expected, shared: [1, 2].map(id => ({ id, shortened: false })),
+  }) })
+  fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Continue' } })
+  fireEvent.click(screen.getByLabelText('Отправить'))
+  await waitFor(() => expect(sends()).toHaveLength(1))
+  expect(sends()[0]![1]).toMatchObject({ request: { context: expected, text: 'Continue', profile: 'b', approval: 'grant' } })
+})
+
+it('only loads the requested file edit, renders code as text and handles expired previews', async () => {
+  vi.mocked(invoke).mockReset().mockResolvedValueOnce('@@ -1 +1 @@\n-old\n+<img src="test">\n').mockResolvedValueOnce(null)
+  const change = { id: 'one', added: 1, removed: 1, truncated: true }
+  const action = { id: 'step1', kind: 'write', status: 'done', detail: 'src/one.ts', change } as const
+  const { container } = render(<FileChanges steps={[action, { ...action, id: 'step2', detail: 'two.ts', change: { ...change, id: 'two' } },
+    { ...action, id: 'step3', status: 'failed' }]} />)
+  fireEvent.click(screen.getByText('Правки файлов · 2'))
+  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('src/one.ts'))
+  await screen.findByText('+<img src="test">')
+  expect(container.querySelector('img')).toBeNull()
+  expect(invoke).toHaveBeenCalledWith('preview_change', { id: 'one' })
+  expect(screen.getByText('Показано начало большой правки.')).toBeTruthy()
+  fireEvent.click(screen.getByText('two.ts'))
+  await screen.findByText(/Предпросмотр недоступен/)
+  expect(screen.queryByText('-old')).toBeNull()
+})
+
 it('shows only this login’s receipts and approves source IDs for unedited excerpts only', async () => {
   const state = seed()
   state.chats[0]!.turns = 4
@@ -580,20 +640,83 @@ it('shows only this login’s receipts and approves source IDs for unedited exce
   await screen.findByText('Передан фрагмент')
   expect(screen.queryByText('Передано полностью')).toBeNull()
   const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toBe('Вы: recent\nОтвет: ' + 'x'.repeat(25000))
+  expect(screen.getByText(/Текст может не поместиться/)).toBeTruthy()
+  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(screen.getByText('Память чата по аккаунтам'))
+  expect(screen.getByText('Фрагменты · 1')).toBeTruthy()
+  expect(screen.getByText('Не передано · 2')).toBeTruthy()
+  const toggle = screen.getByLabelText('Сократить на устройстве до 24 000 знаков')
+  fireEvent.click(toggle)
   expect(preview.value).toContain('[…]')
   expect(preview.value).not.toContain('initial')
   expect(preview.value.length).toBeLessThanOrEqual(24000)
-  const toggle = screen.getByLabelText('Сокращать ранние сообщения, чтобы уложиться в лимит')
-  fireEvent.click(toggle)
-  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(true)
-  fireEvent.click(toggle)
   fireEvent.click(screen.getByText('Применить'))
   fireEvent.click(await screen.findByText('Переданный контекст'))
   expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ shared: [{ id: 4, shortened: true }] }) })
+  fireEvent.change(screen.getByLabelText('Предпросмотр контекста'), { target: { value: 'x'.repeat(512001) } })
+  expect((screen.getByText('Применить') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText(/Сверх лимита · 1 зн/)).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Предпросмотр контекста'), { target: { value: 'edited' } })
   fireEvent.click(screen.getByText('Применить'))
   await screen.findByText('Переданный контекст')
   expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({ context: 'edited', shared: [] }) })
+})
+
+it('selects only context missing from the recipient session, including previously skipped exchanges', async () => {
+  const state = seed()
+  state.projects[0]!.note = 'Known note'
+  const rows = [
+    { id: 1, profile: 'b', text: 'full', answer: 'one', state: 'done' },
+    { id: 2, profile: 'b', text: 'excerpt', answer: 'two', state: 'done' },
+    { id: 3, profile: 'b', text: 'skipped', answer: 'three', state: 'done' },
+    { id: 4, profile: 'a', text: 'old login', answer: 'four', state: 'done', cursor: 'other',
+      contextInfo: { turns: [4], shared: [{ id: 3, shortened: false }], window: null } },
+    { id: 5, profile: 'a', text: 'earlier', answer: 'five', state: 'done', context: 'Known note\n\nMore text' },
+    { id: 6, profile: 'a', text: 'current', answer: 'six', state: 'done', cursor: 'a',
+      contextInfo: { turns: [5, 6], shared: [{ id: 1, shortened: false }, { id: 2, shortened: true }], window: null } },
+    { id: 7, profile: 'b', text: 'partial', answer: 'seven', state: 'stopped' },
+    { id: 8, profile: 'b', text: 'recent', answer: 'eight', state: 'done' },
+  ]
+  state.chats[0]!.turns = rows.length
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
+    }
+    if (cmd === 'history') return rows
+    if (cmd === 'approve_context') return 'grant'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('eight')
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  const all = screen.getByRole('button', { name: 'Выбрать всё' })
+  const fresh = screen.getByLabelText('Начать новую сессию')
+  expect(preview.value).toBe('Вы: recent\nОтвет: eight')
+  fireEvent.click(fresh)
+  fireEvent.click(screen.getByText('Снять выбор'))
+  fireEvent.click(all)
+  expect(preview.value).toContain('Known note')
+  for (const row of rows) expect(preview.value).toContain(row.text)
+
+  fireEvent.click(fresh)
+  fireEvent.click(screen.getByText('Передано полностью'))
+  expect(preview.value).toContain('Вы: full')
+  fireEvent.change(preview, { target: { value: 'manual edit' } })
+  fireEvent.click(all)
+  expect(preview.value).toBe([
+    'Вы: skipped\nОтвет: three', 'Вы: old login\nОтвет: four',
+    'Прерванный запрос: partial\nЧасть ответа: seven', 'Вы: recent\nОтвет: eight',
+  ].join('\n\n'))
+  expect(invoke).not.toHaveBeenCalledWith('approve_context', expect.anything())
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({
+    fresh: false, shared: [3, 4, 8].map(id => ({ id, shortened: false })),
+  }) })
 })
 
 it('restores scoped drafts and only proposes completed turns newer than the target cursor', async () => {
@@ -906,7 +1029,7 @@ it('reopens a verified local draft once and protects it during update and restor
     }
     if (cmd === 'list_codex_threads') return { data: [metadata] }
     if (cmd === 'read_codex_thread') return { metadata, head: 't1', data: [{ user: true, text: 'Native history' }] }
-    if (cmd === 'check_update') return { version: '0.21.0', blocked: null }
+    if (cmd === 'check_update') return { version: '0.23.0', blocked: null }
     if (cmd === 'list_backups') return [{ id: 'copy', created: 1710000000000, bytes: 1024 }]
   }) as typeof invoke)
   const first = render(<App />)
@@ -1096,8 +1219,15 @@ it('adds only selected context, binds it to the local Git state and excludes the
   render(<App />)
   await screen.findByText('Model')
   await user.click(screen.getByRole('button', { name: 'Контекст' }))
-  await user.click(await screen.findByLabelText('Карточка задачи', { selector: 'input' }))
   const preview = screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  await screen.findByLabelText('Ветка, коммит и число правок')
+  await user.click(screen.getByRole('button', { name: 'Выбрать всё' }))
+  expect(preview.value).toContain('Private project note')
+  expect(preview.value).toContain('Write tests')
+  expect(preview.value).toContain('abc123456')
+  await user.click(screen.getByText('Снять выбор'))
+  expect(preview.value).toBe('')
+  await user.click(screen.getByLabelText('Карточка задачи', { selector: 'input' }))
   expect(preview.value).toContain('Write tests')
   expect(preview.value).not.toContain('main')
   await user.click(screen.getByLabelText('Ветка, коммит и число правок'))
@@ -1833,13 +1963,18 @@ describe('Agent permissions', () => {
     data.permissions = { defaults: normal, projects: {}, presets: { full, restricted, normal } }
     vi.mocked(invoke).mockReset().mockResolvedValueOnce(data)
     render(<App />)
-    fireEvent.click(await screen.findByLabelText('Настройки'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Права агента' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Права агента · Обычный' }))
     const group = await screen.findByRole('group', { name: 'Наборы разрешений' })
+    const filters = within(screen.getByRole('group', { name: 'Фильтр прав' }))
+    fireEvent.click(filters.getByRole('button', { name: /Спрашивать 2/ }))
+    expect(screen.queryByLabelText('Чтение файлов проекта')).toBeNull()
+    expect(screen.getByLabelText('Прочие команды терминала')).toBeTruthy()
+    fireEvent.click(filters.getByRole('button', { name: /Все права 14/ }))
     fireEvent.click(within(group).getByText('Полный доступ'))
     expect(screen.getByText(/Программы запускаются с вашими/)).toBeDefined()
     fireEvent.click(within(group).getByText('Ограниченный'))
     expect((screen.getByLabelText('Прочие команды терминала') as HTMLSelectElement).value).toBe('deny')
+    expect(screen.getByText('Изменений к сохранению · 3')).toBeTruthy()
     vi.mocked(invoke).mockResolvedValueOnce({
       ...data, revision: 4, permissions: { ...data.permissions, projects: { atlas: restricted } },
     })

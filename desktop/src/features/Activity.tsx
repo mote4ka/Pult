@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { locale, stepText, tr } from '../i18n'
 import { useEffect, useState } from 'react'
 import { ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
@@ -69,6 +70,44 @@ export function Steps({ steps = [], live = false, additions, preview, offset = 0
   </details>
 }
 
+type Change = NonNullable<ToolAction['change']>
+
+function Patch({ change }: { change: Change }) {
+  const [text, setText] = useState<string | null>()
+  useEffect(() => {
+    let cancelled = false
+    void invoke<string | null>('preview_change', { id: change.id })
+      .then(result => { if (!cancelled) setText(result) })
+      .catch(() => { if (!cancelled) setText(null) })
+    return () => { cancelled = true }
+  }, [change.id])
+  if (text === undefined) return <small role="status">{tr('Loading changes…')}</small>
+  if (!text) return <small>{tr('Preview expired. Only line counts remain.')}</small>
+  return <>
+    <pre className="file-patch" dir="ltr" tabIndex={0}>{text.replace(/\n$/, '').split('\n').map((line, i) =>
+      <span key={i} data-op={line[0]}>{line}{'\n'}</span>)}</pre>
+    {change.truncated && <small className="warning">{tr('Showing the beginning of a large change.')}</small>}
+  </>
+}
+
+export function FileChanges({ steps = [] }: { steps?: Step[] }) {
+  const [opened, open] = useState<string>()
+  const edits = steps.flatMap(step => typeof step !== 'string' && step.status === 'done' && step.change
+    ? [{ file: step.detail, change: step.change }] : [])
+  if (!edits.length) return null
+  return <details className="work-steps file-changes">
+    <summary><ChevronRight />{tr('File edits · {0}', edits.length)}</summary>
+    {edits.map(({ file, change }) => <div key={change.id}>
+      <button type="button" className="plain" aria-expanded={opened === change.id}
+        onClick={() => open(opened === change.id ? undefined : change.id)}>
+        <FilePenLine /><span className="truncate" title={file}>{file}</span>
+        <span className="patch-add">+{change.added}</span><span className="patch-remove">−{change.removed}</span>
+      </button>
+      {opened === change.id && <Patch change={change} />}
+    </div>)}
+  </details>
+}
+
 export function Activity({ job }: { job: Running }) {
   const stages = [tr("Figuring it out"), tr("Thinking"), tr("Gathering thoughts"), tr("Checking details")]
   const [now, tick] = useState(Date.now)
@@ -87,6 +126,7 @@ export function Activity({ job }: { job: Running }) {
       <Files items={job.attachments} />
     </details> : null}
     <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
+    <FileChanges steps={job.steps} />
     <div className="work-line">
       <span className="waiting" aria-hidden="true"><i /><i /><i /></span>
       <span role="status">{label}</span>

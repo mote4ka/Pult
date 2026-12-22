@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.21.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.22.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -26,6 +26,8 @@ Since 0.11.0, open **Settings → Updates**. Pult checks GitHub at startup and e
 Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, quit Pult and copy the database folder. Keep your local data if you uninstall the app. [Recovery instructions](desktop/README.md#обновление-и-восстановление).
 
 ## Agent permissions
+
+Click the shield above the chat to filter project rules and review changes before saving. Expand **File edits** in a reply to inspect direct text edits made with Pult tools. Previews are available for the latest 64 edits until you quit.
 
 Open **Settings → Agent permissions** to choose Restricted, Normal or Full access. Set defaults or override them per linked folder. Normal asks for approval in chat before launching programs. Programs run with your system privileges and can access files outside the project. Only grant automatic execution to trusted projects and accounts.
 
@@ -73,14 +75,14 @@ Suppose you've discussed a range of names and want the second account to see onl
 
 1. In **Accounts**, select **Add profile**. Name it, then choose **Continue → Sign in with ChatGPT**. Check the account in the browser. Pult gives each additional profile a separate `CODEX_HOME` directory.
 2. Click **Open chat** in the setup wizard or select the recipient above the conversation. Pult suggests completed exchanges since that account's last reply in the current chat.
-3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. The attachment limit is 24,000 characters.
+3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. A new session defaults to the full text of all completed exchanges, up to 512,000 UTF-16 units.
 4. Choose **Switch with context**. The conversation shows the account change. Click **Shared context** to review or edit the attachment. It goes to the recipient with your next message.
 
 Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Pult shows a saved draft only in its original chat with the same profile and sign-in.
 
 To switch accounts in a local Codex chat, load the earlier messages you need and choose **Continue in Pult**. Pick a project and recipient. Review the text in a new chat before sending your next question. The original thread and its files stay in Codex.
 
-Pult shortens long selections locally. The preview shows estimated input tokens and counts of shortened and omitted exchanges. After a successful reply, Pult marks complete exchanges and excerpts shared with that session. Manual edits are left unmarked. When Codex reports the context window size, the meter shows how much the last model request used.
+Open **Session history by account** to check previous transfers. You can shorten a selection to 24,000 characters locally without a separate Codex request. The preview shows estimated input tokens and counts of shortened and omitted exchanges. After a successful reply, Pult marks complete exchanges and excerpts shared with that session. Manual edits are left unmarked. When Codex reports the context window size, the meter shows how much the last model request used.
 
 ## Project context
 

@@ -27,7 +27,7 @@ import type { Accounts } from './Usage'
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
-  transfer?: string, manageDrafts: () => void,
+  transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
 }
 
@@ -39,7 +39,7 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
@@ -246,7 +246,7 @@ export function Chat({ theme, glass, effect, manageDrafts, target, review, trans
           {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
-      {project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} />}
+      {project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
       {back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
@@ -345,7 +345,7 @@ export function Chat({ theme, glass, effect, manageDrafts, target, review, trans
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {target && targetStatus && !active && !loading && <Handoff chat={chat} recover={recover} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat} profiles={choices} accounts={accounts} recover={recover} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
       initialSources={target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}

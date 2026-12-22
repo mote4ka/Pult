@@ -18,6 +18,8 @@ pub struct Action {
     pub detail: String,
     pub duration_ms: Option<u64>,
     pub exit_code: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<crate::changes::Change>,
 }
 
 fn clip(text: &str) -> String {
@@ -37,6 +39,7 @@ impl Action {
             detail: detail.chars().take(2000).collect(),
             duration_ms: None,
             exit_code: None,
+            change: None,
         }
     }
 

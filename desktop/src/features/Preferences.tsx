@@ -66,14 +66,14 @@ function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean })
   </>
 }
 
-export function Preferences({ settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+export function Preferences({ initialSection, settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
   manageDrafts: () => void,
-  updates: Updates, signingIn: boolean,
+  initialSection: Section, updates: Updates, signingIn: boolean,
   themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, book: DraftBook,
 }) {
   const { selection, system } = useLanguage()
-  const [section, setSection] = useState<Section>("General")
+  const [section, setSection] = useState<Section>(initialSection)
   const [policyDirty, setPolicyDirty] = useState(false)
   const [working, setPending] = useState(false)
   const pending = working || !!updates.progress

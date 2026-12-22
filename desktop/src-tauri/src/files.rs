@@ -188,6 +188,7 @@ impl Store {
                         prompts: Default::default(),
                     },
                     seen: HashMap::new(),
+                    change: None,
                 })
             })
             .transpose()
@@ -199,6 +200,7 @@ pub struct FileArea {
     pub(crate) root: std::path::PathBuf,
     pub(crate) grant: Grant,
     seen: HashMap<String, String>,
+    pub(crate) change: Option<crate::changes::Change>,
 }
 
 pub(crate) fn allowed(name: &str) -> bool {
@@ -292,6 +294,7 @@ impl FileArea {
     }
 
     pub(crate) fn run(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
+        self.change = None;
         if tool == "project_list" {
             let dir = if path == "." {
                 self.dir.try_clone().map_err(|_| FILE)?
@@ -339,11 +342,14 @@ impl FileArea {
                 let info = dir.symlink_metadata(&name).map_err(|_| FILE)?;
                 if info.is_dir() {
                     dir.remove_dir(&name).map_err(|_| FILE)?;
-                } else if info.is_file()
-                    && self.seen.get(path) == Some(&digest(&Self::read(&dir, &name)?))
-                {
+                } else if info.is_file() {
+                    let before = Self::read(&dir, &name)?;
+                    if self.seen.get(path) != Some(&digest(&before)) {
+                        return Err(CHANGED);
+                    }
                     dir.remove_file(&name).map_err(|_| FILE)?;
                     self.seen.remove(path);
+                    self.change = crate::changes::Change::capture(&before, "");
                 } else {
                     return Err(CHANGED);
                 }
@@ -363,12 +369,14 @@ impl FileArea {
                 let mut file = dir
                     .open_with(&tmp, OpenOptions::new().create_new(true).write(true))
                     .map_err(|_| FILE)?;
+                let mut before = String::new();
                 let result: Result<()> = (|| {
                     file.write_all(content.as_bytes()).map_err(|_| FILE)?;
                     file.sync_all().map_err(|_| FILE)?;
                     drop(file);
                     if let Some(permissions) = exists {
-                        if self.seen.get(path) != Some(&digest(&Self::read(&dir, &name)?)) {
+                        before = Self::read(&dir, &name)?;
+                        if self.seen.get(path) != Some(&digest(&before)) {
                             return Err(CHANGED);
                         }
                         dir.set_permissions(&tmp, permissions).map_err(|_| FILE)?;
@@ -384,6 +392,7 @@ impl FileArea {
                 let _ = dir.remove_file(&tmp);
                 result?;
                 self.seen.insert(path.to_owned(), digest(content));
+                self.change = crate::changes::Change::capture(&before, content);
                 Ok(format!("Saved {path} ({} bytes)", content.len()))
             }
             _ => Err(FILE),
@@ -467,6 +476,7 @@ mod tests {
             assert!(area.run("project_write", name, &write).is_err());
         }
         area.run("project_write", "first.txt", &write).unwrap();
+        assert_eq!(area.change.as_ref().unwrap().added, 1);
         let mut next = db.file_area(&id).unwrap().unwrap();
         assert!(next.run("project_write", "first.txt", &write).is_err());
         assert_eq!(
@@ -475,15 +485,23 @@ mod tests {
         );
         std::fs::write(root.join("first.txt"), "edited").unwrap();
         assert!(next.run("project_write", "first.txt", &write).is_err());
+        assert!(next.change.is_none());
         assert_eq!(
             next.run("project_read", "first.txt", &Value::Null).unwrap(),
             "edited"
         );
         next.run("project_write", "first.txt", &write).unwrap();
+        let change = next.change.take().unwrap();
+        let patch = crate::changes::preview_change(change.id).unwrap();
+        assert!(patch.contains("-edited"));
+        assert!(patch.contains("+new"));
         assert_eq!(
             std::fs::read_to_string(root.join("first.txt")).unwrap(),
             "new"
         );
+        next.run("project_delete", "first.txt", &Value::Null)
+            .unwrap();
+        assert_eq!(next.change.as_ref().unwrap().removed, 1);
         let copy = db.backup().unwrap().remove(0);
         db.restore(&copy.id, 1).unwrap();
         assert!(db.file_area(&id).unwrap().is_none());

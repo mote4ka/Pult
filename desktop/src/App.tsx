@@ -96,7 +96,7 @@ function Workspace() {
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
-  const [preferences, showPreferences] = useState(false)
+  const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | null>(null)
   const [draftsOpen, showDrafts] = useState(false)
   const manageDrafts = () => showDrafts(true)
   const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number }>()
@@ -189,7 +189,7 @@ function Workspace() {
           e.code === 'Digit2' ? '.account-actions button' : '.compose > textarea:enabled, .route select:enabled'
         )?.focus())
       }
-      if (e.code === 'Comma') { e.preventDefault(); showPreferences(true) }
+      if (e.code === 'Comma') { e.preventDefault(); showPreferences('General') }
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
       if (e.code === 'KeyK') {
         e.preventDefault()
@@ -232,7 +232,7 @@ function Workspace() {
     showSearch(false)
     showPool(false)
     showDrafts(false)
-    showPreferences(false)
+    showPreferences(null)
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.compose textarea:enabled')?.focus())
     return true
   }
@@ -277,12 +277,12 @@ function Workspace() {
         requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.local-search input')?.focus())
       } },
       { text: tr("Accounts"), icon: Users, separate: true, run: () => setPool(true) },
-      { text: tr("Settings"), icon: Settings2, run: () => showPreferences(true) },
+      { text: tr("Settings"), icon: Settings2, run: () => showPreferences('General') },
     ])
   }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
-    {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -363,11 +363,11 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
+      </> : chat ? <Chat openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
         transfer={review?.chat === chat.id ? review.transfer : undefined} recover={review?.chat === chat.id ? review.recover : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
-    {preferences && <Preferences manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(false)} />}
+    {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}

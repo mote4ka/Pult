@@ -170,6 +170,12 @@ main.chat-page { display: flex; flex-direction: column; padding: 0; overflow: hi
 .handoff .checklist small, .route .return { color: var(--mint); }
 .handoff textarea { min-height: 94px; }
 .handoff small { font-size: 12px; }
+.session-history { margin: 8px 0; font-size: 12px; }
+.session-history summary { cursor: pointer; color: var(--mint); }
+.session-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 7px 0; border-bottom: 1px solid var(--edge); font-variant-numeric: tabular-nums; }
+.session-counts strong { width: 100%; }
+.session-counts[data-target=true] strong { color: var(--mint); }
+.session-history small { display: block; margin-top: 6px; color: var(--quiet); }
 .route small { font-size: 12px; }
 ::selection { color: var(--ink); background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
 button.primary:enabled:hover, button.send:enabled:hover { background: color-mix(in srgb, var(--accent), white 12%); }

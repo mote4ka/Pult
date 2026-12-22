@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRightLeft, X } from 'lucide-react'
-import { tr } from '../i18n'
+import { locale, tr } from '../i18n'
 import type { Snapshot } from '../ipc/workspace'
-import { localExchanges, MAX_SHARED_CHARS, planContext } from '../state/contextBudget'
+import { COMPACT_CHARS, localExchanges, MAX_SHARED_CHARS, planContext } from '../state/contextBudget'
 import { available, useWorkspace } from '../state/workspace'
 import { pair } from './Handoff'
 import type { Accounts } from './Usage'
@@ -46,7 +46,9 @@ function Destination({ transfer, loaded, hasOlder, disabled, close }: Props & { 
       account.identity !== accounts.codex?.identity && available(project, p) && !project.blocked.includes(p.id)
   }) : []
   const target = profiles.find(p => p.id === recipient)
-  const plan = useMemo(() => planContext(localExchanges(loaded), pair, MAX_SHARED_CHARS, true), [loaded])
+  const [shorten, setShorten] = useState(false)
+  const plan = useMemo(() => planContext(localExchanges(loaded), pair, COMPACT_CHARS, shorten), [loaded, shorten])
+  const over = plan.text.length - MAX_SHARED_CHARS
   useEffect(() => {
     const element = box.current!
     element.showModal()
@@ -59,6 +61,11 @@ function Destination({ transfer, loaded, hasOlder, disabled, close }: Props & { 
     </div>
     <p>{tr('Review the loaded text in a new Pult chat. The original stays in Codex. Nothing is sent until you send your next message.')}</p>
     {hasOlder && <p className="warning">{tr('Older messages are not loaded. To include them, close this window and load them first.')}</p>}
+    {(shorten || plan.text.length > COMPACT_CHARS) && <label className="check">
+      <input type="checkbox" checked={shorten} disabled={busy} onChange={event => setShorten(event.target.checked)} />
+      {tr('Shorten locally to 24,000 characters')}
+    </label>}
+    {over > 0 && <p className="warning" role="alert">{tr('Over the limit by {0} characters. Shorten the text or select fewer messages.', over.toLocaleString(locale))}</p>}
     {(plan.shortened > 0 || plan.omitted > 0) &&
       <small>{tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)}</small>}
     {loaded.some(row => row.truncated) && <small className="block">{tr('Long message shortened for preview')}</small>}
@@ -79,7 +86,7 @@ function Destination({ transfer, loaded, hasOlder, disabled, close }: Props & { 
     {!profiles.length && <p className="warning">{tr('No other signed-in account can receive context in this project.')}</p>}
     {error && <p role="alert" className="warning">{error}</p>}
     <div className="actions flex justify-end">
-      <button className="primary" disabled={disabled || busy || !target || !plan.text}
+      <button className="primary" disabled={disabled || busy || !target || !plan.text || over > 0}
         onClick={() => { if (target) void prepare(projectId, target.id, plan.text) }}>
         {tr('Create chat and review')}
       </button>

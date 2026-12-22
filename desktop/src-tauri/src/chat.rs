@@ -195,7 +195,7 @@ impl Request {
         crate::attachments::validate(&self.attachments)?;
         if (self.text.trim().is_empty() && self.attachments.is_empty())
             || self.text.encode_utf16().count() > 32000
-            || self.context.encode_utf16().count() > 24000
+            || self.context.encode_utf16().count() > crate::context::MAX_SHARED_CHARS
             || uuid::Uuid::parse_str(&self.operation).is_err()
             || self.identity.is_empty()
         {
@@ -818,6 +818,51 @@ mod tests {
         assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
     }
 
+    #[test]
+    fn large_handoff_survives_update_and_restore_without_resuming_a_stale_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("workspace.sqlite"),
+            source: dir.path().join("source"),
+        };
+        let mut r = request();
+        r.context = "history 🙂\n".repeat(10_000);
+        let tokens = Approvals::default();
+        let review = Review {
+            project: r.project.clone(),
+            chat: r.chat.clone(),
+            profile: r.profile.clone(),
+            identity: r.identity.clone(),
+            version: r.version.clone(),
+            fresh: false,
+            context: r.context.clone(),
+            shared: vec![],
+            revision: 0,
+            stamp: None,
+        };
+        r.approval = Some(tokens.issue(&db, review).unwrap());
+        r.authorize_context(&tokens).unwrap();
+        let id = db.begin(&r).unwrap();
+        db.finish(id, &Ok(("Answer".into(), "session".into())), "")
+            .unwrap();
+        drop(db.backup_for_update().unwrap());
+        let copy = db.copies().unwrap().remove(0);
+        let reopened = Store {
+            file: db.file.clone(),
+            source: db.source.clone(),
+        };
+        let first = reopened.history(&r.chat).unwrap().remove(0);
+        assert_eq!(first.context, r.context);
+        assert_eq!(first.context_info.unwrap().turns, vec![id]);
+        let revision = reopened.workspace().unwrap().revision;
+        reopened.restore(&copy.id, revision).unwrap();
+        let restored = reopened.history(&r.chat).unwrap().remove(0);
+        assert_eq!(restored.context, r.context);
+        assert_eq!(restored.answer, "Answer");
+        assert!(restored.cursor.is_none());
+        assert!(restored.context_info.is_none());
+    }
+
     #[tokio::test]
     async fn cancellation_is_scoped_and_registration_lives_until_cleanup() {
         let runtime = Runtime::default();
@@ -1363,7 +1408,9 @@ mod tests {
     fn empty_or_oversized_input_is_refused() {
         let mut r = request();
         assert_eq!(r.prompt().unwrap(), "hello");
-        r.context = "1".repeat(24001);
+        r.context = "🙂".repeat(crate::context::MAX_SHARED_CHARS / 2);
+        assert!(r.prompt().unwrap().contains(&r.context));
+        r.context.push('1');
         assert!(r.prompt().is_err());
         r.context.clear();
         r.text = " ".into();

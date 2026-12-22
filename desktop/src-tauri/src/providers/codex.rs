@@ -581,12 +581,9 @@ pub(super) async fn chat(
             let mut action = Action::project(p, &id);
             emit(progress, Event::Action(action.clone()))?;
             let started = std::time::Instant::now();
-            let (response, code) = progress
-                .files
-                .as_mut()
-                .ok_or(PROTOCOL)?
-                .call(p, stream)
-                .await;
+            let files = progress.files.as_mut().ok_or(PROTOCOL)?;
+            let (response, code) = files.call(p, stream).await;
+            action.change = files.change.take();
             idle = Instant::now() + IDLE;
             action.exit_code = code;
             action.status = if response["success"] == true {

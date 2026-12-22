@@ -10,7 +10,7 @@ import type { Turn } from '../ipc/workspace'
 
 import { copyItem, useMenu } from './ContextMenu'
 import { Files } from './Attachments'
-import { duration, Steps, tokenCount } from './Activity'
+import { duration, FileChanges, Steps, tokenCount } from './Activity'
 
 const MathMarkdown = lazy(() => import('./MathMarkdown'))
 
@@ -68,6 +68,7 @@ export const Message = memo(function Message({ turn: t, name }: { turn: Turn, na
         </div>
       </Fragment>)}
       <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
+      <FileChanges steps={t.steps} />
       {t.answer && <Answer text={t.answer} />}
       {t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">

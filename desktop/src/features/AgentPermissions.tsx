@@ -19,13 +19,14 @@ const descriptions = {
 const icons = { restricted: LockKeyhole, normal: ShieldCheck, full: ShieldAlert }
 const sections = { read: 'Files and folders', terminal: 'Development', gitRead: 'Git and GitHub', network: 'Connections' } as const
 
-export function AccessBadge({ policy, project }: { policy: AgentPermissions, project: string }) {
+export function AccessBadge({ policy, project, open }: { policy: AgentPermissions, project: string, open: () => void }) {
   const rules = effective(policy, project)
   const preset = presetOf(policy, rules)
   const Icon = preset ? icons[preset] : Shield
   const label = preset ? tr(presets[preset]) : tr('Custom permissions')
-  return <span className={'agent-badge' + (automatic(rules) ? ' elevated' : '')}
-    title={tr('Agent permissions') + ' · ' + label} aria-label={label}><Icon size={15} />{label}</span>
+  const title = tr('Agent permissions') + ' · ' + label
+  return <button type="button" className={'plain agent-badge' + (automatic(rules) ? ' elevated' : '')}
+    title={title} aria-label={title} onClick={open}><Icon size={15} />{label}</button>
 }
 
 export function PermissionsPanel({ dirty, pending, working }: {
@@ -35,6 +36,7 @@ export function PermissionsPanel({ dirty, pending, working }: {
   const running = useStreams(s => Object.values(s.jobs).some(Boolean))
   const [scope, setScope] = useState(() => data?.projects.some(p => p.id === projectId && p.files) ? projectId : '')
   const [draft, setDraft] = useState<{ rules: Rules | null, revision: number }>()
+  const [filter, setFilter] = useState<Level | 'all'>('all')
   const [error, fail] = useState('')
   const [saved, markSaved] = useState<boolean>(false)
   const policy = data?.permissions
@@ -46,6 +48,9 @@ export function PermissionsPanel({ dirty, pending, working }: {
   const project = data.projects.find(p => p.id === scope)
   const locked = pending || busy || running
   const revision = data.revision
+  const previous = own ?? policy.defaults
+  const changed = rights.filter(key => rules[key] !== previous[key])
+  const visible = rights.filter(key => filter === 'all' || rules[key] === filter)
 
   function clear() {
     setDraft(undefined)
@@ -83,6 +88,7 @@ export function PermissionsPanel({ dirty, pending, working }: {
       <span>{tr('Applies to')}</span>
       <select value={scope} disabled={pending || !!draft} onChange={event => {
         clear()
+        setFilter('all')
         setScope(event.currentTarget.value)
       }}>
         <option value="">{tr('All projects by default')}</option>
@@ -113,8 +119,15 @@ export function PermissionsPanel({ dirty, pending, working }: {
     {automatic(rules) && <p role="alert" className="policy-warning"><ShieldAlert size={18} />
       {tr('Automatic programs run with your system privileges. They can change other files, access the network and publish data without asking.')}</p>}
     <small>{tr('Rules control tool calls. Programs you allow can perform other actions outside these rules. Use trusted folders only.')}</small>
-    {rights.map(key => <div key={key}>
-      {key in sections && <h4>{tr(sections[key as keyof typeof sections])}</h4>}
+    <div role="group" aria-label={tr('Filter permissions')} className="policy-filters">
+      {(['all', 'allow', 'ask', 'deny'] as const).map(mode => <button key={mode} type="button" className="plain"
+        aria-pressed={filter === mode} onClick={() => setFilter(mode)}>
+        {mode === 'all' ? tr('All permissions') : tr(modes[mode])}{' '}
+        <span>{mode === 'all' ? rights.length : rights.filter(key => rules[key] === mode).length}</span>
+      </button>)}
+    </div>
+    {visible.map(key => <div key={key}>
+      {filter === 'all' && key in sections && <h4>{tr(sections[key as keyof typeof sections])}</h4>}
       <label className="policy-row">
         <span>{tr(permissionLabels[key])}</span>
         <select data-mode={rules[key]} disabled={locked} value={rules[key]}
@@ -127,6 +140,13 @@ export function PermissionsPanel({ dirty, pending, working }: {
     {running && <p className="warning">{tr('Finish active tasks to change permissions.')}</p>}
     {saved && <p role="status" className="policy-saved"><Check size={16} />{tr('Permissions saved')}</p>}
     {draft && <div className="policy-actions">
+      {changed.length > 0 && <details className="policy-changes">
+        <summary>{tr('Changes to save · {0}', changed.length)}</summary>
+        {changed.map(key => <div key={key}>
+          <span>{tr(permissionLabels[key])}</span>
+          <span>{tr(modes[previous[key]])} → {tr(modes[rules[key]])}</span>
+        </div>)}
+      </details>}
       {error && <span className="warning" role="alert">{error}</span>}
       <small>{tr('Saving starts fresh Codex sessions in affected projects. Chat history stays here.')}</small>
       <button type="button" className="plain" disabled={pending} onClick={clear}>{tr('Cancel')}</button>

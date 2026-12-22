@@ -60,6 +60,7 @@ export interface ToolAction {
   detail: string
   durationMs?: number | null
   exitCode?: number | null
+  change?: { id: string, added: number, removed: number, truncated: boolean }
 }
 export type Step = string | ToolAction
 export interface Turn {

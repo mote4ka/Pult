@@ -79,6 +79,17 @@ dialog.image-viewer[open] {
   color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px;
 }
 .tool-details small { color: var(--quiet); }
+.file-changes > div { margin-top: 5px; }
+.file-changes button.plain { width: 100%; justify-content: flex-start; font-size: 13px; font-variant-numeric: tabular-nums; gap: 8px; }
+.file-changes .truncate { margin-right: auto; min-width: 0; }
+.file-changes .patch-add { color: color-mix(in srgb, #26b876 80%, var(--ink)); }
+.file-changes .patch-remove { color: color-mix(in srgb, #f05e5e 80%, var(--ink)); }
+.file-patch { margin: 4px 0; overflow: auto; max-height: 38vh; background: var(--panel); border: 1px solid var(--edge);
+  border-radius: 8px; color: var(--ink); font: 12px/1.6 monospace; tab-size: 4; text-align: left; user-select: text; }
+.file-patch span { display: block; min-width: 100%; width: max-content; padding: 0 10px; white-space: pre; }
+.file-patch [data-op="+"] { background: color-mix(in srgb, #20bb72 15%, transparent); }
+.file-patch [data-op="-"] { background: color-mix(in srgb, #e85056 15%, transparent); }
+.file-patch [data-op="@"] { color: var(--dim); background: var(--hover); }
 .tool-row .tool-path + .tool-caret { margin-left: -3px; }
 .file-open .truncate { min-width: 0; }
 @media (max-height: 680px) {

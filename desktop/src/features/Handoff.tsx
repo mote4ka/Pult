@@ -1,27 +1,63 @@
-import { tr } from '../i18n'
+import { locale, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe, lastSeen } from '../ipc/workspace'
 import { ArrowRight, GitBranch, X } from 'lucide-react'
 import type { Conversation, Profile, Project, Revision, Turn } from '../ipc/workspace'
 import { useWorkspace } from '../state/workspace'
-import { estimateSharedTokens, MAX_SHARED_CHARS, planContext, sharedSources, type Exchange, type SharedSource } from '../state/contextBudget'
+import { COMPACT_CHARS, estimateSharedTokens, MAX_SHARED_CHARS, planContext, sharedSources, type Exchange, type SharedSource } from '../state/contextBudget'
 import { Usage } from './Usage'
 import { effortName, generation } from './ModelPicker'
-import type { Status } from './Usage'
+import type { Accounts, Status } from './Usage'
 
 type Props = {
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
-  initialSources?: SharedSource[],
+  initialSources?: SharedSource[], profiles: Profile[], accounts: Accounts,
   localText?: string, recover?: number,
   accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) => Promise<void>,
 }
 
 export const pair = (row: Exchange) => tr("You: {0}\nReply: {1}", row.text, row.answer)
+const interruptedPair = (row: Exchange) => tr('Interrupted request: {0}\nPartial reply: {1}', row.text, row.answer)
 const max = MAX_SHARED_CHARS
 
-export function Handoff({ chat, initial, initialSources, localText, recover, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+function sessionMemory(cursor?: Turn) {
+  const turns = new Set(cursor?.contextInfo?.turns)
+  if (cursor) turns.add(cursor.id) // Older history may only have a cursor.
+  const sent = sharedSources(cursor?.contextInfo?.shared)
+  for (const id of turns) sent.delete(id)
+  return { turns, sent }
+}
+
+function SessionHistory({ completed, profiles, accounts, target }: {
+  completed: Turn[], profiles: Profile[], accounts: Accounts, target: string,
+}) {
+  const summaries = useMemo(() => profiles.flatMap(profile => {
+    const status = accounts[profile.id]
+    if (!status?.ready || !status.identity) return []
+    const seen = lastSeen(completed, profile.id, status.identity)
+    const { turns, sent } = sessionMemory(completed.find(t => t.id === seen))
+    const excerpts = [...sent.values()].filter(Boolean).length
+    return [{ profile, own: turns.size, full: sent.size - excerpts, excerpts,
+      missing: completed.length - turns.size - sent.size }]
+  }), [completed, profiles, accounts])
+  if (!summaries.length) return null
+  return <details className="session-history">
+    <summary>{tr('Session history by account')}</summary>
+    {summaries.map(({ profile, own, full, excerpts, missing }) =>
+      <div key={profile.id} className="session-counts" data-target={profile.id === target}>
+        <strong className="truncate" title={profile.name}>{profile.name}</strong>
+        <span>{tr('In the session · {0}', own)}</span>
+        <span>{tr('Full · {0}', full)}</span>
+        <span>{tr('Excerpts · {0}', excerpts)}</span>
+        <span>{tr('Missing · {0}', missing)}</span>
+      </div>)}
+    <small>{tr('Pult tracks completed exchanges and confirmed transfers. Codex may have compacted the session.')}</small>
+  </details>
+}
+
+export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
@@ -68,22 +104,43 @@ export function Handoff({ chat, initial, initialSources, localText, recover, pro
     // An intentionally skipped old message stays opt-in, even on a later transfer.
     return new Set(completed.filter(t => fresh || t.id > seen).map(t => t.id))
   }
-  // Only the explicit recovery shortcut selects an incomplete turn.
+  // Only the recovery shortcut preselects an incomplete turn.
   const [fresh, setFresh] = useState(recover !== undefined || startFresh)
   const [selected, select] = useState(() => recover === undefined ? recent(startFresh) : new Set([recover]))
   const [note, setNote] = useState(false)
   const [includeLocal, setLocal] = useState(!!localText)
   const [pin, setPin] = useState(false)
   const [edited, edit] = useState<string | null>(initial || null)
-  const [shorten, setShorten] = useState(true)
-  const sent = useMemo(() => sharedSources(completed.find(t => t.id === seen)?.contextInfo?.shared), [completed, seen])
+  const [shorten, setShorten] = useState(false)
+  const cursor = useMemo(() => completed.find(t => t.id === seen), [completed, seen])
+  const { turns, sent } = useMemo(() => sessionMemory(cursor), [cursor])
+  const usage = !fresh && cursor?.contextInfo?.window
+
+  function selectAll() {
+    // Notes, Git details and interrupted requests have no source IDs. Compare
+    // whole blocks only against attachments accepted in the recipient's session.
+    const previous = fresh ? [] : completed.filter(t => turns.has(t.id) && t.context)
+      .map(t => '\n\n' + t.context + '\n\n')
+    const missing = (block?: string) => !!block && !previous.some(text => text.includes('\n\n' + block + '\n\n'))
+    setNote(missing(project.note))
+    setTask(missing(task))
+    setGitIncluded(missing(gitText))
+    setLocal(missing(localText))
+    select(new Set(shareable.filter(t => {
+      if (fresh) return true
+      if (turns.has(t.id) || sent.has(t.id)) return false
+      return t.state === 'done' || missing(interruptedPair(t))
+    }).map(t => t.id)))
+    edit(null)
+  }
+
   const prefix = [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', includeLocal ? localText : ''].filter(Boolean).join('\n\n')
   const plan = useMemo(() => planContext(shareable.filter(t => selected.has(t.id)), row =>
-    completedIds.has(row.id) ? pair(row) : tr('Interrupted request: {0}\nPartial reply: {1}', row.text, row.answer),
-    max - prefix.length - (prefix ? 2 : 0), shorten), [shareable, completedIds, selected, prefix, shorten])
+    completedIds.has(row.id) ? pair(row) : interruptedPair(row),
+    COMPACT_CHARS - prefix.length - (prefix ? 2 : 0), shorten), [shareable, completedIds, selected, prefix, shorten])
   const preview = !allowed ? '' : edited ?? [prefix, plan.text].filter(Boolean).join('\n\n')
-  const tokens = useMemo(() => estimateSharedTokens(preview), [preview])
   const over = preview.length > max
+  const tokens = useMemo(() => over ? 0 : estimateSharedTokens(preview), [preview, over])
   useEffect(() => {
     const dialog = box.current!
     dialog.showModal()
@@ -110,6 +167,7 @@ export function Handoff({ chat, initial, initialSources, localText, recover, pro
         <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />{tr("Pin to project")}
       </label>}
       {!allowed ? <p>{tr("Context sharing for this profile is disabled under Access. You can continue without an attachment.")}</p> : <>
+      {completed.length > 0 && <SessionHistory completed={completed} profiles={profiles} accounts={accounts} target={target.id} />}
       {project.folder && <div className="git-state">
         <GitBranch />
         {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} {tr("· Changes")} {git.changes}</span>
@@ -117,8 +175,9 @@ export function Handoff({ chat, initial, initialSources, localText, recover, pro
         {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
       {(localText || project.note || task || git || shareable.length > 0) && <>
-        <div className="flex items-center justify-between">
-          <strong>{tr("What to share")}</strong>
+        <div className="flex flex-wrap items-center">
+          <strong className="mr-auto">{tr("What to share")}</strong>
+          <button className="plain" onClick={selectAll} title={tr('Skip items already in this session')}>{tr('Select everything')}</button>
           <button className="plain" onClick={() => { select(new Set()); setNote(false); setLocal(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
@@ -141,20 +200,26 @@ export function Handoff({ chat, initial, initialSources, localText, recover, pro
               edit(null)
             }} />
             <span className="truncate">{t.text || t.answer}</span>
-            {t.state !== 'done' ? <small>{tr('Incomplete · select to share')}</small> :
+            {t.state !== 'done' ? <small>{selected.has(t.id) ? tr('Incomplete reply') : tr('Incomplete · select to share')}</small> :
               fresh || t.id > seen ? <small>{tr("New")}</small> :
+              turns.has(t.id) ? <small>{tr('In this session')}</small> :
               sent.has(t.id) && <small>{sent.get(t.id) ? tr('Shared excerpt') : tr('Shared in full')}</small>}
           </label>)}
         </div>
       </>}
-      {edited === null && selected.size > 0 && (!!plan.shortened || !!plan.omitted || over) && <>
-        <label className="check"><input type="checkbox" checked={shorten} onChange={e => setShorten(e.target.checked)} />
-          {tr('Shorten older exchanges to fit')}</label>
-        {shorten && <small role="status">{tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)}</small>}
+      {edited === null && selected.size > 0 && <>
+        {(shorten || (preview.length > COMPACT_CHARS && prefix.length < COMPACT_CHARS)) &&
+          <label className="check"><input type="checkbox" checked={shorten} onChange={e => setShorten(e.target.checked)} />
+            {tr('Shorten locally to 24,000 characters')}</label>}
+        <small className="block" role="status">{plan.shortened || plan.omitted
+          ? tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)
+          : tr('Full text · {0} of {1} exchanges', plan.sources.length, shareable.length)}</small>
       </>}
       <textarea aria-label={tr("Context preview")} rows={4} value={preview}
         placeholder={tr("Add context or leave this blank")} onChange={e => edit(e.target.value)} />
-      <small className={over ? 'warning' : ''}>{preview.length} / {max} {tokens > 0 && tr('· ≈ {0} input tokens', tokens)} {tr("· Text will only be sent with your next message.")}</small>
+      <small>{preview.length.toLocaleString(locale)} / {max.toLocaleString(locale)} {tokens > 0 && tr('· ≈ {0} input tokens', tokens.toLocaleString(locale))} {tr("· Text will only be sent with your next message.")}</small>
+      {over ? <small role="alert" className="warning block">{tr('Over the limit by {0} characters. Shorten the text or select fewer messages.', (preview.length - max).toLocaleString(locale))}</small> :
+        usage && tokens > 0 && usage[0] + tokens > usage[1] && <small className="warning block">{tr('This text may exceed the remaining context window.')}</small>}
       {edited !== null && !!(localText || project.note || task || git || shareable.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
       </>}
     </fieldset>
