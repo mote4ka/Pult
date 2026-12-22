@@ -5,7 +5,10 @@ export function buildPlan({ event, ref, mode, run, version, previous = '', messa
   const main = ref === 'refs/heads/main'
   const manual = event === 'workflow_dispatch'
   const manualRelease = manual && mode === 'Beta Release'
-  const fullPush = event === 'push' && main && message.trimEnd().split('\n').at(-1) === 'Pult-Release: all'
+  const trailers = message.trimEnd().split(/\r?\n/).filter(Boolean)
+  const fullPush = event === 'push' && main && trailers.at(-1) === 'Pult-Release: all'
+  // Only an explicit full-release retry may pin a different Apple Silicon image.
+  const mac = fullPush && trailers.at(-2) === 'Pult-macOS: macos-15' ? 'macos-15' : 'macos-latest'
   const tag = event === 'push' && ref.startsWith('refs/tags/') ? ref.slice(10) : ''
   if (manualRelease && !main) throw new Error('Run Beta Release from main')
   let kind = 'check'
@@ -29,7 +32,7 @@ export function buildPlan({ event, ref, mode, run, version, previous = '', messa
   }
   if (beta && (!/^[1-9]\d*$/.test(beta) || !Number.isSafeInteger(Number(beta)))) throw new Error('Invalid beta number')
   const full = kind === 'beta-release' || kind === 'release'
-  const os = full ? ['windows-latest', 'macos-latest']
+  const os = full ? ['windows-latest', mac]
     : manual && mode === 'Apple Silicon' ? ['macos-latest'] : ['windows-latest']
   return { kind, beta, full, os }
 }

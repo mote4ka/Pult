@@ -41,3 +41,13 @@ test('checks release refs and keeps automatic numbers ahead of manual tags', () 
   assert.equal(plan({ previous }).beta, '56')
   assert.throws(() => plan({ ref: 'refs/tags/v0.11.0-beta.52', previous }))
 })
+
+test('only a full main push can pin the macOS 15 Apple Silicon runner for a retry', () => {
+  const message = 'Retry desktop build\r\n\r\nPult-macOS: macos-15\r\nPult-Release: all\r\n'
+  assert.deepEqual(plan({ message }), { ...plan(manual), os: ['windows-latest','macos-15'] })
+  assert.deepEqual(plan({ message: message.replace('15\r\n','15\r\n\r\n') }).os, ['windows-latest','macos-15'])
+  assert.deepEqual(plan({ message: message.replace('macos-15','self-hosted') }).os, all)
+  assert.deepEqual(plan({ message, event:'pull_request' }).os, ['windows-latest'])
+  assert.deepEqual(plan({ message, ...manual }).os, all)
+  assert.deepEqual(plan({ message:'Pult-macOS: macos-15' }).os, ['windows-latest'])
+})
