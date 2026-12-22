@@ -32,6 +32,7 @@ export function useWebChats(login: ReturnType<typeof useLogin>, project: Project
   const [device, setDevice] = useState(false)
   const [code, setCode] = useState('')
   const pending = useRef(false)
+  const paused = useRef<string | undefined>(undefined)
   const numbers = Array.from({ length: count }, (_, i) => i + 1)
 
   async function open(slot: number, verify = false, limit = count) {
@@ -40,7 +41,17 @@ export function useWebChats(login: ReturnType<typeof useLogin>, project: Project
     wait(true)
     warn('')
     try {
-      await invoke('web_chat', verify ? { slot, device: true } : { slot })
+      if (!slot && active && !device) {
+        await invoke('pause_web_chat', { slot: active })
+        paused.current = project?.id
+      } else {
+        if (paused.current && (paused.current !== project?.id || verify)) {
+          await invoke('web_chat', {slot:0})
+          paused.current = undefined
+        }
+        await invoke('web_chat', verify ? { slot, device: true } : { slot })
+        paused.current = undefined
+      }
       show(slot)
       if (slot && !verify) {
         pick(slot)
@@ -122,6 +133,7 @@ export function useWebChats(login: ReturnType<typeof useLogin>, project: Project
         <small>Введите код только на auth.openai.com. Подтвердите вход в Codex для этого Mac.</small>
       </> : <>
       <button className="plain" disabled={opening} onClick={() => void open(0)}><ArrowLeft />В Пульт</button>
+      <span className="web-project truncate">{project?.name}</span>
       <strong>Codex Web</strong>
       <select aria-label="Активный веб-аккаунт" value={active} disabled={opening}
         onChange={e => {
@@ -129,7 +141,7 @@ export function useWebChats(login: ReturnType<typeof useLogin>, project: Project
           else void open(Number(e.target.value))
         }}>{options}{count < 9 && <option value="add">＋ Новый профиль</option>}</select>
       {error ? <small className="warning" role="alert">{error}</small> :
-        <small>{opening ? 'Переключение…' : 'Вход на сайте OpenAI · сессия хранится на устройстве'}</small>}
+        <small className="web-status">{opening ? 'Открываем…' : 'История в Codex'}</small>}
       </>}
     </div>
   </section>

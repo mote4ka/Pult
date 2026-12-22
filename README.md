@@ -6,9 +6,9 @@
 
 ![Пульт в стандартной теме. Слева проекты и недавние чаты, справа переписка, лимит аккаунта и выбор модели](test/previews/pult-standard.png)
 
-## Ветка 0.9.6 для Mac и тестирования
+## Ветка 0.9.7 для Mac и тестирования
 
-[Как использовать Codex, Ollama и Web в одном чате](desktop/releases/0.9.6.md)
+[Чат Пульта и Codex Web без копирования](desktop/releases/0.9.7.md)
 
 - [Открыть проект в Xcode](desktop/README.md#пульт-в-xcode) и устанавливать новые Mac-беты через **Pult Update → ⌘B**.
 - Для Apple Silicon откройте [выпуски macOS](https://github.com/mote4ka/Pult/releases) и следуйте [инструкции обновления](desktop/README.md#обновление-на-mac-с-apple-silicon). Выпуск Mac помечен как предварительный. Ссылка Latest ведёт на сборку основной ветки для Windows и Fedora.

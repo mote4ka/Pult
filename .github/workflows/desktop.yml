@@ -174,7 +174,7 @@ jobs:
           version=$(jq -er .version ../desktop/package.json)
           tag="mac-$version-beta.$GITHUB_RUN_NUMBER"
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          В «Новый чат → Получатель» доступны «Авто · все ИИ», «Ollama · локально» и «Web · в чате». В режиме Web отправьте скопированный запрос на сайте и вставьте ответ в Пульт. Подробнее в [руководстве](https://github.com/mote4ka/Pult/blob/$GITHUB_SHA/desktop/releases/$version.md).
+          В режиме «Авто» Codex CLI и Ollama отвечают прямо в чате Пульта. В Codex Web пишите на сайте внутри приложения. Подробнее в [руководстве](https://github.com/mote4ka/Pult/blob/$GITHUB_SHA/desktop/releases/$version.md).
           Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариального заверения Apple.
           Полностью закройте Пульт (⌘Q). Откройте Терминал в папке с тремя скачанными файлами и выполните
           \`\`\`sh

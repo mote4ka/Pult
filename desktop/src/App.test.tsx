@@ -679,7 +679,7 @@ describe('Account setup', () => {
     render(<App/>)
     await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
     await user.type(await screen.findByLabelText('Сообщение'),'Привет')
-    await user.click(await screen.findByText('Отправить'))
+    await user.keyboard('{Enter}')
     await screen.findByText('Ответ модели')
     expect(invoke).toHaveBeenCalledWith('ollama_chat',expect.objectContaining({model,messages:[{role:'user',content:'Привет'}]}))
     expect(invoke).toHaveBeenCalledWith('record_external_turn',{request:{
@@ -688,28 +688,35 @@ describe('Account setup', () => {
     expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
   })
 
-  it('selects a web slot by task, previews context and records only a manually returned answer', async ()=>{
-    const user = userEvent.setup()
-    const state = initial()
-    state.projects[0]!.note='Заметка для проверки'
-    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='record_external_turn'?state:undefined)
+  it('opens the website directly without a clipboard handoff and keeps the original chat intact',async()=>{
+    const user=userEvent.setup()
+    const state=initial()
+    state.projects[0]!.webSlot=2
+    state.projects[0]!.note='Личная заметка'
+    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='ollama_models'?[]:undefined)
+    await navigator.clipboard.writeText('Мой буфер')
     render(<App/>)
     await user.selectOptions(await screen.findByLabelText('Получатель'),'website')
-    await user.selectOptions(screen.getByLabelText('Код и анализ'),'2')
-    await user.type(screen.getByLabelText('Сообщение'),'Исправь код на Python')
-    await user.click(screen.getByText('Добавить память'))
-    expect((screen.getByLabelText('Память для передачи') as HTMLTextAreaElement).value).toContain('Заметка для проверки')
-    await user.click(screen.getByText('Убрать память'))
-    await user.click(screen.getByText('Скопировать и открыть Web 2'))
     await user.click(await screen.findByText('В Пульт'))
-    expect(await navigator.clipboard.readText()).toBe('Исправь код на Python')
-    expect(invoke).not.toHaveBeenCalledWith('record_external_turn',expect.anything())
-    await user.type(await screen.findByLabelText('Ответ для истории'),'Готово')
-    await user.click(screen.getByText('Сохранить в чат'))
-    expect(invoke).toHaveBeenCalledWith('record_external_turn',{request:{
-      project:'atlas',chat:'atlas',source:'web:2',revision:3,text:'Исправь код на Python',answer:'Готово',
-    }})
-    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:2})
+    expect(invoke).toHaveBeenCalledWith('pause_web_chat',{slot:2})
+    expect(await navigator.clipboard.readText()).toBe('Мой буфер')
+    expect(screen.queryByLabelText('Ответ для истории')).toBeNull()
+    expect(vi.mocked(invoke).mock.calls.some(([cmd])=>['send_message','record_external_turn','login_profile','login_web_profile'].includes(cmd))).toBe(false)
+  })
+
+  it('offers the real website before typing if there is no direct provider',async()=>{
+    const user=userEvent.setup()
+    const state=initial()
+    state.projects[0]!.webSlot=3
+    mock(state,cmd=>cmd==='inspect_profile'?missing:cmd==='ollama_models'?[]:undefined)
+    render(<App/>)
+    const launch=await screen.findByText('Открыть чат · Web 3')
+    expect(screen.queryByLabelText('Сообщение')).toBeNull()
+    await user.click(launch)
+    await screen.findByText('В Пульт')
+    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:3})
+    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
   })
 
   it('routes a coding request through the verified Codex profile with a one-time context approval',async()=>{
@@ -720,8 +727,8 @@ describe('Account setup', () => {
     render(<App/>)
     await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
     await user.type(screen.getByLabelText('Сообщение'),'Исправь код на Python')
-    await user.click(await screen.findByText('Добавить память'))
-    await user.click(screen.getByText('Отправить'))
+    await user.click(await screen.findByLabelText('Добавить память'))
+    await user.click(screen.getByLabelText('Отправить'))
     await waitFor(()=>expect(invoke).toHaveBeenCalledWith('send_message',expect.objectContaining({request:expect.objectContaining({
       profile:'one',approval:'approved',context:expect.stringContaining('Пример'),text:'Исправь код на Python',
     })})))
@@ -734,9 +741,8 @@ describe('Account setup', () => {
     mock(state,cmd=>cmd==='ollama_models'?[]:undefined)
     render(<App/>)
     await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
-    await user.type(screen.getByLabelText('Сообщение'),'Проверь код')
     await screen.findByText('Нет доступного получателя')
-    expect((screen.getByText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
     expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
   })
 
@@ -752,7 +758,7 @@ describe('Account setup', () => {
     await user.selectOptions(menu,'2')
     await waitFor(()=>expect(invoke).toHaveBeenCalledWith('apply_change',{revision:4,change:{type:'webSlot',project:'atlas',slot:2}}))
     await user.click(screen.getByText('В Пульт'))
-    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('website')
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('auto')
     expect(vi.mocked(invoke).mock.calls.some(([cmd])=>['login_web_profile','login_profile','choose_profile','send_message'].includes(cmd))).toBe(false)
     view.unmount()
     localStorage.clear()
@@ -824,7 +830,7 @@ describe('Account setup', () => {
     await user.selectOptions(active, '3')
     await user.click(screen.getByText('В Пульт'))
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([
-      ['web_chat', { slot: 2 }], ['web_chat', { slot: 3 }], ['web_chat', { slot: 0 }],
+      ['web_chat', { slot: 2 }], ['web_chat', { slot: 3 }],
     ])
     expect((recipient as HTMLSelectElement).value).toBe('one')
     expect((compose as HTMLTextAreaElement).value).toBe('Личный черновик')

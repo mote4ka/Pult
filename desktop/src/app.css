@@ -555,3 +555,13 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .web-extras[open] > summary { margin-bottom: 12px; }
 .web-panel select { width: auto; max-width: 185px; }
 .web-panel button { flex: none; }
+
+.web-resume, .unified-working { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.web-resume { flex-direction: column; text-align: center; }
+.web-resume .primary { border-radius: 24px; padding: 13px 22px; font-size: 15px; }
+.web-resume small, .unified-working small { color: var(--quiet); }
+.unified-working { justify-content: space-between; background: var(--editor); border-radius: var(--editor-radius); padding: 12px 16px; }
+.unified .editor-actions select { margin: 0 5px 0 auto; max-width: 56%; width: auto; font-size: 13px; padding: 4px; background: var(--editor); }
+.unified .editor-actions small { color: var(--dim); margin-right: 6px; }
+.web-panel .web-project { max-width: 22vw; color: var(--quiet); border-left: 1px solid var(--edge); padding-left: 16px; }
+.web-panel .web-status { margin-left: auto; color: var(--quiet); }

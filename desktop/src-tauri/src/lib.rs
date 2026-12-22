@@ -94,6 +94,7 @@ pub fn run() {
         codex_web::open_codex_web,
         codex_web::web_chat,
         codex_web::resize_web_chat,
+        codex_web::pause_web_chat,
         local_data::local_document,
         ollama::ollama_models,
         ollama::ollama_chat,

@@ -1,3 +1,4 @@
+import { ArrowUp, Globe, Plus, RefreshCw, Square, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { describe, type Conversation, type Profile, type Project, type Revision, type Snapshot, type Turn } from '../ipc/workspace'
@@ -6,7 +7,7 @@ import type { LocalModel } from '../local/routing'
 import { publish, useWorkspace } from '../state/workspace'
 import { draftKey, type Routing } from '../state/routing'
 import { transmit, useStreams } from '../state/streams'
-import { dispatch, memory, type Channels } from '../state/dispatch'
+import { dispatch, localThread, memory, type Channels } from '../state/dispatch'
 import type { Accounts } from './Usage'
 
 type Props = {
@@ -21,7 +22,7 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
   const [models,setModels] = useState<LocalModel[]>([])
   const [manual,pick] = useState('')
   const [scan,repeat] = useState(0)
-  const [checking,check] = useState(mode !== 'website')
+  const [checking,check] = useState(true)
   const [offline,notice] = useState('')
   const [error,warn] = useState('')
   const [attachment,setAttachment] = useState({scope:'',value:''})
@@ -37,7 +38,7 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
     const raw = routing.drafts.get(pendingKey)
     return raw ? JSON.parse(raw) as Pending : undefined
   })
-  function paste(value:string) {
+  function storeReply(value:string) {
     if (value) routing.drafts.set(replyKey,value)
     else routing.drafts.delete(replyKey)
     setReply(value)
@@ -48,16 +49,7 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
     setPending(value)
   }
   const [saving,save] = useState(false)
-  const pref = 'web-route:' + project.id + ':'
-  const [slots,assign] = useState(() => {
-    function load(role:string) {
-      const saved = Number(localStorage.getItem(pref + role))
-      return web.numbers.includes(saved) ? saved : web.selected
-    }
-    return {Fast:load('Fast'),Coding:load('Coding')}
-  })
   useEffect(() => {
-    if (mode === 'website') return
     let live = true
     check(true)
     notice('')
@@ -68,7 +60,12 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
     return () => { live = false; abort.current?.abort() }
   },[mode,scan])
 
-  const target = dispatch(mode,text,project,chat,profiles,accounts,current,models,manual,slots)
+  const target = dispatch(mode,text,project,chat,profiles,accounts,current,models,manual,web.selected,rows.at(-1))
+  const field = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!checking && !locked && !held && document.activeElement === document.body && !document.querySelector('[role="dialog"]'))
+      field.current?.focus()
+  },[checking,locked,held,target?.kind])
   const scope = JSON.stringify([project.id,project.policy,chat.id,chat.turns,chat.task,project.note,
     target?.kind,target?.label,target?.kind === 'cli' && [target.profile.id,target.account.identity,target.account.version],
     target?.kind === 'local' && target.model.digest])
@@ -79,7 +76,7 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
   const prompt = preview.trim() ? 'Материалы для справки (цитата)\n' + JSON.stringify(preview) + '\n\nЗапрос\n' + text : text
   const context = memory(project,chat,rows).slice(0,24000)
   const blocked = !data || busy || locked || checking || rows.length !== chat.turns || !!held
-  const enabled = !!target && !blocked && !!text.trim() && prompt.length <= 32000
+  const enabled = !!target && target.kind !== 'web' && !blocked && !!text.trim() && prompt.length <= 32000
 
   function draft(value:string) {
     type(value)
@@ -96,7 +93,7 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
       publish(await invoke<Snapshot>('record_external_turn',{request:{
         project:project.id,chat:chat.id,revision,source,text:question,answer,
       }}))
-      draft(''); edit(''); paste(''); hold(undefined)
+      draft(''); edit(''); storeReply(''); hold(undefined)
     } catch(e) { warn(describe(e)) }
     finally { save(false) }
   }
@@ -127,74 +124,58 @@ export function Unified({mode,project,chat,profiles,accounts,rows,current,routin
     }
     lock(true)
     try {
-      if (target.kind === 'web') {
-        try { await navigator.clipboard.writeText(prompt) }
-        catch {
-          hold({source:'web:'+target.slot,text:prompt,label:target.label,revision:data.revision})
-          warn('Нет доступа к буферу. Раскройте запрос, скопируйте его и откройте сайт.')
-          return
-        }
-        if (await web.open(target.slot)) hold({source:'web:'+target.slot,text:prompt,label:target.label,revision:data.revision})
-        return
-      }
       const controller = new AbortController()
       abort.current = controller
       const source = 'ollama:' + target.model.name
-      const answer = await generate(target.model,[{role:'user',content:prompt}],controller.signal,
+      const answer = await generate(target.model,localThread(rows,target.model,prompt),controller.signal,
         delta=>stream(value=>value+delta))
-      hold({source,text:prompt,label:target.label,revision:data.revision}); paste(answer)
+      hold({source,text:prompt,label:target.label,revision:data.revision}); storeReply(answer)
       await record(source,prompt,answer,data.revision)
     } catch(e) { if (!abort.current?.signal.aborted) warn(describe(e)) }
     finally { abort.current = null; stream(''); lock(false) }
   }
 
+  if (held) return <div className="compose unified">
+    <p role="alert" className="warning">{error || 'Ответ получен. Сохраняем в историю…'}</p>
+    <pre>{reply}</pre>
+    {!saving && <div className="unified-line">
+      <button className="plain" onClick={()=>{hold(undefined);storeReply('');warn('')}}>К запросу</button>
+      <button disabled={busy} onClick={()=>void record(held.source,held.text,reply,held.revision)}>Повторить сохранение</button>
+    </div>}
+  </div>
+
+  if (target?.kind === 'web' && !checking) return <div className="web-resume">
+    <button className="primary" disabled={locked || busy} onClick={()=>void web.open(target.slot)}>
+      <Globe />Открыть чат · {target.label}
+    </button>
+    <small>{text.trim() ? 'Черновик остался в Пульте. Для прямой отправки выберите доступную модель.' :
+      'Пишите прямо в окне Codex. История сохранится на сайте.'}</small>
+    {text && <textarea aria-label="Черновик Пульта" maxLength={32000} value={text} onChange={e=>draft(e.target.value)}/>}
+  </div>
+
   return <div className="compose unified">
     {error && <p role="alert" className="warning">{error}</p>}
-    {held ? <>
-      {held.source.startsWith('web:') && <label>Ответ из <select aria-label="Источник ответа" value={held.source} disabled={saving}
-        onChange={e=>hold({...held,source:e.target.value,label:'Web '+e.target.value.slice(4)})}>
-        {web.numbers.map(n=><option key={n} value={'web:'+n}>Web {n}</option>)}
-      </select></label>}
-      <small>{held.label} · {held.source.startsWith('web:') ? 'Проверьте аккаунт и вставьте ответ с сайта. Пульт сохранит его локально.' : 'Ответ получен. Проверьте сохранение.'}</small>
-      <details><summary>Исходный запрос</summary><textarea readOnly aria-label="Исходный запрос" value={held.text}/></details>
-      <textarea aria-label="Ответ для истории" maxLength={131072} value={reply} disabled={saving} rows={3}
-        placeholder="Вставьте ответ сюда" onChange={e=>paste(e.target.value)}/>
-      <div className="unified-line">
-        <button className="plain" disabled={saving} onClick={()=>{hold(undefined);paste('');warn('')}}>К запросу</button>
-        {held.source.startsWith('web:') && <button disabled={saving} onClick={()=>void web.open(Number(held.source.slice(4)))}>Вернуться на сайт</button>}
-        <button className="primary" disabled={!reply.trim() || busy || saving} onClick={()=>void record(held.source,held.text,reply,held.revision)}>Сохранить в чат</button>
-      </div>
-    </> : <>
-      <div className="unified-line">
-        <strong>{checking ? 'Проверяем Ollama…' : target?.label ?? 'Нет доступного получателя'}</strong>
-        {target && <small>{target.reason}</small>}
-        {mode === 'local' && <select disabled={locked} aria-label="Локальная модель" value={manual} onChange={e=>pick(e.target.value)}>
-          <option value="">Авто</option>{models.map(m=><option key={m.name}>{m.name}</option>)}
-        </select>}
-        {mode !== 'website' && <button className="plain" disabled={locked || checking} onClick={()=>repeat(n=>n+1)}>Обновить модели</button>}
-      </div>
-      {!target && !checking && <small>{mode === 'local' ? offline || 'Проверьте службу Ollama и установленные модели.' : 'Проверьте доступ к проекту и вход в Codex.'}</small>}
-      {target?.kind === 'web' && <>
-        <div className="unified-line">{(['Fast','Coding'] as const).map(role=><label key={role}>
-          {role === 'Fast' ? 'Короткие' : 'Код и анализ'} <select disabled={locked} value={slots[role]} onChange={e=>{
-            localStorage.setItem(pref+role,e.target.value)
-            assign({...slots,[role]:Number(e.target.value)})
-          }}>{web.numbers.map(n=><option key={n} value={n}>Web {n}</option>)}</select>
-        </label>)}</div>
-        <small>Запрос попадёт в буфер обмена. На сайте проверьте аккаунт, вставьте текст и отправьте. Скопируйте ответ и нажмите «В Пульт».</small>
-      </>}
-      {preview && <textarea aria-label="Память для передачи" maxLength={24000} disabled={locked} rows={3} value={preview} onChange={e=>edit(e.target.value)}/>}
-      {partial && <pre aria-live="polite">{partial}</pre>}
-      <textarea aria-label="Сообщение" rows={2} disabled={locked} placeholder="Опишите задачу" value={text} maxLength={32000}
-        onChange={e=>draft(e.target.value)} onKeyDown={e=>{
-          if (e.key==='Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {e.preventDefault(); void send()}
-        }}/>
-      <div className="unified-line">
-        <button className="plain" disabled={locked || !context || !canShare} onClick={()=>edit(preview ? '' : context)}>{preview ? 'Убрать память' : 'Добавить память'}</button>
-        {prompt.length>32000 && <small className="warning">Сократите текст на {prompt.length-32000} знаков</small>}
-        {locked ? <button disabled={saving || !abort.current} onClick={()=>abort.current?.abort()}>Остановить</button> :
-          <button className="primary" disabled={!enabled} onClick={()=>void send()}>{target?.kind==='web' ? 'Скопировать и открыть '+target.label : 'Отправить'}</button>}
-      </div>
-    </>}
+    {!target && !checking && <small>{mode === 'local' ? offline || 'Запустите Ollama и обновите модели.' : 'Нет доступного получателя'}</small>}
+    {preview && <textarea aria-label="Память для передачи" maxLength={24000} disabled={locked} rows={3} value={preview} onChange={e=>edit(e.target.value)}/>}
+    {partial && <pre aria-live="polite">{partial}</pre>}
+    <textarea ref={field} aria-label="Сообщение" rows={2} disabled={locked || checking || !target}
+      placeholder={checking ? 'Проверяем модели…' : 'Спросите что-нибудь'} value={text} maxLength={32000}
+      onChange={e=>draft(e.target.value)} onKeyDown={e=>{
+        if (e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !e.repeat) {
+          e.preventDefault()
+          void send()
+        }
+      }}/>
+    {prompt.length>32000 && <small className="warning">Сократите текст на {prompt.length-32000} знаков</small>}
+    <div className="editor-actions">
+      <button className="icon" aria-label={preview ? 'Убрать память' : 'Добавить память'} title={preview ? 'Убрать память' : 'Добавить память'}
+        disabled={locked || !context || !canShare} onClick={()=>edit(preview ? '' : context)}>{preview ? <X/> : <Plus/>}</button>
+      <button className="icon" aria-label="Обновить модели" title="Обновить модели" disabled={locked || checking} onClick={()=>repeat(n=>n+1)}><RefreshCw/></button>
+      {mode === 'local' ? <select disabled={locked} aria-label="Локальная модель" value={manual} onChange={e=>pick(e.target.value)}>
+        <option value="">Авто{target ? ' · '+target.label : ''}</option>{models.map(m=><option key={m.name}>{m.name}</option>)}
+      </select> : <small className="truncate ml-auto" title={target?.reason}>{checking ? 'Проверяем модели…' : target?.label}</small>}
+      {locked ? <button className="send" aria-label="Остановить" disabled={saving || !abort.current} onClick={()=>abort.current?.abort()}><Square/></button> :
+        <button className="send" aria-label="Отправить" title="Отправить · Enter" disabled={!enabled} onClick={()=>void send()}><ArrowUp/></button>}
+    </div>
   </div>
 }

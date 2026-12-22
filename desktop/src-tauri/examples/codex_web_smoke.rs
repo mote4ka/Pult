@@ -1,5 +1,7 @@
 //! Run on a disposable Mac runner. No account, CLI, project DB or injected JS.
-use pult_desktop::codex_web::{open_codex_web, resize_web_chat, web_chat, Target, LABEL};
+use pult_desktop::codex_web::{
+    open_codex_web, pause_web_chat, resize_web_chat, web_chat, Target, LABEL,
+};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -57,6 +59,10 @@ fn main() {
                         std::process::exit(1);
                     }
                     if slot == 1 {
+                        pause_web_chat(handle.clone(), slot).await.unwrap();
+                        assert!(handle.get_webview("codex-panel-1").is_some());
+                        web_chat(handle.clone(), slot, None).await.unwrap();
+                        assert_eq!(handle.get_window("main").unwrap().webviews().len(), 2);
                         assert!(web_chat(handle.clone(), 10, None).await.is_err());
                         assert!(handle.get_webview("codex-panel-1").is_some());
                     }

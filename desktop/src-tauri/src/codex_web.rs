@@ -1,6 +1,7 @@
 //! Independent Codex website sessions, isolated from local chat commands.
 use crate::domain::{Failure, Result};
 use serde::Deserialize;
+use std::sync::atomic::{AtomicU8, Ordering};
 use tauri::{
     webview::{NewWindowResponse, PermissionResponse},
     AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder,
@@ -198,6 +199,24 @@ fn store_id(slot: u8) -> Result<[u8; 16]> {
 
 const PANEL: &str = "codex-panel-";
 const BAR: f64 = 64.0;
+// Only the foreground site may set the title. A retained panel can navigate
+// while the user is working in the local chat.
+static FOREGROUND: AtomicU8 = AtomicU8::new(0);
+
+#[tauri::command]
+pub async fn pause_web_chat(app: AppHandle, slot: u8) -> Result<()> {
+    store_id(slot)?;
+    let view = app
+        .get_webview(&format!("{PANEL}{slot}"))
+        .ok_or(WINDOW_FAILED)?;
+    view.hide().map_err(|_| WINDOW_FAILED)?;
+    FOREGROUND.store(0, Ordering::Release);
+    let _ = view.window().set_title("Пульт");
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_focus();
+    }
+    Ok(())
+}
 
 fn panel_size(window: &tauri::Window) -> Result<tauri::LogicalSize<f64>> {
     let scale = window.scale_factor().map_err(|_| WINDOW_FAILED)?;
@@ -239,6 +258,7 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
         for view in previous {
             view.close().map_err(|_| WINDOW_FAILED)?;
         }
+        FOREGROUND.store(0, Ordering::Release);
         let _ = window.set_title("Пульт");
         return Ok(());
     }
@@ -258,8 +278,22 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             ));
         }
     }
-    let label = format!("{PANEL}{slot}");
-    if previous.iter().any(|v| v.label() == label) {
+    // A CLI device challenge never reuses the retained conversation.
+    let label = if device == Some(true) {
+        format!("{PANEL}device-{slot}")
+    } else {
+        format!("{PANEL}{slot}")
+    };
+    if let Some(view) = previous.iter().find(|v| v.label() == label) {
+        resize_web_chat(app.clone()).await?;
+        view.show().map_err(|_| WINDOW_FAILED)?;
+        FOREGROUND.store(slot, Ordering::Release);
+        let _ = view.set_focus();
+        if let Ok(url) = view.url() {
+            if let Some(host) = url.host_str().filter(|_| allowed(&url)) {
+                let _ = window.set_title(&format!("Web {slot} · {host} · Пульт"));
+            }
+        }
         return Ok(());
     }
     let url =
@@ -271,6 +305,9 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
         .on_page_load(move |view, page| {
+            if FOREGROUND.load(Ordering::Acquire) != slot {
+                return;
+            }
             if let Some(host) = page.url().host_str().filter(|_| allowed(page.url())) {
                 let _ = view
                     .window()
@@ -304,6 +341,9 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             return Err(WINDOW_FAILED);
         }
     }
+    FOREGROUND.store(slot, Ordering::Release);
+    let _ = window.set_title(&format!("Web {slot} · Пульт"));
+    let _ = next.set_focus();
     Ok(())
 }
 

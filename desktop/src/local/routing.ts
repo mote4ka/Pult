@@ -25,6 +25,11 @@ function isCode(input: string) {
   return tokens.some(word=>technologies.has(word)) || codePatterns.some(pattern=>pattern.test(input))
 }
 
+export function followsUp(text: string) {
+  const question = text.trim()
+  return question.length <= 180 && continuation.test(question)
+}
+
 export function classify(text: string, context: string, last?: Role): [Role, string] {
   const question=text.trim()
   const input=(question+'\n'+context).normalize('NFKC')
@@ -34,7 +39,7 @@ export function classify(text: string, context: string, last?: Role): [Role, str
       (input.match(/\?+/g)||[]).length>=3)
     return [coding,'Анализ или несколько шагов']
   if(input.trim().length>=1200) return [coding,'Большой объём текста']
-  if(last && !context && question.length<=180 && continuation.test(question))
+  if(last && !context && followsUp(question))
     return [last,'Продолжение предыдущего ответа']
   return [fast,'Короткий запрос']
 }

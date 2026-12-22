@@ -40,8 +40,8 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
   const [mode, setMode] = useState<Channels | ''>(() => {
     const saved = localStorage.getItem(modeKey)
     if (!saved && project.webSlot && !project.restricted && !project.blocked.length &&
-        !chat.turns && !project.pinned && !account?.ready && !routing.drafts.has(draftKey(chat.id, current.id, current.identity))) return 'website'
-    return saved === 'auto' || saved === 'local' || (saved === 'website' && !project.restricted && !project.blocked.length) ? saved : ''
+        !chat.turns && !project.pinned && !routing.drafts.has(draftKey(chat.id, current.id, current.identity))) return 'auto'
+    return saved === 'website' ? 'auto' : saved === 'auto' || saved === 'local' ? saved : ''
   })
   function switchMode(channel: Channels | '') {
     setMode(channel)
@@ -153,7 +153,8 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
       <select aria-label="Получатель" disabled={active || busy || loading || locked}
         value={mode || (!changed && profile ? profile.id : '')} onChange={e => {
           const id = e.target.value
-          if (id === 'auto' || id === 'website' || id === 'local') {
+          if (id === 'website') void web.open(web.selected)
+          else if (id === 'auto' || id === 'local') {
             switchMode(id); setError(''); setBundle(noBundle)
           } else if (id.startsWith('web:')) void web.open(Number(id.slice(4)))
           else if (mode && id === profile?.id && !changed) switchMode('')
@@ -162,7 +163,7 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
         {(!profile || changed) && <option value="" disabled>Выберите профиль</option>}
         <option value="auto">Авто · все ИИ</option>
         <option value="local">Ollama · локально</option>
-        <option value="website" disabled={project.restricted || !!project.blocked.length}>Web · в чате</option>
+        <option value="website" disabled={project.restricted || !!project.blocked.length}>Codex Web · открыть чат</option>
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
           {p.name}{p.id === project.pinned && ' · закреплён'}{!accounts[p.id]?.ready && ' · недоступен'}
         </option>)}
@@ -171,8 +172,7 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
         </optgroup>
       </select>
       <div className="min-w-0 flex-1">
-        {mode ? <small>{mode === 'auto' ? 'Короткие задачи — локально, сложные — Codex при доступности.' :
-          mode === 'local' ? 'Только модели на этом компьютере' : 'Автовыбор веб-профиля по типу задачи'}</small> : profile ? <>
+        {mode ? <small>{mode === 'local' ? 'Только на этом компьютере' : ''}</small> : profile ? <>
           {account?.login || account?.missingCli
             ? <button className="plain setup-link" onClick={() => guide(profile.id)}>Подключить профиль</button>
             : <Usage compact status={account} />}
@@ -202,7 +202,10 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
     </div>}
     <div className="dock">
       {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
-      {mode && !active ? <Unified key={mode} {...{mode,project,chat,profiles,accounts,rows,routing,refresh,web,locked,lock}}
+      {mode && active ? <div className="unified-working" role="status">
+        <small>Готовится ответ…</small>
+        <button className="send" aria-label="Остановить" onClick={stop}><Square fill="currentColor"/></button>
+      </div> : mode ? <Unified key={mode} {...{mode,project,chat,profiles,accounts,rows,routing,refresh,web,locked,lock}}
         current={changed ? '' : current.id} /> : <>
       {account?.ready && !selection.allowed && <p className="warning">Этот вариант недоступен. Выберите модель и уровень рассуждения.</p>}
       <div className="compose">
