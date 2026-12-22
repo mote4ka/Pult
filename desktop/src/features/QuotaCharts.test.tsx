@@ -35,3 +35,23 @@ it('isolates profiles and windows, limits the period and lets the keyboard inspe
   fireEvent.click(screen.getByRole('button', { name: '7 д' }))
   expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toContain('Использовано 82%')
 })
+it('draws one dashed line at the latest reported reset per window, even between checks', () => {
+  const readings = [
+    sample(100, 90, 150), sample(130, 85, 180), sample(160, 80),
+    sample(200, 95, 220), sample(300, 75, 500),
+    { ...sample(100, 20, 250), label: 'Неделя' },
+    { ...sample(300, 90, 600), label: 'Неделя' },
+  ]
+  render(<QuotaCharts series={[{ id: 'a', name: 'A', samples: readings }]} now={300} />)
+  const axes = screen.getAllByRole('slider')
+  const markers = (i: number) => Array.from(axes[i]!.querySelectorAll('line[stroke-dasharray]'))
+  expect(markers(0).map(l => l.getAttribute('x1'))).toEqual(['40', '60'])
+  expect(markers(1).map(l => l.getAttribute('x1'))).toEqual(['75'])
+  expect(markers(1)[0]!.querySelector('title')?.textContent).toContain('Сброс лимита')
+  expect(axes[0]!.getAttribute('aria-valuetext')).toContain('Сброс лимита')
+})
+
+it('does not infer a reset time from a correction, missing data or a future deadline', () => {
+  const points = chartPoints([sample(100, 50), sample(200, 70), sample(4500, 60, 4600)])
+  expect(points.every(p => p.start && p.boundary === null)).toBe(true)
+})

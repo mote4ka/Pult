@@ -16,6 +16,7 @@ export interface Model {
   label: string
   default: boolean
   efforts: string[]
+  fastTier?: string | null
   preferred: string | null
 }
 export interface Status {

@@ -525,6 +525,7 @@ mod tests {
             .find(|m| m.default)
             .unwrap_or(&first.status.models[0]);
         let generation = Generation {
+            service_tier: None,
             model: model.id.clone(),
             effort: model
                 .efforts

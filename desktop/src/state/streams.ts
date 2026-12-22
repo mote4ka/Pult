@@ -10,7 +10,7 @@ import { publish } from './workspace'
 interface Request {
   attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
-  generation: { model: string, effort: string | null }
+  generation: { model: string, effort: string | null, serviceTier?: string }
   text: string, context: string, fresh: boolean, approval: string | null
 }
 

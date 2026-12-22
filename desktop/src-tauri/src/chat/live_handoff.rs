@@ -87,6 +87,7 @@ async fn two_profile_handoff() {
         })
         .expect("No shared model");
     let generation = Generation {
+        service_tier: None,
         model: model.id.clone(),
         effort: model
             .efforts

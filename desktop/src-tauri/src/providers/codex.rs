@@ -229,6 +229,21 @@ pub(super) fn model_list(page: &Value) -> Vec<Model> {
                 .map(str::to_owned)
                 .filter(|s| efforts.contains(s))
                 .or_else(|| efforts.first().cloned());
+            // Use the advertised ID. Older CLIs only return additionalSpeedTiers.
+            let fast_tier = row["serviceTiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tier| tier["id"].as_str())
+                .chain(
+                    row["additionalSpeedTiers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str),
+                )
+                .find(|id| matches!(*id, "fast" | "priority"))
+                .map(str::to_owned);
             Some(Model {
                 id: id.into(),
                 label: row["displayName"].as_str().unwrap_or(id).into(),
@@ -238,6 +253,7 @@ pub(super) fn model_list(page: &Value) -> Vec<Model> {
                     .is_none_or(|m| m.iter().any(|v| v == "image")),
                 efforts,
                 preferred,
+                fast_tier,
             })
         })
         .collect()
@@ -507,6 +523,7 @@ pub(super) async fn chat(
         return Err(PROTOCOL);
     }
     pipe.write(json!({"id":6,"method":"turn/start","params":{"threadId":thread,"model":generation.model,"effort":generation.effort,
+        "serviceTier":generation.service_tier.as_deref().unwrap_or("default"),
         "input":crate::attachments::input(prompt, &progress.attachments),"sandboxPolicy":{"type":"readOnly","networkAccess":false},
         "approvalPolicy":"on-request"}})).await?;
     progress.attachments.clear();

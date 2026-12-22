@@ -71,6 +71,7 @@ async fn live_follow_up() {
         .find(|m| m.default)
         .unwrap_or(&client.status.models[0]);
     let generation = Generation {
+        service_tier: None,
         model: model.id.clone(),
         effort: model
             .efforts
@@ -135,6 +136,9 @@ impl Server {
         .await;
         let turn = self.receive("turn/start").await;
         assert_eq!(turn["params"]["threadId"], THREAD);
+        assert_eq!(turn["params"]["serviceTier"], "fast");
+        assert_eq!(turn["params"]["model"], "test");
+        assert_eq!(turn["params"]["effort"], "ultra");
         self.send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
             .await;
     }
@@ -164,8 +168,9 @@ async fn run(pipe: &mut Pipe, progress: &mut Progress) -> Result<String> {
     };
     let config = Config::new(&profile, data.path())?;
     let generation = Generation {
+        service_tier: Some("fast".into()),
         model: "test".into(),
-        effort: None,
+        effort: Some("ultra".into()),
     };
     let stream = tauri::ipc::Channel::new(|_| Ok(()));
     chat(

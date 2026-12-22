@@ -1,3 +1,21 @@
+.model-picker, .model-picker .model-option {
+  --model-color: color-mix(in srgb, var(--accent) var(--model-tint, 75%), var(--ink));
+}
+.model-picker .pick strong, .depth-model > span { color: var(--model-color); }
+.model-picker .model-option::before {
+  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--model-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--model-color) 12%, transparent);
+}
+.model-picker .speed-badge, .model-picker .depth-fast[aria-pressed=true] {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  color: var(--model-color);
+}
+.model-picker .speed-badge {
+  display: inline-flex; align-items: center; flex: none; gap: 1px; border-radius: 99px;
+  padding: 2px 5px; font-size: 11px; font-weight: 650;
+}
+.model-picker .speed-badge svg { width: 12px; height: 12px; }
+.speed-badge svg, .depth-fast[aria-pressed=true] svg { fill: currentColor; }
 .model-picker.codex-picker .pick {
   border-radius: 999px;
   padding: 5px 10px;
@@ -14,28 +32,45 @@
   background: color-mix(in srgb, var(--ink) 4%, var(--panel));
   border-color: color-mix(in srgb, var(--ink) 9%, transparent);
 }
+.depth-dial {
+  --level: color-mix(in srgb, var(--accent) var(--strength), var(--ink));
+  --track-start: color-mix(in srgb, var(--accent) var(--strength), var(--panel));
+}
 .depth-heading { display: grid; grid-template-columns: 30px minmax(0, 1fr) 30px; align-items: start; }
 .depth-heading .icon { width: 30px; height: 28px; color: var(--quiet); }
 .depth-heading .depth-model {
   min-width: 0; display: flex; flex-direction: column; padding: 2px 6px; gap: 0;
   background: transparent; color: var(--dim); border-color: transparent; white-space: normal;
 }
-.depth-model strong { font-size: 15px; color: var(--mint); font-weight: 650; }
-[data-theme=codex]:not([data-custom]) .depth-model strong { color: #94caff; }
+.depth-model strong { font-size: 15px; color: var(--level); font-weight: 650; }
 .depth-model > span { display: flex; align-items: center; max-width: 100%; font-size: 12px; }
 .depth-model svg { width: 12px; height: 12px; }
 .depth-controls { display: flex; align-items: center; gap: 9px; margin: 10px 1px 0; }
 .depth-controls button.depth-max {
-  border-radius: 50%; width: 30px; height: 30px; color: #535353;
-  background: white; box-shadow: 0 1px 4px #0002;
+  border-radius: 50%; width: 30px; height: 30px; color: var(--model-color);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
 }
-.depth-controls button.depth-max:enabled:hover { background: #d7edff; color: #004792; }
+.depth-controls button.depth-max:enabled:hover,
+.depth-dial[data-persistent] button.depth-max {
+  opacity: 1; background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+}
 .depth-controls .depth-max svg { width: 18px; height: 18px; }
 .depth-track {
   flex: 1; position: relative; height: 26px; border-radius: 30px;
   background: color-mix(in srgb, var(--ink) 16%, transparent);
 }
-.depth-fill { position: absolute; inset: 0 auto 0 0; background: #0085fa; border-radius: inherit; }
+.depth-fill {
+  position: absolute; inset: 0 auto 0 0; border-radius: inherit; overflow: hidden;
+  background: linear-gradient(105deg, var(--track-start), var(--accent) 66%, var(--level));
+}
+.depth-fill::after {
+  content: ""; position: absolute; inset: 0; opacity: .7;
+  background: radial-gradient(circle, var(--on-accent) 1px, transparent 1.4px) 2px 0 / 29px 17px,
+    radial-gradient(circle, var(--ink) 1px, transparent 1.5px) 6px 6px / 41px 19px;
+}
+.depth-dial[data-persistent] .depth-fill { inset-inline-end: -12px; width: auto !important; }
+.depth-dial[data-persistent] .depth-track { box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 38%, transparent); }
 .depth-stops { position: absolute; inset: 0 14px; display: flex; justify-content: space-between; align-items: center; }
 .depth-stops i { width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 36%, transparent); }
 .depth-track input[type=range] {
@@ -45,8 +80,29 @@
 }
 .depth-track input::-webkit-slider-thumb {
   appearance: none; -webkit-appearance: none; width: 33px; height: 33px;
-  border: none; border-radius: 50%; background: white; box-shadow: 0 1px 5px #0003;
+  border: none; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--panel), 0 1px 6px #0004;
 }
 .depth-track input::-moz-range-thumb {
-  width: 33px; height: 33px; border: none; border-radius: 50%; background: white; box-shadow: 0 1px 5px #0003;
+  width: 33px; height: 33px; border: none; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--panel), 0 1px 6px #0004;
+}
+@keyframes depth-rise {
+  from { opacity: 0; transform: translateY(3px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes depth-drift {
+  to { background-position: 31px 0, -35px 6px; }
+}
+@keyframes depth-spark {
+  45% { transform: scale(1.3) rotate(-12deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=on] .depth-dial, [data-motion=on] .depth-model strong,
+  [data-motion=on] .speed-badge { animation: depth-rise 160ms ease-out; }
+  [data-motion=on] .depth-fill { transition: width 120ms ease-out; }
+  [data-motion=on] .depth-fill::after { animation: depth-drift 6s linear infinite; }
+  [data-motion=on] .depth-dial[data-persistent] .depth-fill::after { animation-duration: 2s; }
+  [data-motion=on] .depth-fast[aria-pressed=true] svg,
+  [data-motion=on] .depth-dial[data-persistent] .depth-max svg { animation: depth-spark 280ms ease-out; }
+  [data-motion=on] .depth-heading button, [data-motion=on] .depth-max,
+  [data-motion=on] .model-picker .pick strong { transition: color 180ms, background-color 180ms, box-shadow 180ms; }
 }

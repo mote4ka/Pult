@@ -132,18 +132,23 @@ pub struct Model {
     pub efforts: Vec<String>,
     pub preferred: Option<String>,
     pub images: bool,
+    #[serde(rename = "fastTier")]
+    pub fast_tier: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Generation {
     pub model: String,
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
 }
 impl Generation {
     pub fn check(&self, status: &Account) -> Result<()> {
         if status.models.iter().any(|m| {
             m.id == self.model
+                && (self.service_tier.is_none() || self.service_tier == m.fast_tier)
                 && match &self.effort {
                     Some(e) => m.efforts.contains(e),
                     None => m.efforts.is_empty(),

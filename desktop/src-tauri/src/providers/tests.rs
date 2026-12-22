@@ -61,20 +61,41 @@ fn sign_in_is_not_a_repair_for_an_existing_account() {
 }
 
 #[test]
+fn speed_requires_a_matching_catalog_entry() {
+    let list = codex::model_list(&json!({"data":[
+        {"model":"legacy","additionalSpeedTiers":["fast"]},
+        {"model":"standard","serviceTiers":[{"id":"default"}]},
+        {"model":"priority","serviceTiers":[{"id":"priority"}]}
+    ]}));
+    assert_eq!(list[0].fast_tier.as_deref(), Some("fast"));
+    assert!(list[1].fast_tier.is_none());
+    assert_eq!(json!(list[2])["fastTier"], "priority");
+    let old: Generation = serde_json::from_value(json!({"model":"legacy","effort":null})).unwrap();
+    assert!(old.service_tier.is_none());
+}
+
+#[test]
 fn validate_model_and_effort_together() {
     let mut account = Account {
         models: codex::model_list(&json!({"data":[
-            {"model":"main","displayName":"Visible","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]},
+            {"model":"main","displayName":"Visible","isDefault":true,"serviceTiers":[{"id":"default"},{"id":"fast"}],"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]},
             {"model":"hidden","hidden":true}
         ]})),
         ..Account::default()
     };
     assert_eq!(account.models.len(), 1);
     let mut choice = Generation {
+        service_tier: None,
         model: "main".into(),
         effort: Some("medium".into()),
     };
     assert!(choice.check(&account).is_ok());
+    choice.service_tier = Some("fast".into());
+    assert!(choice.check(&account).is_ok());
+    assert_eq!(json!(choice)["serviceTier"], "fast");
+    choice.service_tier = Some("other".into());
+    assert!(choice.check(&account).is_err());
+    choice.service_tier = None;
     choice.effort = Some("unknown".into());
     assert!(choice.check(&account).is_err());
     account.models.clear();

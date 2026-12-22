@@ -8,12 +8,19 @@ type Series = { id: string, name: string, samples: readonly QuotaSample[] }
 export function chartPoints(samples: readonly QuotaSample[]) {
   const first = samples[0]?.checkedAt ?? 0
   const span = (samples.at(-1)?.checkedAt ?? first) - first
-  return samples.map(({ checkedAt, left }, i) => {
+  const position = (time: number) => span ? (time - first) / span * 100 : 50
+  let deadline: number | null = null
+  return samples.map(({ checkedAt, left, reset }, i) => {
     const prev = samples[i - 1]
-    // A reset or a long gap is not a continuous change in spending.
-    const start = !prev || checkedAt - prev.checkedAt > 3600 || left > prev.left ||
-      (prev.reset !== null && prev.reset <= checkedAt)
-    return { checkedAt, used: 100 - left, x: span ? (checkedAt - first) / span * 100 : 50, start }
+    // A later check can move the deadline or omit it. Plot each known
+    // boundary once, at its own timestamp even across a gap in checks.
+    const boundary = deadline !== null && deadline <= checkedAt
+      ? { time: deadline, x: position(deadline) } : null
+    const recovered = !!prev && left > prev.left
+    const start = !prev || checkedAt - prev.checkedAt > 3600 || recovered || !!boundary
+    if (boundary || recovered) deadline = null
+    if (reset !== null && reset > checkedAt) deadline = reset
+    return { checkedAt, used: 100 - left, x: position(checkedAt), start, boundary }
   })
 }
 
@@ -40,7 +47,7 @@ function Plot({ label, samples }: { label: string, samples: QuotaSample[] }) {
       <div aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
       <div className="quota-trace" role="slider" aria-label={quotaText(label) + ' · ' + tr('Quota use')}
         tabIndex={0} aria-valuemin={0} aria-valuemax={last} aria-valuenow={index}
-        aria-valuetext={time + ' · ' + value} onBlur={() => setCursor(undefined)}
+        aria-valuetext={time + ' · ' + value + (point.boundary ? ' · ' + tr('Quota reset · {0}', plotTime(point.boundary.time)) : '')} onBlur={() => setCursor(undefined)}
         onPointerLeave={() => setCursor(undefined)} onPointerMove={event => {
           const box = event.currentTarget.getBoundingClientRect()
           if (!box.width) return
@@ -59,6 +66,12 @@ function Plot({ label, samples }: { label: string, samples: QuotaSample[] }) {
         }}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 0H100 M0 50H100 M0 100H100" stroke="var(--edge)" vectorEffect="non-scaling-stroke" />
+          {points.map(({ boundary }) => boundary && <line key={boundary.time}
+            x1={boundary.x} x2={boundary.x} y1="0" y2="100"
+            stroke="var(--accent)" strokeOpacity=".72" strokeWidth="1.5" strokeDasharray="4 4"
+            vectorEffect="non-scaling-stroke">
+            <title>{tr('Quota reset · {0}', plotTime(boundary.time))}</title>
+          </line>)}
           <path d={path} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round"
             vectorEffect="non-scaling-stroke" />
         </svg>
@@ -101,6 +114,6 @@ export function QuotaCharts({ series, now }: { series: Series[], now: number }) 
       {Array.from(groups, ([label, samples]) =>
         <Plot key={active.id + ':' + range + ':' + label} label={label} samples={samples} />)}
     </div> : <small>{tr('No quota readings for this period.')}</small>}
-    <small>{tr('Each point shows the share used at a Codex check. Gaps mark resets or breaks between checks.')}</small>
+    <small>{tr('Points show usage at each check. Vertical dashed lines mark quota resets.')}</small>
   </section>
 }

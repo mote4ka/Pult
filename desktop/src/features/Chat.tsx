@@ -12,7 +12,7 @@ import { Activity } from './Activity'
 import { AccessBadge, PermissionCard } from './AgentPermissions'
 import { DraftIndicator } from './Drafts'
 import { Answer, Message } from './Message'
-import { generation, ModelPicker } from './ModelPicker'
+import { generation, ModelPicker, useChatSpeed } from './ModelPicker'
 import type { Conversation, Profile, Project } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
@@ -67,6 +67,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const last = rows.at(-1)
   const interrupted = last && last.state !== 'done' && (last.text.trim() || last.answer.trim()) ? last : undefined
   const key = draftKey(chat.id, current.id, current.identity)
+  const speed = useChatSpeed(key, selection.model)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
   const scope = JSON.stringify([key, rules, account?.version, seen])
@@ -208,7 +209,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     setError('')
     setBundle(noBundle)
     void transmit({
-      chat: chat.id, generation: { model: selection.model.id, effort: selection.effort },
+      chat: chat.id, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier },
       revision: data.revision, profile: profile.id, project: project.id, version: account.version,
       ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
@@ -347,7 +348,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
-          <ModelPicker chat={chat} models={models} disabled={active} />
+          <ModelPicker speed={speed} chat={chat} models={models} disabled={active} />
           {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button>}
           {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}

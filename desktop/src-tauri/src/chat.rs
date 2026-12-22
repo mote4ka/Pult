@@ -777,6 +777,7 @@ mod tests {
         Request {
             chat: "first".into(),
             generation: Generation {
+                service_tier: None,
                 model: "test".into(),
                 effort: Some("low".into()),
             },

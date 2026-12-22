@@ -11,7 +11,7 @@ import { DraftIndicator, DraftMark } from './Drafts'
 import { Glass } from './Glass'
 import { Answer } from './Message'
 import { LocalTransfer, type Transfer } from './LocalTransfer'
-import { generation, ModelPicker } from './ModelPicker'
+import { generation, ModelPicker, useChatSpeed } from './ModelPicker'
 import { recipient, type Status } from './Usage'
 import './local-chats.css'
 
@@ -212,6 +212,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer,
     effort: thread.effort && original?.efforts.includes(thread.effort) ? thread.effort : original?.preferred ?? null,
   }
   const selection = generation({ id, ...choice }, models)
+  const speed = useChatSpeed(draftKey, selection.model)
   const canSend = !thread.archived && !!text.trim() && (job
     ? canSteer(job, 'codex', account?.identity)
     : status === 'ready' && !!head && account?.ready && selection.allowed)
@@ -260,7 +261,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer,
     const delivered = library.book.take(draftKey)
     void transmit({
       chat: id, project: '', revision: 0, profile: 'codex', identity: account.identity, version: account.version,
-      text, generation: { model: selection.model.id, effort: selection.effort }, context: '', approval: null, fresh: false,
+      text, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier }, context: '', approval: null, fresh: false,
     }, [], () => { library.refresh(thread.id); refresh('codex') }, () => {
       if (!library.book.entries.has(draftKey)) change(text)
     }, head, delivered)
@@ -311,7 +312,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer,
         <div className="editor-actions">
           <small className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>Codex</small>
           {draft && <DraftIndicator book={library.book} draftKey={draftKey} draft={draft} open={manageDrafts} />}
-          <ModelPicker chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
+          <ModelPicker speed={speed} chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
           {job && <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button>}
           {(!job || !!text.trim()) && <button className="send" aria-label={tr('Send')} aria-busy={!!job?.steering}
             title={job ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}

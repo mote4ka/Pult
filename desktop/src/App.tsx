@@ -297,7 +297,7 @@ function Workspace() {
       { text: tr("Accounts"), icon: Users, separate: true, run: () => setPool(true) },
       { text: tr("Settings"), icon: Settings2, run: () => showPreferences('General') },
     ])
-  }} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
+  }} data-motion={themes.motion ? "on" : "off"} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
     {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
