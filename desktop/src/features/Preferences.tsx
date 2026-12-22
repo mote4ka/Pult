@@ -1,10 +1,11 @@
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { PermissionsPanel } from './AgentPermissions'
 import { Backups } from './Backups'
 import type { DraftBook } from '../state/drafts'
 import { useStreams } from '../state/streams'
 import { UpdatePanel, type Updates } from './Updates'
-import { ArrowDownToLine, Bell, Database, Palette, Settings2, X } from 'lucide-react'
+import { ArrowDownToLine, Bell, Database, Palette, Settings2, ShieldCheck, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
@@ -38,6 +39,7 @@ export function readSettings(): Settings {
 const sections = [
   { title: "General", icon: Settings2 },
   { title: "Customization", icon: Palette },
+  { title: "Agent permissions", icon: ShieldCheck },
   { title: "Notifications", icon: Bell },
   { title: "Updates", icon: ArrowDownToLine },
   { title: "Backups", icon: Database },
@@ -72,6 +74,7 @@ export function Preferences({ settings, save, close, tray, book, themes, updates
 }) {
   const { selection, system } = useLanguage()
   const [section, setSection] = useState<Section>("General")
+  const [policyDirty, setPolicyDirty] = useState(false)
   const [working, setPending] = useState(false)
   const pending = working || !!updates.progress
   const draftLink = (book.hasContent || book.error) && <button className="plain draft-link"
@@ -97,7 +100,7 @@ export function Preferences({ settings, save, close, tray, book, themes, updates
   }
   return <dialog ref={ref} aria-labelledby="prefs-title" onCancel={e => {
     e.preventDefault()
-    if (pending) return
+    if (pending || policyDirty) return
     if (editing) { setEditing(false); themes.setPreview(null) }
     else close()
   }} className="preferences">
@@ -114,12 +117,12 @@ export function Preferences({ settings, save, close, tray, book, themes, updates
         <h2 id="prefs-title">{tr("Settings")}</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing} onClick={() => setSection(title)}><Icon />{tr(title)}{title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
+            disabled={pending || editing || policyDirty} onClick={() => setSection(title)}><Icon />{tr(title)}{title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">
           <h3>{tr(section)}</h3>
-          <button className="icon" aria-label={tr("Close")} disabled={pending} onClick={() => {
+          <button className="icon" aria-label={tr("Close")} disabled={pending || policyDirty} onClick={() => {
             themes.setPreview(null)
             close()
           }}><X /></button>
@@ -146,6 +149,7 @@ export function Preferences({ settings, save, close, tray, book, themes, updates
             </dl>
             {tray && <p>{tr("Choose “Hide window” in the tray menu to keep Pult running in the background. Closing the window quits the app.")}</p>}
           </>}
+          {section === "Agent permissions" && <PermissionsPanel dirty={setPolicyDirty} pending={pending} working={setPending} />}
           {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}
           {section === "Notifications" && <>
@@ -171,7 +175,7 @@ export function Preferences({ settings, save, close, tray, book, themes, updates
             {draftLink}
           </>}
         </div>
-        {!editing && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>{tr("Done")}</button></div>}
+        {!editing && !policyDirty && <div className="prefs-footer"><button className="primary" disabled={pending} onClick={close}>{tr("Done")}</button></div>}
       </div>
     </div>
   </dialog>

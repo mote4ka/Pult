@@ -42,13 +42,27 @@ impl Action {
 
     pub fn project(call: &Value, id: &str) -> Self {
         let kind = match call["tool"].as_str() {
-            Some("project_read") => "read",
-            Some("project_write") => "write",
+            Some("project_read" | "project_external_read") => "read",
+            Some("project_write" | "project_mkdir") => "write",
+            Some("project_delete") => "edit",
+            Some("project_fetch") => "search",
+            Some("project_mcp") => "tool",
+            Some("project_exec" | "project_git") => "command",
             Some("project_list") => "list",
             _ => "file",
         };
         let path = call["arguments"]["path"].as_str().unwrap_or_default();
-        let detail = if path.starts_with(['/', '\\']) || path.contains(':') {
+        let detail = if kind == "command" || kind == "tool" {
+            let args = &call["arguments"];
+            if call["tool"] == "project_git" {
+                match args["action"].as_str() {
+                    Some(action @ ("status" | "diff" | "log")) => format!("git {action}"),
+                    _ => "git".into(),
+                }
+            } else {
+                filename(args["program"].as_str().unwrap_or_default())
+            }
+        } else if path.starts_with(['/', '\\']) || path.contains(':') {
             filename(path)
         } else {
             clip(path)
@@ -105,10 +119,9 @@ impl Action {
             "webSearch" => ("search", clip(item["query"].as_str().unwrap_or_default())),
             "mcpToolCall" => ("tool", clip(item["tool"].as_str().unwrap_or_default())),
             "dynamicToolCall"
-                if !matches!(
-                    item["tool"].as_str(),
-                    Some("project_read" | "project_write" | "project_list")
-                ) =>
+                if !item["tool"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("project_")) =>
             {
                 ("tool", clip(item["tool"].as_str().unwrap_or_default()))
             }

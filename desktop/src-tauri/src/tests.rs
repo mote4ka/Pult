@@ -295,7 +295,7 @@ fn newer_schema_is_never_downgraded() {
     let (_dir, s) = fixture();
     Connection::open(&s.file)
         .unwrap()
-        .execute_batch("PRAGMA user_version=9")
+        .execute_batch("PRAGMA user_version=10")
         .unwrap();
     assert!(s.workspace().is_err());
 }

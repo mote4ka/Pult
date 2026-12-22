@@ -1,6 +1,6 @@
 import { tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
+import { ShieldAlert, Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
   Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
@@ -41,6 +41,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, dr
     if (group) fold(prev => prev[group] ? { ...prev, [group]: false } : prev)
   }, [chat?.id, chat?.group])
   const status = useStreams(s => s.status)
+  const waiting = useStreams(s => Object.entries(s.jobs).filter(([, job]) => job?.permission).map(([id]) => id).join(' '))
   const visibleDrafts = draftTargets(library.book, data, accounts)
   const draftIds = new Set(visibleDrafts.map(item => item.id))
   const active = data.chats.filter(c => !c.archived && (
@@ -104,7 +105,9 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, dr
         onClick={() => go(c)} title={group + ' / ' + name}>
         {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
         {draftIds.has(c.id) && <DraftMark />}
-        {state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
+        {waiting.split(' ').includes(c.id)
+          ? <span className="thread-permission" title={tr('Permission requested')}><ShieldAlert size={15} aria-label={tr('Permission requested')} /></span>
+          : state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>
       <button className="icon reveal" data-menu aria-label={tr("Chat actions for ") + name}
         onClick={e => chatMenu(e, c)}><Ellipsis /></button>

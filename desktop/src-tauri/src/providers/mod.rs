@@ -16,6 +16,7 @@ pub enum Event {
     Commentary(String),
     Answer,
     Accepted,
+    Permission(Option<crate::permissions::Prompt>),
     Tokens(i64),
 }
 
@@ -34,7 +35,7 @@ pub struct Progress {
 impl Progress {
     pub fn record(&mut self, event: &Event) {
         match event {
-            Event::Preview(_) | Event::Accepted => (),
+            Event::Permission(_) | Event::Preview(_) | Event::Accepted => (),
             Event::Text(text) => self.partial.push_str(text),
             Event::Answer => self.partial.clear(),
             Event::Commentary(text) => self

@@ -9,6 +9,7 @@ import type { Themes } from '../state/themes'
 import { Files, PickFiles } from './Attachments'
 import { blankDraft, prepareFiles, type Draft } from '../state/attachments'
 import { Activity } from './Activity'
+import { AccessBadge, PermissionCard } from './AgentPermissions'
 import { DraftIndicator } from './Drafts'
 import { Answer, Message } from './Message'
 import { generation, ModelPicker } from './ModelPicker'
@@ -43,7 +44,7 @@ export function Chat({ theme, glass, effect, manageDrafts, target, review, trans
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
-  const { rows, job, error: failure } = useConversation(chat, project.files)
+  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
   const active = !!job
   const pending = job?.operation
   const answer = job?.answer
@@ -245,6 +246,7 @@ export function Chat({ theme, glass, effect, manageDrafts, target, review, trans
           {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
+      {project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} />}
       {back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
@@ -289,6 +291,8 @@ export function Chat({ theme, glass, effect, manageDrafts, target, review, trans
       {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
     </div>}
     <div className="dock">
+      {job?.permission && <PermissionCard key={job.permission.id} prompt={job.permission} operation={job.operation}
+        project={project.name} profile={accountName(job.profile)} />}
       {(error || job?.steerError || failure) && <p role="alert" className="warning">{error || job?.steerError || failure}</p>}
       {account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
       <div className="compose">

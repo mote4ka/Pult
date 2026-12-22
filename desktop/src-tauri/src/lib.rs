@@ -5,6 +5,8 @@ mod context_log;
 mod domain;
 mod files;
 mod language;
+mod permissions;
+mod project_tools;
 mod providers;
 mod recovery;
 mod repository;
@@ -149,6 +151,8 @@ pub fn run() {
             tray::connect_tray,
             language::configure_language,
             link_repository,
+            permissions::save_permissions,
+            permissions::answer_permission,
             files::link_files,
             files::pick_project_folder,
             repository_status,

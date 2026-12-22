@@ -42,6 +42,7 @@ pub struct Project {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub permissions: crate::permissions::Settings,
     pub draft_scope: String,
     pub revision: i64,
     pub imported: bool,

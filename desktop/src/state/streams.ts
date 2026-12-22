@@ -1,3 +1,4 @@
+import type { Prompt } from './agentPermissions'
 import { useEffect } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
@@ -13,9 +14,10 @@ interface Request {
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Progress = { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+type Progress = { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
 type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
 export type Running = {
+  permission?: Prompt | null
   started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
   operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
   stepOffset?: number, additions?: Addition[], steering?: Promise<void>, ending?: boolean, steerError?: string
@@ -31,7 +33,7 @@ export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors:
 const empty: Turn[] = []
 
 // Only the visible conversation and in-flight requests retain a copy of the history.
-export function useConversation(chat: Conversation, files?: string | null) {
+export function useConversation(chat: Conversation, files?: string | null, policy?: number) {
   const id = chat.id
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
@@ -42,7 +44,7 @@ export function useConversation(chat: Conversation, files?: string | null) {
       status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
     }))
     return () => useStreams.setState({ view: undefined })
-  }, [id, files])
+  }, [id, files, policy])
   useEffect(() => {
     if (job || rows.length === chat.turns) return
     let cancelled = false
@@ -52,7 +54,7 @@ export function useConversation(chat: Conversation, files?: string | null) {
       if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
     })
     return () => { cancelled = true }
-  }, [id, chat.turns, !!job, rows.length])
+  }, [id, chat.turns, !!job, rows.length, files, policy])
   return { job, rows: job?.rows ?? rows, error }
 }
 
@@ -133,7 +135,7 @@ function stepUpdate(job: Running, value: Step) {
 }
 
 export function canSteer(job: Running, profile: string | undefined, identity: string | undefined) {
-  return job.accepted && !job.ending && !job.steering && job.profile === profile && job.identity === identity
+  return job.accepted && !job.permission && !job.ending && !job.steering && job.profile === profile && job.identity === identity
 }
 
 // Never convert a late follow-up into a fresh turn. The draft stays intact
@@ -197,6 +199,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
         const job = state.jobs[id]
         if (job?.operation !== operation) return state
         const update = event.kind === 'accepted' ? { accepted: true }
+          : event.kind === 'permission' ? { permission: event.value }
           : event.kind === 'tokens' ? { tokens: event.value }
           : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
           : stepUpdate(job, event.value)

@@ -1,6 +1,7 @@
 //! Project files are an explicit capability, independent of the Git context preview.
 use crate::{
     domain::{Change, Failure, Result, Snapshot},
+    permissions::{Grant, Prompts},
     providers::digest,
     repository::identity,
     storage::Store,
@@ -102,9 +103,9 @@ pub async fn link_files(
 ) -> Result<Option<Snapshot>> {
     let Some(choice) = rfd::AsyncFileDialog::new()
         .set_title(crate::language::label(
-            "Connect a folder for Codex to read and write",
-            "Подключить папку для чтения и записи Codex",
-            "连接文件夹以供 Codex 读写",
+            "Connect a working folder using the default agent permissions",
+            "Подключить папку с общими правами агента",
+            "使用默认代理权限连接文件夹",
         ))
         .pick_folder()
         .await
@@ -177,6 +178,15 @@ impl Store {
                 }
                 Ok(FileArea {
                     dir,
+                    root: path.to_owned(),
+                    grant: Grant {
+                        fingerprint: expected,
+                        store: self.clone(),
+                        project: project.to_owned(),
+                        profile: String::new(),
+                        operation: String::new(),
+                        prompts: Default::default(),
+                    },
                     seen: HashMap::new(),
                 })
             })
@@ -186,10 +196,12 @@ impl Store {
 
 pub struct FileArea {
     dir: Dir,
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) grant: Grant,
     seen: HashMap<String, String>,
 }
 
-fn allowed(name: &str) -> bool {
+pub(crate) fn allowed(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
         && !name.ends_with(['.', ' '])
@@ -210,7 +222,18 @@ fn allowed(name: &str) -> bool {
 }
 
 impl FileArea {
-    pub fn specs() -> Value {
+    pub(crate) fn bind(
+        &mut self,
+        operation: &str,
+        profile: &str,
+        prompts: std::sync::Arc<Prompts>,
+    ) {
+        self.grant.profile = profile.to_owned();
+        self.grant.operation = operation.to_owned();
+        self.grant.prompts = prompts;
+    }
+
+    pub(crate) fn file_specs() -> Value {
         let tool = |name: &str, description: &str, write: bool| {
             let mut props = json!({"path":{"type":"string","description":"Relative path using / separators. Use . for the project root."}});
             let mut required = vec!["path"];
@@ -225,6 +248,8 @@ impl FileArea {
         json!([
             tool("project_list","List files and directories in the linked project folder.",false),
             tool("project_read","Read a UTF-8 project file. Read first before replacing an existing file.",false),
+            tool("project_mkdir","Create a single directory under an existing project directory.",false),
+            tool("project_delete","Delete one previously read text file or an empty directory on explicit request.",false),
             tool("project_write","Create or replace a UTF-8 file in the project folder. Use only for requested edits. Read existing files first in this turn.",true)
         ])
     }
@@ -266,7 +291,7 @@ impl FileArea {
         Ok(data)
     }
 
-    fn run(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
+    pub(crate) fn run(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
         if tool == "project_list" {
             let dir = if path == "." {
                 self.dir.try_clone().map_err(|_| FILE)?
@@ -305,6 +330,24 @@ impl FileArea {
                 let data = Self::read(&dir, &name)?;
                 self.seen.insert(path.to_owned(), digest(&data));
                 Ok(data)
+            }
+            "project_mkdir" => {
+                dir.create_dir(&name).map_err(|_| FILE)?;
+                Ok(format!("Created {path}"))
+            }
+            "project_delete" => {
+                let info = dir.symlink_metadata(&name).map_err(|_| FILE)?;
+                if info.is_dir() {
+                    dir.remove_dir(&name).map_err(|_| FILE)?;
+                } else if info.is_file()
+                    && self.seen.get(path) == Some(&digest(&Self::read(&dir, &name)?))
+                {
+                    dir.remove_file(&name).map_err(|_| FILE)?;
+                    self.seen.remove(path);
+                } else {
+                    return Err(CHANGED);
+                }
+                Ok(format!("Deleted {path}"))
             }
             "project_write" => {
                 let content = args["content"]
@@ -345,16 +388,6 @@ impl FileArea {
             }
             _ => Err(FILE),
         }
-    }
-
-    pub fn call(&mut self, params: &Value) -> Value {
-        let tool = params["tool"].as_str().unwrap_or_default();
-        let args = &params["arguments"];
-        let path = args["path"].as_str().unwrap_or_default();
-        let result = self.run(tool, path, args);
-        let success = result.is_ok();
-        let text = result.unwrap_or_else(|e| e.0.into());
-        json!({"contentItems":[{"type":"inputText","text":text}],"success":success})
     }
 }
 
@@ -491,6 +524,7 @@ mod tests {
             let mut client=Client::connect(&config,&first.status.servers,true,session.as_deref()).await.unwrap();
             client.status.authorize(&first.status.identity).unwrap();
             let mut progress=Progress{files:db.file_area(&id).unwrap(),..Default::default()};
+            progress.files.as_mut().unwrap().bind("test", "codex", Default::default());
             let stream=tauri::ipc::Channel::new(|_|Ok(()));
             let started=std::time::Instant::now();
             let result=tokio::time::timeout(std::time::Duration::from_secs(120),

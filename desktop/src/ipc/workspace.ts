@@ -44,6 +44,7 @@ export interface Conversation {
   effort: string | null
 }
 export interface Snapshot {
+  permissions?: import('../state/agentPermissions').AgentPermissions
   draftScope?: string
   chats: Conversation[]
   revision: number

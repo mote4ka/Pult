@@ -149,7 +149,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
           {picked && <button type="button" className="plain" disabled={busy} onClick={() => setPicked(undefined)}>{tr("Remove")}</button>}
         </div>
         {picked && <p className="file-path">{picked.path}</p>}
-        <p>{tr("Once you create the project, all allowed profiles can read and modify files in this folder. By default, all enabled profiles have access.")}</p>
+        <p>{tr("The default agent permissions apply to all allowed profiles. Check Settings → Agent permissions before linking a folder.")}</p>
       </div>}
       {model.kind === 'deleteChat' && <p>{tr("Chat “{0}” and its history will be deleted from Pult. You can't undo this.", model.chat.title || tr("New chat"))}</p>}
       {kind === 'deleteProject' && <>

@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.20.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.21.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -25,6 +25,10 @@ Since 0.11.0, open **Settings → Updates**. Pult checks GitHub at startup and e
 
 Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, quit Pult and copy the database folder. Keep your local data if you uninstall the app. [Recovery instructions](desktop/README.md#обновление-и-восстановление).
 
+## Agent permissions
+
+Open **Settings → Agent permissions** to choose Restricted, Normal or Full access. Set defaults or override them per linked folder. Normal asks for approval in chat before launching programs. Programs run with your system privileges and can access files outside the project. Only grant automatic execution to trusted projects and accounts.
+
 ## Chats and models
 
 Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
@@ -36,7 +40,7 @@ While a reply is in progress, you can switch projects, open Accounts, send a que
 - **Right-click** a chat, project, folder or account for its actions. Copy a message, code block or selection. In the message field you can cut, copy, paste and select all.
 - **Delete** a chat or project from its menu. After confirmation Pult removes the local history, including archived chats in a deleted project. Local files and accounts are preserved. Archive a chat to hide it temporarily.
 - **Chat folders** are created with the folder-plus icon next to a project. Use **… → Move** to choose an existing folder or create one. Deleting a folder keeps its chats in the project.
-- **Working folders** can be connected when you create a project or later with **Folder** above the chat. Codex immediately gains read and write access to text files. Choose a folder without secrets. The selected account's model receives the contents of files it reads. [Scope of file access](desktop/README.md#рабочая-папка-на-компьютере).
+- **Working folders** can be connected when you create a project or later with **Folder** above the chat. The default agent permissions apply when linking a folder. Choose a folder without secrets. The selected account's model receives the contents of files it reads. [Scope of file access](desktop/README.md#рабочая-папка-на-компьютере).
 - **Recent** shows up to 15 conversations across projects. Pinned chats have their own list. Use **…** to rename, pin or archive a chat. Find the archive at the bottom of the sidebar.
 - **Model and reasoning effort** are saved per chat. A new chat inherits the last manual choice. Opening an older chat preserves that default. Codex CLI supplies the available options.
 - **Replies** stream into the chat with LaTeX formulas, tables, task lists and code blocks. Copy the full reply or a single block.

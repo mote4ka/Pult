@@ -29,6 +29,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
+    pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,
     cache: Mutex<HashMap<String, Account>>,
     inspections: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -726,6 +727,13 @@ pub async fn send_message(
         files: state.file_area(&request.project)?,
         ..Default::default()
     };
+    if let Some(area) = &mut progress.files {
+        area.bind(
+            &request.operation,
+            &request.profile,
+            runtime.prompts.clone(),
+        );
+    }
     let id = state.begin(&request)?;
     progress.inbox = Some(runtime.listen(&request, &client.status, Some(id))?);
     if let Some(review) = request.review {

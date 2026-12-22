@@ -53,7 +53,7 @@ export function WorkFolder({ project }: { project: Project }) {
   return <section className="work-folder">
     <strong>{project.name}</strong>
     {project.files && <p className="file-path">{project.files}</p>}
-    <p>{tr("Choosing a folder lets Codex read and edit text files in every chat in the project. Opened file contents are sent to the selected account for processing.")}</p>
+    <p>{tr("Linking a folder applies the default agent permissions. Tools may run programs and send their output to the chosen account. Review Agent permissions in Settings first.")}</p>
     <p>{tr("Choose a folder without secrets. Changing or disconnecting the folder starts a new session. Chat history stays in Pult.")}</p>
     <div className="flex items-center gap-2">
       <button type="button" disabled={busy || choosing} onClick={() => void connect()}>

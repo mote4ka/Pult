@@ -97,7 +97,7 @@ pub(crate) fn current_settings(db: &Connection, revision: i64) -> Result<bool> {
     )?)
 }
 
-fn reset_project_sessions(db: &Connection, project: &str) -> Result<()> {
+pub(crate) fn reset_project_sessions(db: &Connection, project: &str) -> Result<()> {
     db.execute(
         "DELETE FROM chat_sessions WHERE chat IN (SELECT id FROM chats WHERE project=?1)",
         [project],
@@ -382,7 +382,7 @@ impl Store {
                 }
                 tx.execute_batch(include_str!("../migrations/002_chat.sql"))?;
             }
-            2..=8 => (),
+            2..=9 => (),
             _ => {
                 return Err(Failure(
                     "Версия базы не поддерживается. Проверьте версию Pult.",
@@ -406,6 +406,9 @@ impl Store {
         }
         if version < 8 {
             tx.execute_batch(include_str!("../migrations/008_context_info.sql"))?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("../migrations/009_agent_permissions.sql"))?;
         }
         tx.commit()?;
         Ok(db)
@@ -503,6 +506,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
+            permissions: crate::permissions::Settings::read(db)?,
             // Different data directories can both contain the starter chat "first".
             draft_scope: crate::providers::digest(&format!("{:?}", self.file)),
             chats,

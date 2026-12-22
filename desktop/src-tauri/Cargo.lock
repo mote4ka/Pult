@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "pult-desktop"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "cap-std",

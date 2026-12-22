@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
+import { PermissionCard } from './features/AgentPermissions'
+import { rights, type Rules } from './state/agentPermissions'
 import { Steps } from './features/Activity'
 import { Usage, type Status } from './features/Usage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -1818,5 +1820,44 @@ describe('Draft management', () => {
     expect(field.value).toBe('')
     expect(dialog.getByText('Черновиков нет')).toBeTruthy()
     expect(localStorage.getItem('pult.draft.v1:ui:["atlas","a","a-login"]')).toBeNull()
+  })
+})
+
+describe('Agent permissions', () => {
+  it('saves a project preset separately and can return to inherited rules', async () => {
+    const data = seed()
+    data.projects[0]!.files = '/work/atlas'
+    const full = Object.fromEntries(rights.map(k => [k, 'allow'])) as Rules
+    const restricted = Object.fromEntries(rights.map(k => [k, k === 'read' ? 'allow' : 'deny'])) as Rules
+    const normal: Rules = { ...restricted, write: 'allow', build: 'ask', terminal: 'ask' }
+    data.permissions = { defaults: normal, projects: {}, presets: { full, restricted, normal } }
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce(data)
+    render(<App />)
+    fireEvent.click(await screen.findByLabelText('Настройки'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Права агента' }))
+    const group = await screen.findByRole('group', { name: 'Наборы разрешений' })
+    fireEvent.click(within(group).getByText('Полный доступ'))
+    expect(screen.getByText(/Программы запускаются с вашими/)).toBeDefined()
+    fireEvent.click(within(group).getByText('Ограниченный'))
+    expect((screen.getByLabelText('Прочие команды терминала') as HTMLSelectElement).value).toBe('deny')
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...data, revision: 4, permissions: { ...data.permissions, projects: { atlas: restricted } },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Права сохранены')
+    expect(invoke).toHaveBeenCalledWith('save_permissions', { revision: 3, project: 'atlas', rules: restricted })
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть общие правила' }))
+    vi.mocked(invoke).mockResolvedValueOnce({ ...data, revision: 5 })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Права сохранены')
+    expect(invoke).toHaveBeenCalledWith('save_permissions', { revision: 4, project: 'atlas', rules: null })
+  })
+
+  it('sends only a decision for the specific pending operation and never remembers a command', async () => {
+    const prompt = { id: 'random', right: 'terminal', detail: 'cargo test', host: true, remember: false } as const
+    render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
+    expect(screen.queryByText('Всегда для проекта')).toBeNull()
+    fireEvent.click(screen.getByText('Разрешить один раз'))
+    expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'random', decision: 'once' })
   })
 })
