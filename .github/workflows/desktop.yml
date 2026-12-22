@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["windows-latest","macos-latest"]' || inputs.mac_demo && '["macos-15"]' || '["windows-latest"]') }}
     defaults:
       run:
         working-directory: desktop
@@ -174,6 +174,7 @@ jobs:
           version=$(jq -er .version ../desktop/package.json)
           tag="mac-$version-beta.$GITHUB_RUN_NUMBER"
           cat > "$RUNNER_TEMP/notes.md" <<EOF
+          В «Новый чат → Получатель» доступны «Авто · все ИИ», «Ollama · локально» и «Web · в чате». В режиме Web отправьте скопированный запрос на сайте и вставьте ответ в Пульт. Подробнее в [руководстве](https://github.com/mote4ka/Pult/blob/$GITHUB_SHA/desktop/releases/$version.md).
           Для Mac с Apple Silicon. Локальная подпись ad hoc, без нотариального заверения Apple.
           Полностью закройте Пульт (⌘Q). Откройте Терминал в папке с тремя скачанными файлами и выполните
           \`\`\`sh
