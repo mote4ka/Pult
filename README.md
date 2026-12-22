@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.24.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.26.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -15,7 +15,11 @@ Pult is a desktop app for using multiple Codex accounts in one window. Organize 
 3. Check the email address, workspace and available quota in **Accounts**. The first profile uses your existing Codex CLI sign-in.
 4. Click **New chat**. Click the model beside the send arrow to adjust reasoning with the slider. Click the model name in the popover to switch models. **Settings → General** lets you restore the classic selector.
 
-In 0.24.0, turn on **Settings → General → Background agents** to keep project requests running after closing Pult. Two agents can work at once. Reopen Pult to check the queue, stop tasks or read saved replies. Keep Pult open for follow-ups and permissions. Since 0.23.1, **Settings → Updates** also accepts trusted local builds on Windows x64. Local builds have no publisher verification.
+In **0.26.0**, connect a working folder and open **Workspace** to browse source files, compare changes against HEAD, commit selected files and push the current branch to origin with confirmation. Use **Split view** to open two chats in one project.
+
+**Settings → General → Background agents** lets you run one to four project tasks at a time. Reopen Pult to follow the live reply, send a follow-up or respond to a permission request within three minutes. Enable completion notifications separately.
+
+**Settings → Updates** includes release notes and an option to wait for active tasks. Keep the app open while waiting. Windows x64 supports trusted local builds without publisher verification and can offer to restore the previous EXE if startup fails.
 
 In 0.23.0, **Accounts** shows local quota forecasts, project chat statistics and a subscription calendar. Enter monthly prices manually. Totals are shown separately by currency.
 

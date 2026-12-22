@@ -1,3 +1,5 @@
+import { Columns2, FolderGit2, X as ClosePeer } from 'lucide-react'
+import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { DraftBook } from './state/drafts'
@@ -101,6 +103,8 @@ export default function App() {
 function Workspace() {
   const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
+  const [workbench, inspect] = useState(false)
+  const [peerId, pair] = useState<string>()
   const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
@@ -213,14 +217,16 @@ function Workspace() {
   })
   const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
   const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, routing.drafts)) ?? list[0]
+  const peer = list.find(c => c.id === peerId && c.id !== chat?.id)
+  useEffect(() => { if (!peer || local || pool) pair(undefined) }, [peer,local,pool])
   useEffect(() => {
     if (project && chat && (chatId !== chat.id || project.id !== projectId)) {
       useWorkspace.getState().select(project.id, chat.id)
     }
   }, [chatId, chat?.id, projectId, project?.id])
   useEffect(() => {
-    if (review && (review.chat !== chat?.id || pool || !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
-  }, [review, chat?.id, pool, data, project])
+    if (review && ((review.chat !== chat?.id && review.chat !== peer?.id) || pool || !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
+  }, [review, chat?.id, peer?.id, pool, data, project])
   function chooseRecipient(p?: Profile, recover?: number) {
     clearError()
     setReview(p && chat ? { chat: chat.id, id: p.id, recover } : undefined)
@@ -315,6 +321,9 @@ function Workspace() {
             <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
               <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
             </button>
+            {project.files && <button className="icon" title={tr('Workspace')} aria-label={tr('Workspace')} onClick={() => inspect(true)}><FolderGit2 /></button>}
+            {!pool && chat && list.length > 1 && <button className="icon" aria-label={tr('Split view')} aria-pressed={!!peer} title={tr('Split view')}
+              onClick={() => { if (!peer && window.innerWidth < 1120) collapse(true); pair(peer ? undefined : list.find(c => c.id!==chat.id)?.id) }}><Columns2 /></button>}
             {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />{tr("Chat")}</button>}
             {!pool && chat && <button className="icon" title={tr("Task card")} aria-label={tr("Task card")} onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
             <button className="icon" title={tr("Project note")} aria-label={tr("Project note")} onClick={() => open({kind:'note'})}><FileText /></button>
@@ -394,11 +403,22 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <Chat background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
-        transfer={review?.chat === chat.id ? review.transfer : undefined} recover={review?.chat === chat.id ? review.recover : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} /> :
+      </> : chat ? <div className={peer ? 'panes paired' : 'panes'}>
+          <Chat background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
+        transfer={review?.chat === chat.id ? review.transfer : undefined} recover={review?.chat === chat.id ? review.recover : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} />
+          {peer && <section className="chat-peer" aria-label={tr('Second chat')}>
+            <header><select aria-label={tr('Second chat')} value={peer.id} onChange={e => pair(e.currentTarget.value)}>
+              {list.filter(c => c.id!==chat.id).map(c => <option key={c.id} value={c.id}>{titleOf(c)}</option>)}
+            </select>
+            <button className="icon ml-auto" aria-label={tr('Close')} onClick={() => pair(undefined)}><ClosePeer /></button></header>
+            <Chat secondary background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === peer.id ? profiles.find(p => p.id === review.id) : undefined}
+        transfer={review?.chat === peer.id ? review.transfer : undefined} recover={review?.chat === peer.id ? review.recover : undefined} review={(p,recover) => setReview(p ? {chat:peer.id,id:p.id,recover}:undefined)} chat={peer} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={peer.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} />
+          </section>}
+        </div> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     </ClassicPicker.Provider>
+    {workbench && project.files && <Workbench project={project} key={project.id+':'+project.files} close={() => inspect(false)} />}
     <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
     {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}

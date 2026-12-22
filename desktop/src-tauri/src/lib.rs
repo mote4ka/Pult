@@ -20,6 +20,7 @@ mod theme;
 mod transfer;
 mod tray;
 mod updates;
+mod workbench;
 
 use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
@@ -173,6 +174,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            workbench::browse_project,
+            workbench::git_overview,
+            workbench::git_patch,
+            workbench::git_apply,
             list_backups,
             updates::startup_ready,
             updates::check_update,

@@ -502,7 +502,7 @@ async fn execute(command: &mut Command) -> Result<Output> {
     ))
 }
 
-fn git_read(root: &Path, action: &str) -> Result<String> {
+pub(crate) fn git_read(root: &Path, action: &str) -> Result<String> {
     use git2::{DiffFormat, DiffOptions, Repository, StatusOptions};
     let repo = Repository::open(root).map_err(|_| FAILED)?;
     if identity(repo.workdir().ok_or(INVALID)?)? != identity(root)? {

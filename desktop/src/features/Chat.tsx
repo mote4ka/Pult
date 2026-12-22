@@ -29,7 +29,7 @@ import type { Accounts } from './Usage'
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
-  background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
+  secondary?: boolean, background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
 }
 
@@ -41,12 +41,12 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
-  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
+  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy, secondary ? 'side' : 'view')
   const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
   const detached = service && !job
   const active = !!job || !!service
@@ -58,7 +58,7 @@ export function Chat({ background, forecasts, openPermissions, theme, glass, eff
   const accountName = (id: string) => profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const focusOnReady = useRef(true)
+  const focusOnReady = useRef(!secondary)
   const follow = useRef(true)
   const models = account?.models ?? []
   const selection = generation(chat, models)

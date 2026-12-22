@@ -43,12 +43,14 @@ export async function refreshAgents() {
     useStreams.setState(s => {
       const status = { ...s.status }
       let view = s.view
+      let side = s.side
       for (const t of ended) {
         if (s.jobs[t.chat] || tasks.some(n => n.chat === t.chat)) continue
         if (view?.id === t.chat) view = { id: t.chat, rows: [], invalidate: t.operation }
+        else if (side?.id === t.chat) side = { id:t.chat, rows:[], invalidate:t.operation }
         else status[t.chat] = 'unread'
       }
-      return { status, view }
+      return { status, view, side }
     })
   }
   if (JSON.stringify(tasks) !== JSON.stringify(previous) || useAgents.getState().error) {

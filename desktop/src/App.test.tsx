@@ -2073,3 +2073,30 @@ describe('Agent permissions', () => {
     expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'install', decision: 'always' })
   })
 })
+
+it('keeps histories and drafts isolated when working in two chats', async () => {
+  const state = seed()
+  const main = state.chats[0]!
+  main.turns = 1
+  state.chats.push({ ...main, id:'other', title:'Second chat' })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (name:string, args:any) => {
+    if (name==='workspace') return state
+    if (name==='history') return [{ id:1,profile:'a',text:'Question '+args.chat, answer:'Saved',state:'done',context:'' }]
+    if (name==='inspect_profile') return { models:[{id:'m',label:'Model',default:true,efforts:[],preferred:null}],
+      ready:true,version:'1',identity:args.profile,user:'user',plan:'Pro',windows:[] }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Question atlas')
+  fireEvent.click(screen.getByRole('button',{name:'Два чата рядом'}))
+  await screen.findByText('Question other')
+  const editors=screen.getAllByLabelText<HTMLTextAreaElement>('Сообщение')
+  expect(editors).toHaveLength(2)
+  fireEvent.change(editors[0]!, {target:{value:'Left draft'}})
+  fireEvent.change(editors[1]!, {target:{value:'Right draft'}})
+  expect(editors.map(e => e.value)).toEqual(['Left draft','Right draft'])
+  fireEvent.click(screen.getByRole('button',{name:'Два чата рядом'}))
+  expect(screen.queryByText('Question other')).toBeNull()
+  expect(screen.getByText('Question atlas')).toBeDefined()
+  expect(screen.getByDisplayValue('Left draft')).toBeDefined()
+})

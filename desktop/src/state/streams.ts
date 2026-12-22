@@ -30,34 +30,35 @@ interface Streams {
   status: Record<string, Status | undefined>
   errors: Record<string, string>
   view?: { id: string, rows: Turn[], invalidate?: string } | undefined
+  side?: { id: string, rows: Turn[], invalidate?: string } | undefined
 }
 export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {} }))
 const empty: Turn[] = []
 
 // Only the visible conversation and in-flight requests retain a copy of the history.
-export function useConversation(chat: Conversation, files?: string | null, policy?: number) {
+export function useConversation(chat: Conversation, files?: string | null, policy?: number, pane: 'view' | 'side' = 'view') {
   const id = chat.id
   const job = useStreams(s => s.jobs[id])
   const error = useStreams(s => s.errors[id])
-  const rows = useStreams(s => s.view?.id === id ? s.view.rows : empty)
-  const invalidate = useStreams(s => s.view?.id === id ? s.view.invalidate : undefined)
+  const rows = useStreams(s => s[pane]?.id === id ? s[pane].rows : empty)
+  const invalidate = useStreams(s => s[pane]?.id === id ? s[pane].invalidate : undefined)
   useEffect(() => {
     useStreams.setState(s => ({
-      view: { id, rows: s.jobs[id]?.rows ?? [] },
+      [pane]: { id, rows: s.jobs[id]?.rows ?? [] },
       status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
     }))
-    return () => useStreams.setState({ view: undefined })
-  }, [id, files, policy])
+    return () => useStreams.setState({ [pane]: undefined })
+  }, [id, files, policy, pane])
   useEffect(() => {
     if (job || (!invalidate && rows.length === chat.turns)) return
     let cancelled = false
     void history(id).then(result => {
-      if (!cancelled) useStreams.setState({ view: { id, rows: result } })
+      if (!cancelled) useStreams.setState({ [pane]: { id, rows: result } })
     }).catch(e => {
       if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
     })
     return () => { cancelled = true }
-  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate])
+  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate, pane])
   return { job, rows: job?.rows ?? rows, error }
 }
 
@@ -73,7 +74,7 @@ function reveal(id: string, operation: string) {
     const job = state.jobs[id]
     if (job?.operation !== operation) { done?.(); return }
     const effect = document.documentElement.dataset.effect
-    const instant = effect === 'none' || document.hidden || state.view?.id !== id
+    const instant = effect === 'none' || document.hidden || (state.view?.id !== id && state.side?.id !== id)
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
@@ -229,7 +230,8 @@ export async function followAgent(task: { operation: string, chat: string, profi
       try { publish(await workspace()) } catch { /* Retry on the next poll. */ }
       useStreams.setState(s => s.jobs[id]?.operation !== operation ? s : {
         jobs: { ...s.jobs, [id]:undefined },
-        status: { ...s.status, [id]:s.view?.id === id ? undefined : 'unread' },
+        status: { ...s.status, [id]:s.view?.id === id || s.side?.id === id ? undefined : 'unread' },
+        side: s.side?.id === id ? { id, rows:[], invalidate:operation } : s.side,
         view: s.view?.id === id ? { id, rows:[], invalidate:operation } : s.view,
       })
     }
@@ -297,10 +299,11 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   }
   await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : final)
   useStreams.setState(s => {
-    const visible = s.view?.id === id
+    const visible = s.view?.id === id || s.side?.id === id
     return {
       jobs: { ...s.jobs, [id]: undefined },
-      view: visible ? { id, rows: result } : s.view,
+      side: s.side?.id === id ? { id, rows:result } : s.side,
+      view: s.view?.id === id ? { id, rows: result } : s.view,
       errors: { ...s.errors, [id]: (result.length > rows.length ? '' : failure) || s.jobs[id]?.steerError || '' },
       status: { ...s.status, [id]: visible ? undefined : failure ? 'failed' : 'unread' },
     }
