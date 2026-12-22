@@ -385,7 +385,8 @@ impl Store {
         let db = self.open()?;
         let turns = db
             .prepare(
-                "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
+                "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile,
+                    t.text, t.context, t.answer, t.state, t.error, t.created,
                     t.model, t.effort, s.identity AS cursor
              FROM turns t LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id

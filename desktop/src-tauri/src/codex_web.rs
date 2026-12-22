@@ -230,15 +230,16 @@ pub async fn resize_web_chat(app: AppHandle) -> Result<()> {
 #[tauri::command]
 pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<()> {
     let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
-    for view in window
+    let previous: Vec<_> = window
         .webviews()
         .into_iter()
         .filter(|v| v.label().starts_with(PANEL))
-    {
-        view.close().map_err(|_| WINDOW_FAILED)?;
-    }
-    let _ = window.set_title("Пульт");
+        .collect();
     if slot == 0 {
+        for view in previous {
+            view.close().map_err(|_| WINDOW_FAILED)?;
+        }
+        let _ = window.set_title("Пульт");
         return Ok(());
     }
     let id = store_id(slot)?;
@@ -258,6 +259,9 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
         }
     }
     let label = format!("{PANEL}{slot}");
+    if previous.iter().any(|v| v.label() == label) {
+        return Ok(());
+    }
     let url =
         Url::parse(if device == Some(true) { DEVICE } else { CLOUD }).map_err(|_| WINDOW_FAILED)?;
     let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
@@ -287,13 +291,19 @@ pub async fn web_chat(app: AppHandle, slot: u8, device: Option<bool>) -> Result<
             view
         }
     };
-    window
+    let next = window
         .add_child(
             view,
             tauri::LogicalPosition::new(0.0, BAR),
             panel_size(&window)?,
         )
         .map_err(|_| WINDOW_FAILED)?;
+    for view in previous {
+        if view.close().is_err() {
+            let _ = next.close();
+            return Err(WINDOW_FAILED);
+        }
+    }
     Ok(())
 }
 

@@ -25,7 +25,7 @@ function isCode(input: string) {
   return tokens.some(word=>technologies.has(word)) || codePatterns.some(pattern=>pattern.test(input))
 }
 
-function classify(text: string, context: string, last?: Role): [Role, string] {
+export function classify(text: string, context: string, last?: Role): [Role, string] {
   const question=text.trim()
   const input=(question+'\n'+context).normalize('NFKC')
   if(isCode(input))

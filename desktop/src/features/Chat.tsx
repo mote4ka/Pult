@@ -9,12 +9,14 @@ import type { Conversation, Profile, Project } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
+import { Unified } from './Unified'
+import type { Channels } from '../state/dispatch'
 import { Handoff } from './Handoff'
 import { recipient, Usage } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = {
-  web: { numbers: number[], open: (n: number) => Promise<boolean> }
+  web: { selected: number, numbers: number[], open: (n: number) => Promise<boolean> }
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
   target: Profile | undefined, review: (p?: Profile) => void,
   openImport: (() => void) | undefined,
@@ -34,6 +36,16 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
   const { profile, current, back, changed } = routing.resolve(project, profiles)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat)
+  const modeKey = 'channel:' + chat.id
+  const [mode, setMode] = useState<Channels | ''>(() => {
+    const saved = localStorage.getItem(modeKey)
+    return saved === 'auto' || saved === 'local' || (saved === 'website' && !project.restricted && !project.blocked.length) ? saved : ''
+  })
+  function switchMode(channel: Channels | '') {
+    setMode(channel)
+    localStorage.setItem(modeKey,channel)
+  }
+  const [locked, lock] = useState(false)
   const active = !!job
   const pending = job?.text
   const answer = job?.answer
@@ -109,6 +121,7 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
         return
       }
     }
+    switchMode('')
     setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval })
     setError('')
     review()
@@ -135,13 +148,19 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}>
     <div className="route">
-      <select aria-label="Получатель" disabled={active || busy || loading}
-        value={!changed && profile ? profile.id : ''} onChange={e => {
+      <select aria-label="Получатель" disabled={active || busy || loading || locked}
+        value={mode || (!changed && profile ? profile.id : '')} onChange={e => {
           const id = e.target.value
-          if (id.startsWith('web:')) void web.open(Number(id.slice(4)))
+          if (id === 'auto' || id === 'website' || id === 'local') {
+            switchMode(id); setError(''); setBundle(noBundle)
+          } else if (id.startsWith('web:')) void web.open(Number(id.slice(4)))
+          else if (mode && id === profile?.id && !changed) switchMode('')
           else review(choices.find(p => p.id === id))
         }}>
         {(!profile || changed) && <option value="" disabled>Выберите профиль</option>}
+        <option value="auto">Авто · все ИИ</option>
+        <option value="local">Ollama · локально</option>
+        <option value="website" disabled={project.restricted || !!project.blocked.length}>Web · в чате</option>
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
           {p.name}{p.id === project.pinned && ' · закреплён'}{!accounts[p.id]?.ready && ' · недоступен'}
         </option>)}
@@ -150,7 +169,8 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
         </optgroup>
       </select>
       <div className="min-w-0 flex-1">
-        {profile ? <>
+        {mode ? <small>{mode === 'auto' ? 'Короткие задачи — локально, сложные — Codex при доступности.' :
+          mode === 'local' ? 'Только модели на этом компьютере' : 'Автовыбор веб-профиля по типу задачи'}</small> : profile ? <>
           {account?.login || account?.missingCli
             ? <button className="plain setup-link" onClick={() => guide(profile.id)}>Подключить профиль</button>
             : <Usage compact status={account} />}
@@ -160,7 +180,7 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
           {choices.length ? 'Профиль недоступен. Выберите получателя.' : 'Включите профиль и разрешите ему доступ к проекту.'}
         </small>}
       </div>
-      {back && <button className="plain return" disabled={active || busy || loading}
+      {!mode && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={'Вернуться в ' + back.name}><Undo2 />Вернуться</button>}
     </div>
     {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label="История чата" onScroll={e => {
@@ -168,7 +188,8 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
     }}>
       <div className="feed">
-        {rows.map(t => <Message key={t.id} turn={t} name={profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
+        {rows.map(t => <Message key={t.id} turn={t} name={t.profile.startsWith('web:') ? 'Web ' + t.profile.slice(4) + ' · вручную' :
+          t.profile.startsWith('ollama:') ? 'Ollama' : profiles.find(p => p.id === t.profile)?.name ?? 'Архивный профиль'} />)}
         {pending && <article aria-live="polite">
           <div className="question">{pending}</div>
           {job.profile !== profile?.id && <small>Отвечает {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">{answer ? <Answer text={answer} /> : <Waiting />}</div>
@@ -179,6 +200,8 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
     </div>}
     <div className="dock">
       {(error || failure) && <p role="alert" className="warning">{error || failure}</p>}
+      {mode && !active ? <Unified key={mode} {...{mode,project,chat,profiles,accounts,rows,routing,refresh,web,locked,lock}}
+        current={changed ? '' : current.id} /> : <>
       {account?.ready && !selection.allowed && <p className="warning">Этот вариант недоступен. Выберите модель и уровень рассуждения.</p>}
       <div className="compose">
         {attachment && <div className="attachment">
@@ -212,6 +235,7 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
             <button className="send" aria-label="Отправить" title="Отправить" disabled={!canSend} onClick={() => void send()}><ArrowUp /></button>}
         </div>
       </div>
+      </>}
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />Импортировать историю</button>}
     </div>
     {target && targetStatus && !active && !loading && <Handoff chat={chat} initial={target.id === profile?.id ? attachment : ''} target={target} status={targetStatus} project={project}

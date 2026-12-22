@@ -2,6 +2,7 @@ mod chat;
 pub mod codex_web;
 mod context;
 mod domain;
+mod external;
 mod local_data;
 mod ollama;
 mod providers;
@@ -107,6 +108,7 @@ pub fn run() {
         chat::login_web_profile,
         choose_profile,
         send_message,
+        external::record_external_turn,
         cancel_turn
     ]);
     tauri::Builder::default()

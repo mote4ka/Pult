@@ -56,6 +56,10 @@ fn main() {
                         eprintln!("Web chat switching failed for slot {slot}");
                         std::process::exit(1);
                     }
+                    if slot == 1 {
+                        assert!(web_chat(handle.clone(), 10, None).await.is_err());
+                        assert!(handle.get_webview("codex-panel-1").is_some());
+                    }
                     tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 }
                 host.destroy().unwrap();

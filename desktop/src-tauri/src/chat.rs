@@ -118,7 +118,7 @@ impl Runtime {
         self.register(Slot::Login, profile, &format!("login:{profile}"))
     }
 
-    fn register_chat(
+    pub(crate) fn register_chat(
         &self,
         chat: &str,
         profile: &str,

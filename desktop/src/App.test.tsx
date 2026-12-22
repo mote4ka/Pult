@@ -657,6 +657,86 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('saves a local exchange in the internal chat and never sends the project note implicitly', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    state.projects[0]!.note = 'Личная заметка'
+    const model = {name:'qwen2.5:1.5b',digest:'abc'}
+    const turns: unknown[] = []
+    mock(state,(cmd,args)=>{
+      if (cmd === 'inspect_profile') return signedIn
+      if (cmd === 'ollama_models') return [model]
+      if (cmd === 'ollama_chat') return 'Ответ модели'
+      if (cmd === 'history') return turns
+      if (cmd === 'record_external_turn') {
+        turns.push({...args.request,profile:args.request.source,id:1,state:'done',created:1,model:model.name})
+        return {...state,revision:4,chats:[{...state.chats[0]!,turns:1}]}
+      }
+    })
+    render(<App/>)
+    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
+    await user.type(await screen.findByLabelText('Сообщение'),'Привет')
+    await user.click(await screen.findByText('Отправить'))
+    await screen.findByText('Ответ модели')
+    expect(invoke).toHaveBeenCalledWith('ollama_chat',expect.objectContaining({model,messages:[{role:'user',content:'Привет'}]}))
+    expect(invoke).toHaveBeenCalledWith('record_external_turn',{request:{
+      project:'atlas',chat:'atlas',source:'ollama:qwen2.5:1.5b',revision:3,text:'Привет',answer:'Ответ модели',
+    }})
+    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+  })
+
+  it('selects a web slot by task, previews context and records only a manually returned answer', async ()=>{
+    const user = userEvent.setup()
+    const state = initial()
+    state.projects[0]!.note='Заметка для проверки'
+    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='record_external_turn'?state:undefined)
+    render(<App/>)
+    await user.selectOptions(await screen.findByLabelText('Получатель'),'website')
+    await user.selectOptions(screen.getByLabelText('Код и анализ'),'2')
+    await user.type(screen.getByLabelText('Сообщение'),'Исправь код на Python')
+    await user.click(screen.getByText('Добавить память'))
+    expect((screen.getByLabelText('Память для передачи') as HTMLTextAreaElement).value).toContain('Заметка для проверки')
+    await user.click(screen.getByText('Убрать память'))
+    await user.click(screen.getByText('Скопировать и открыть Web 2'))
+    await user.click(await screen.findByText('В Пульт'))
+    expect(await navigator.clipboard.readText()).toBe('Исправь код на Python')
+    expect(invoke).not.toHaveBeenCalledWith('record_external_turn',expect.anything())
+    await user.type(await screen.findByLabelText('Ответ для истории'),'Готово')
+    await user.click(screen.getByText('Сохранить в чат'))
+    expect(invoke).toHaveBeenCalledWith('record_external_turn',{request:{
+      project:'atlas',chat:'atlas',source:'web:2',revision:3,text:'Исправь код на Python',answer:'Готово',
+    }})
+    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+  })
+
+  it('routes a coding request through the verified Codex profile with a one-time context approval',async()=>{
+    const user=userEvent.setup()
+    const state=initial()
+    state.projects[0]!.note='Пример'
+    mock(state,cmd=>cmd==='inspect_profile'?signedIn:cmd==='approve_context'?'approved':cmd==='ollama_models'?[{name:'fast',digest:'abc'}]:undefined)
+    render(<App/>)
+    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
+    await user.type(screen.getByLabelText('Сообщение'),'Исправь код на Python')
+    await user.click(await screen.findByText('Добавить память'))
+    await user.click(screen.getByText('Отправить'))
+    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('send_message',expect.objectContaining({request:expect.objectContaining({
+      profile:'one',approval:'approved',context:expect.stringContaining('Пример'),text:'Исправь код на Python',
+    })})))
+    expect(invoke).not.toHaveBeenCalledWith('ollama_chat',expect.anything())
+  })
+  it('keeps restricted projects out of the automatic web handoff',async()=>{
+    const user=userEvent.setup()
+    const state=initial()
+    state.projects[0]!.restricted=true
+    mock(state,cmd=>cmd==='ollama_models'?[]:undefined)
+    render(<App/>)
+    await user.selectOptions(await screen.findByLabelText('Получатель'),'auto')
+    await user.type(screen.getByLabelText('Сообщение'),'Проверь код')
+    await screen.findByText('Нет доступного получателя')
+    expect((screen.getByText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+    expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
+  })
+
   it('connects Web 2 by device confirmation and requires a verified recipient before using CLI', async () => {
     const user = userEvent.setup()
     const state = initial()

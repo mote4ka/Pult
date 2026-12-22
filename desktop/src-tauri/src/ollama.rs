@@ -82,16 +82,20 @@ fn local(info: &Value) -> bool {
                 .is_some_and(|items| items.iter().any(|entry| entry == "completion")))
 }
 
-fn candidate(tag: &Value) -> Option<Model> {
-    let name = tag["name"].as_str()?;
-    let digest = tag["digest"].as_str()?;
-    (local(tag)
-        && !name.is_empty()
+pub(crate) fn local_name(name: &str) -> bool {
+    !name.is_empty()
         && name.len() <= 256
         && !name.to_ascii_lowercase().contains("cloud")
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/_:.-".contains(&c))
+}
+
+fn candidate(tag: &Value) -> Option<Model> {
+    let name = tag["name"].as_str()?;
+    let digest = tag["digest"].as_str()?;
+    (local(tag)
+        && local_name(name)
         && digest.len() == 64
         && digest.bytes().all(|c| c.is_ascii_hexdigit()))
     .then(|| Model {

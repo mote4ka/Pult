@@ -541,3 +541,11 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .web-panel strong { white-space: nowrap; }
 .web-panel small { min-width: 0; max-height: 58px; overflow: auto; }
 .web-panel code { user-select: text; -webkit-user-select: text; font-size: 16px; color: var(--mint); white-space: nowrap; }
+
+.chat .unified { max-height: 52vh; overflow: auto; }
+.unified-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0; }
+.unified-line :is(strong, label, button, select) { font-size: 13px; overflow-wrap: anywhere; }
+.unified-line select { width: auto; max-width: 100%; margin: 0; padding: 5px 8px; }
+.unified-line button:last-child { margin-left: auto; }
+.unified pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15vh; overflow: auto; }
+.unified textarea[aria-label="Память для передачи"] { background: var(--surface); font-size: 13px; }
