@@ -207,6 +207,8 @@ pub fn run() {
             login_profile,
             choose_profile,
             chat::background::start_agent,
+            chat::background::attach_agent,
+            chat::queue::agent_capacity,
             chat::queue::agent_tasks,
             chat::queue::cancel_agent,
             send_message,

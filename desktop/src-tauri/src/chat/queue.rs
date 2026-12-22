@@ -8,6 +8,42 @@ use std::{fs::File, path::PathBuf, time::Duration};
 use tauri::State;
 
 const LIMIT: i64 = 2;
+fn limit(db: &Connection) -> Result<i64> {
+    Ok(db
+        .query_row("SELECT capacity FROM preferences WHERE id=1", [], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .unwrap_or(LIMIT))
+}
+
+#[tauri::command]
+pub(crate) async fn agent_capacity(state: State<'_, Store>, capacity: Option<i64>) -> Result<i64> {
+    crate::worker(state, move |store| {
+        let db = open(&store)?;
+        if let Some(n) = capacity {
+            if !(1..=4).contains(&n) {
+                return Err(CLOSED);
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO preferences(id,capacity) VALUES(1,?1)",
+                [n],
+            )?;
+        }
+        limit(&db)
+    })
+    .await
+}
+
+pub(super) fn endpoint(store: &Store, operation: &str) -> Result<(String, String, String)> {
+    open(store)?
+        .query_row(
+            "SELECT chat,profile,lease FROM jobs WHERE operation=?1",
+            [operation],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| CLOSED)
+}
 const QUEUE_LIMIT: i64 = 12;
 const CLOSED: Failure = Failure("Фоновая задача уже недоступна.");
 
@@ -58,6 +94,7 @@ fn open(store: &Store) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(3))?;
     db.execute_batch(
         "PRAGMA trusted_schema=OFF;
+         CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1),capacity INTEGER NOT NULL CHECK(capacity BETWEEN 1 AND 4));
          CREATE TABLE IF NOT EXISTS jobs(
            seq INTEGER PRIMARY KEY, operation TEXT NOT NULL UNIQUE,
            chat TEXT NOT NULL UNIQUE, profile TEXT NOT NULL, project TEXT NOT NULL,
@@ -116,6 +153,7 @@ impl Ticket {
     pub(super) fn join(store: &Store, request: &Request) -> Result<Self> {
         let lease = tempfile::Builder::new()
             .prefix(".pult-job-")
+            .rand_bytes(24)
             .tempfile_in(store.file.parent().ok_or(CLOSED)?)
             .map_err(|_| CLOSED)?;
         lease.as_file().try_lock().map_err(|_| CLOSED)?;
@@ -171,7 +209,7 @@ impl Ticket {
             "UPDATE jobs SET running=1 WHERE operation=?1 AND cancelled=0 AND
                (SELECT COUNT(*) FROM jobs WHERE running=1) < ?2 AND
                seq=(SELECT MIN(seq) FROM jobs WHERE running=0 AND cancelled=0)",
-            params![self.operation, LIMIT],
+            params![self.operation, limit(&tx)?],
         )?;
         tx.commit()?;
         Ok(admitted == 1)
@@ -264,6 +302,25 @@ mod tests {
         assert_eq!(list(&store).unwrap().len(), 3);
         drop((a, b, c, d));
         assert!(list(&store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn lowering_capacity_only_affects_admission() {
+        let (_dir, store) = fixture();
+        let db = open(&store).unwrap();
+        assert_eq!(limit(&db).unwrap(), 2);
+        db.execute("INSERT INTO preferences VALUES(1,1)", [])
+            .unwrap();
+        let mut r = super::super::tests::request();
+        let mut first = Ticket::join(&store, &r).unwrap();
+        assert!(first.admit(&store).unwrap());
+        r.operation = uuid::Uuid::new_v4().to_string();
+        r.chat = "second".into();
+        let mut other = Ticket::join(&store, &r).unwrap();
+        assert!(!other.admit(&store).unwrap());
+        db.execute("UPDATE preferences SET capacity=3", []).unwrap();
+        assert!(other.admit(&store).unwrap());
+        assert!(db.execute("UPDATE preferences SET capacity=5", []).is_err());
     }
 
     #[test]

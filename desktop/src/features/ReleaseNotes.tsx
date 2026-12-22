@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.25.0', 'Reconnect to active agents, review their progress and send follow-ups after reopening Pult.'],
   ['0.24.1', 'Updates can wait for active tasks. On Windows, Pult checks the new launch and can restore the previous EXE.'],
 ]
 

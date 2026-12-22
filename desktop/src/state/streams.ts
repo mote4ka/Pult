@@ -173,6 +173,70 @@ export function steer(id: string, job: Running, text: string, files: Upload[], c
   patch({ steering, steerError: '', additions: [...previous, { ...message, pending: true }] })
 }
 
+function progress(id: string, operation: string, event: Exclude<Progress, { kind:'answer' }>) {
+  if (event.kind === 'text') return
+  useStreams.setState(state => {
+    const job = state.jobs[id]
+    if (job?.operation !== operation) return state
+    const update = event.kind === 'running' ? { queued: false }
+      : event.kind === 'accepted' ? { accepted: true, queued: false }
+      : event.kind === 'permission' ? { permission: event.value }
+      : event.kind === 'tokens' ? { tokens: event.value }
+      : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
+      : stepUpdate(job, event.value)
+    return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
+  })
+}
+
+// A reconnected stream never goes through the new-message path. History is
+// the source for the original question, the worker for live events.
+const following = new Set<string>()
+export async function followAgent(task: { operation: string, chat: string, profile: string, turn: number | null, started: number }) {
+  const { operation, chat:id, profile } = task
+  if (!task.turn || following.has(operation) || useStreams.getState().jobs[id]) return
+  following.add(operation)
+  let bound = false
+  try {
+    const rows = await history(id)
+    const last = rows.at(-1)
+    if (!last || last.id !== task.turn || last.state !== 'stopped' || useStreams.getState().jobs[id]) return
+    const stream = new Channel<Progress | {kind:'identity', value:string}>()
+    stream.onmessage = event => {
+      if (event.kind === 'identity') {
+        if (bound || useStreams.getState().jobs[id]) return
+        bound = true
+        const job: Running = { operation, profile, identity:event.value, text:last.text,
+          attachments:last.attachments, background:true, rows: rows.slice(0,-1), answer:'', steps:[], started:task.started }
+        useStreams.setState(s => ({ jobs:{ ...s.jobs,[id]:job } }))
+        return
+      }
+      if (!bound) return
+      if (event.kind === 'text' || event.kind === 'answer') {
+        useStreams.setState(s => {
+          const job = s.jobs[id]
+          if (job?.operation !== operation) return s
+          const answer = event.kind === 'text' ? job.answer + event.value : ''
+          return { jobs:{ ...s.jobs, [id]:{ ...job, answer, preview:'' } } }
+        })
+      } else progress(id,operation,event)
+    }
+    await invoke('attach_agent', { operation, stream })
+  } catch {
+    // A worker can finish while the pipe opens. The next poll reconciles it.
+  } finally {
+    if (bound) {
+      await useStreams.getState().jobs[id]?.steering
+      try { publish(await workspace()) } catch { /* Retry on the next poll. */ }
+      useStreams.setState(s => s.jobs[id]?.operation !== operation ? s : {
+        jobs: { ...s.jobs, [id]:undefined },
+        status: { ...s.status, [id]:s.view?.id === id ? undefined : 'unread' },
+        view: s.view?.id === id ? { id, rows:[], invalidate:operation } : s.view,
+      })
+    }
+    following.delete(operation)
+  }
+}
+
 export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
@@ -199,21 +263,12 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       if (event.kind === 'text') { buffer.add(event.value); return }
       if (event.kind === 'answer') { buffer.reset(); return }
       if (event.kind === 'accepted') acknowledge()
-      useStreams.setState(state => {
-        const job = state.jobs[id]
-        if (job?.operation !== operation) return state
-        const update = event.kind === 'running' ? { queued: false }
-          : event.kind === 'accepted' ? { accepted: true, queued: false }
-          : event.kind === 'permission' ? { permission: event.value }
-          : event.kind === 'tokens' ? { tokens: event.value }
-          : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
-          : stepUpdate(job, event.value)
-        return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
-      })
+      progress(id, operation, event)
     }
     const args = { stream, request: { ...request, operation } }
     if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
-    else await invoke(background ? 'start_agent' : 'send_message', args)
+    else if (background) await invoke('start_agent', { ...args, notify: localStorage.getItem('pult.agent.notices') === 'true' })
+    else await invoke('send_message', args)
     acknowledge()
   } catch (e) {
     failure = describe(e)

@@ -6,6 +6,7 @@ from multiprocessing import get_context
 from pathlib import Path
 import shutil
 import sqlite3
+import socket
 import subprocess
 import sys
 import time
@@ -31,6 +32,35 @@ def temporary_parent(binary, root, env, packet, close):
     assert json.loads(proc.stdout.readline()) == {"Event": {"kind": "running"}}
     assert close.wait(timeout=20)
     assert proc.poll() is None
+
+
+def reconnect(queue, operation, identity):
+    # Only the disposable test database and the worker started above are used.
+    lease = queue.execute("SELECT lease FROM jobs WHERE operation=?", (operation,)).fetchone()[0]
+    def digest(s):
+        return hashlib.sha256(s.encode()).hexdigest()
+    if os.name == "nt":
+        conn = open("\\\\.\\pipe\\pult-" + digest(lease), "r+b", buffering=0)
+    else:
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(8)
+        sock.connect("/tmp/pult-" + digest(lease)[:32] + "/events")
+        conn = sock.makefile("rwb", buffering=0)
+    with conn:
+        assert conn.read(64) == digest("host/" + lease).encode()
+        conn.write(digest("window/" + lease).encode())
+        seen = set()
+        for line in conn:
+            data = json.loads(line)
+            if "Event" in data:
+                seen.add(data["Event"]["kind"])
+            if "accepted" in seen:
+                break
+        assert {"running", "identity", "accepted"} <= seen, seen
+        change = [9, {"Steer": {"operation": operation, "chat": "b", "profile": "codex",
+                      "identity": identity, "text": "after restart", "afterStep": 0}}]
+        conn.write((json.dumps(change) + "\n").encode())
+        assert any(json.loads(line) == {"Reply": [9, None]} for line in conn)
 
 
 def check(binary, fixture, root):
@@ -73,7 +103,8 @@ def check(binary, fixture, root):
 
     context = get_context("spawn")
     close = context.Event()
-    parent = context.Process(target=temporary_parent, args=(binary, root, env, packet("b"), close))
+    second = packet("b")
+    parent = context.Process(target=temporary_parent, args=(binary, root, env, second, close))
     parent.start()
     try:
         first = start("first")
@@ -90,6 +121,8 @@ def check(binary, fixture, root):
         close.set()
         parent.join(timeout=6)
         assert parent.exitcode == 0
+        reconnect(queue, second["request"]["operation"], identity)
+        assert "after restart" in db.execute("SELECT text FROM turns WHERE chat='b'").fetchone()[0]
         assert rows()["b"] == "stopped"  # Placeholder until the worker saves its result.
         send(first, [1, {"Steer": {"operation": workers["first"][1], "chat": "first",
                     "profile": "codex", "identity": identity, "text": "follow-up", "afterStep": 0}}])
@@ -107,7 +140,7 @@ def check(binary, fixture, root):
         assert db.execute("SELECT COUNT(*) FROM turns WHERE answer='offline result'").fetchone()[0] == 2
         assert queue.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
         queue.close()
-        print("Verified two parallel workers, queue, cancellation, follow-up, completion after parent exit and cleanup")
+        print("Verified two parallel workers, queue, cancellation, follow-up, replay and steering after parent exit and cleanup")
     finally:
         close.set()
         if (root / "chat-workdir").is_dir():

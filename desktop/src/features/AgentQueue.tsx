@@ -9,7 +9,7 @@ import './agent-queue.css'
 export function AgentQueue({ data, enabled, show, settings }: {
   data: Snapshot, enabled: boolean, show: (project: string, chat: string) => void, settings: () => void,
 }) {
-  const { tasks, error } = useAgents()
+  const { tasks, error, capacity } = useAgents()
   const jobs = useStreams(s => s.jobs)
   const [open, toggle] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
@@ -34,7 +34,7 @@ export function AgentQueue({ data, enabled, show, settings }: {
         <h2 id="queue-title">{tr('Background agents')}</h2>
         <button className="icon" aria-label={tr('Close')} onClick={() => toggle(false)}><X /></button>
       </div>
-      <p>{tr('Running {0} of 2 · Queued {1}', active, waiting)}</p>
+      <p>{tr('Running {0} of {1} · Queued {2}', active, capacity, waiting)}</p>
       {error && <p className="warning" role="alert">{error}</p>}
       {!tasks.length && <small>{tr('Send messages in different project chats to run tasks in parallel.')}</small>}
       {tasks.map(task => {
@@ -51,12 +51,13 @@ export function AgentQueue({ data, enabled, show, settings }: {
             <strong>{p?.name} / {c?.title || tr('New chat')}</strong>
             <small>{profile?.name} · {task.cancelled ? tr('Stopping…') : !task.running ? tr('Queued')
               : connected && job.permission ? tr('Waiting for permission') : connected ? tr('Running') : tr('Running separately')}</small>
+            {connected && job.tokens != null && <small>{tr('{0} tokens', job.tokens.toLocaleString())}</small>}
           </button>
           <button className="icon" disabled={task.cancelled} title={tr('Stop')} aria-label={tr('Stop')}
             onClick={() => void stopAgent(task.operation)}><Square /></button>
         </div>
       })}
-      <p>{tr('Closing Pult keeps these tasks running. Reopen Pult to check their status, stop them or read saved replies.')}</p>
+      <p>{tr('Reopen Pult to follow progress, send a message or approve an action.')}</p>
       <button onClick={() => { toggle(false); settings() }}>{tr('Settings')}</button>
     </dialog>}
   </>

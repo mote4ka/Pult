@@ -1,3 +1,4 @@
+import { setCapacity, useAgents } from '../state/agents'
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
 import { PermissionsPanel } from './AgentPermissions'
@@ -82,6 +83,8 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
     disabled={pending} aria-label={tr('Manage drafts')} onClick={manageDrafts}>{tr('Manage drafts')}<span>{book.drafts.length}</span></button>
   const [editing, setEditing] = useState(false)
   const nav = useRef<HTMLElement>(null)
+  const capacity = useAgents(s => s.capacity)
+  const [notices, setNotices] = useState(() => localStorage.getItem('pult.agent.notices') === 'true')
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -139,7 +142,16 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
             </label>
             <h4>{tr('Background agents')}</h4>
             {option('backgroundAgents', tr('Continue project tasks after closing Pult'))}
-            <small>{tr('Applies to new project requests. Up to two agents run at once with existing permissions. Further tasks wait in order. Closing the window disconnects live controls. Requests for new permissions cannot be approved while disconnected.')}</small>
+            <small>{tr('New project requests use separate processes. Pult reconnects when you reopen it. Permission requests expire after three minutes. Reducing the limit does not stop running tasks.')}</small>
+            <label className="prefs-language">{tr('Parallel tasks')}
+              <select value={capacity} onChange={e => void setCapacity(Number(e.currentTarget.value))}>
+                {[1,2,3,4].map(n => <option key={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="check"><input type="checkbox" checked={notices} onChange={e => {
+              localStorage.setItem('pult.agent.notices', String(e.currentTarget.checked))
+              setNotices(e.currentTarget.checked)
+            }} />{tr('Notify me when a background agent finishes')}</label>
             <h4>{tr("Model and reasoning effort")}</h4>
             {option('classicPicker', tr('Use the classic model selector'))}
             <small>{tr('Turn this off to adjust reasoning with the Codex slider.')}</small>

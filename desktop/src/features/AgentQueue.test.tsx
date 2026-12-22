@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { invoke } from '@tauri-apps/api/core'
 import type { Snapshot, Turn } from '../ipc/workspace'
 import { refreshAgents, useAgents, type AgentTask } from '../state/agents'
-import { transmit, useConversation, useStreams } from '../state/streams'
+import { followAgent, transmit, useConversation, useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import { AgentQueue } from './AgentQueue'
 
@@ -77,4 +77,34 @@ it('submits only opted-in project requests to a worker and never resends on disc
   expect(names.filter(n => n.startsWith('send') || n === 'start_agent')).toEqual([
     'send_message', 'send_codex_thread', 'start_agent',
   ])
+})
+
+it('reconnects to the existing operation with live controls and usage', async () => {
+  useWorkspace.setState({ data })
+  let end!: () => void
+  const finished = new Promise<void>(resolve => { end = resolve })
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === 'history') return [{ id: 1, profile:'a', text:'original', state:'stopped' }]
+    if (name === 'workspace') return data
+    if (name === 'attach_agent') {
+      const { stream } = args as { stream: { onmessage(e:unknown):void } }
+      stream.onmessage({kind:'identity',value:'demo'})
+      stream.onmessage({kind:'accepted'})
+      stream.onmessage({kind:'tokens',value:42})
+      stream.onmessage({kind:'text',value:'partial'})
+      stream.onmessage({kind:'permission',value:{id:'ask'}})
+      await finished
+    }
+    return undefined
+  })
+  const live = followAgent(task)
+  await waitFor(() => expect(useStreams.getState().jobs.one?.answer).toBe('partial'))
+  await followAgent(task)
+  expect(useStreams.getState().jobs.one).toMatchObject({
+    identity:'demo', operation:'op', text:'original', accepted:true, tokens:42, permission:{id:'ask'},
+  })
+  end()
+  await live
+  expect(useStreams.getState().jobs.one).toBeUndefined()
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(['history','attach_agent','workspace'])
 })

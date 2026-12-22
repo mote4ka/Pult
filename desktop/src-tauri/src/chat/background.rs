@@ -1,6 +1,6 @@
-//! An opt-in, one-turn background process. Only inherited pipes can submit
-//! work or grant permissions. No listener, login item or on-disk input queue.
-use super::{queue, steer, Approvals, Request, Runtime, Store, BUSY, STALE, STOP};
+//! Each worker accepts one request through its parent pipe. Once detached,
+//! only the private local link can replay that turn or relay its controls.
+use super::{queue, reconnect, steer, Approvals, Request, Runtime, Store, BUSY, STALE, STOP};
 use crate::{
     context::Review,
     domain::{Failure, Result},
@@ -38,6 +38,8 @@ struct Start {
     file: PathBuf,
     source: PathBuf,
     language: String,
+    #[serde(default)]
+    notify: bool,
     request: Request,
     review: Option<Review>,
 }
@@ -50,7 +52,7 @@ pub(crate) enum Control {
 }
 
 #[derive(Serialize, Deserialize)]
-enum Packet {
+pub(super) enum Packet {
     Event(Value),
     Change(String, String),
     Reply(u64, Option<String>),
@@ -88,7 +90,10 @@ impl Drop for Link<'_> {
     }
 }
 
-async fn send_line(input: &mut tokio::process::ChildStdin, value: &impl Serialize) -> Result<()> {
+async fn send_line(
+    input: &mut (impl tokio::io::AsyncWrite + Unpin),
+    value: &impl Serialize,
+) -> Result<()> {
     let mut line = serde_json::to_vec(value).map_err(|_| LOST)?;
     line.push(b'\n');
     input.write_all(&line).await.map_err(|_| LOST)
@@ -111,6 +116,7 @@ pub(crate) async fn start_agent(
     request: Request,
     approvals: State<'_, Approvals>,
     stream: Channel<Value>,
+    notify: Option<bool>,
 ) -> std::result::Result<(), String> {
     let mut request = request;
     let _activity = state.activity(false)?;
@@ -118,8 +124,8 @@ pub(crate) async fn start_agent(
     request.prompt()?;
     state.cursor(&request)?;
     let op = request.operation.clone();
-    let (_registration, mut stop) = runtime.register_chat(&request.chat, &request.profile, &op)?;
-    let (tx, mut controls) = mpsc::channel(8);
+    let (_registration, stop) = runtime.register_chat(&request.chat, &request.profile, &op)?;
+    let (tx, controls) = mpsc::channel(8);
     runtime
         .workers
         .0
@@ -128,6 +134,7 @@ pub(crate) async fn start_agent(
         .insert(op.clone(), Proxy(tx));
     let _link = Link(&runtime.workers, op);
     let start = Start {
+        notify: notify.unwrap_or(false),
         file: state.file.clone(),
         source: state.source.clone(),
         language: crate::language::label("en", "ru", "zh-CN").into(),
@@ -150,11 +157,48 @@ pub(crate) async fn start_agent(
         .spawn()
         .map_err(|_| LOST)?;
     let mut input = child.stdin.take().ok_or(LOST)?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or(LOST)?).lines();
+    let read = child.stdout.take().ok_or(LOST)?;
     send_line(&mut input, &start).await?;
     drop(start);
+    let result = bridge(input, read, controls, stop, stream).await;
+    if result.is_ok() && !child.wait().await.map_err(|_| LOST)?.success() {
+        return Err(LOST.into());
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn attach_agent(
+    state: State<'_, Store>,
+    runtime: State<'_, Runtime>,
+    operation: String,
+    stream: Channel<Value>,
+) -> std::result::Result<(), String> {
+    let (chat, profile, lease) = queue::endpoint(&state, &operation)?;
+    let (_registration, stop) = runtime.register_chat(&chat, &profile, &operation)?;
+    let link = reconnect::connect(&lease).await.map_err(|_| LOST)?;
+    let (read, write) = tokio::io::split(link);
+    let (tx, controls) = mpsc::channel(8);
+    runtime
+        .workers
+        .0
+        .lock()
+        .map_err(|_| BUSY)?
+        .insert(operation.clone(), Proxy(tx));
+    let _link = Link(&runtime.workers, operation);
+    bridge(write, read, controls, stop, stream).await
+}
+
+async fn bridge(
+    mut input: impl tokio::io::AsyncWrite + Unpin,
+    read: impl tokio::io::AsyncRead + Unpin,
+    mut controls: mpsc::Receiver<(Control, Response)>,
+    mut stop: oneshot::Receiver<()>,
+    stream: Channel<Value>,
+) -> std::result::Result<(), String> {
+    let mut lines = BufReader::new(read).lines();
     let mut calls: HashMap<u64, Response> = HashMap::new();
-    let mut seq = 0u64;
+    let mut seq = (uuid::Uuid::new_v4().as_u128() as u64) >> 1;
     let mut stopping = false;
     loop {
         tokio::select! {
@@ -179,9 +223,6 @@ pub(crate) async fn start_agent(
                         }
                     }
                     Packet::End(error) => {
-                        drop(input);
-                        let status = child.wait().await.map_err(|_| LOST)?;
-                        if !status.success() { return Err(LOST.0.into()); }
                         return error.map_or(Ok(()), Err);
                     }
                 }
@@ -191,33 +232,25 @@ pub(crate) async fn start_agent(
 }
 
 fn output(packet: &Packet) -> std::io::Result<()> {
+    reconnect::record(packet);
     let mut out = std::io::stdout().lock();
     serde_json::to_writer(&mut out, packet)?;
     out.write_all(b"\n")?;
     out.flush()
 }
 
-fn events(attached: Arc<AtomicBool>) -> Channel<Event> {
+fn events() -> Channel<Event> {
     Channel::new(move |body| {
         let InvokeResponseBody::Json(data) = body else {
             return Ok(());
         };
         let value: Value = serde_json::from_str(&data)?;
-        let prompt = value["kind"] == "permission" && !value["value"].is_null();
-        if attached.load(Ordering::Acquire) {
-            if let Some(id) = value.pointer("/value/change/id").and_then(Value::as_str) {
-                if let Some(patch) = crate::changes::preview_change(id.into()) {
-                    let _ = output(&Packet::Change(id.into(), patch));
-                }
-            }
-            if output(&Packet::Event(value)).is_err() {
-                attached.store(false, Ordering::Release);
+        if let Some(id) = value.pointer("/value/change/id").and_then(Value::as_str) {
+            if let Some(patch) = crate::changes::preview_change(id.into()) {
+                let _ = output(&Packet::Change(id.into(), patch));
             }
         }
-        // Never auto-approve a prompt when there is no UI to answer it.
-        if prompt && !attached.load(Ordering::Acquire) {
-            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into());
-        }
+        let _ = output(&Packet::Event(value));
         Ok(())
     })
 }
@@ -228,8 +261,9 @@ impl From<Failure> for String {
     }
 }
 
-fn receive(attached: Arc<AtomicBool>) -> mpsc::Receiver<(u64, Control)> {
+fn receive(attached: Arc<AtomicBool>, lease: String) -> Result<mpsc::Receiver<(u64, Control)>> {
     let (sender, receiver) = mpsc::channel(8);
+    reconnect::listen(lease, attached.clone(), sender.clone()).map_err(|_| LOST)?;
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -242,7 +276,7 @@ fn receive(attached: Arc<AtomicBool>) -> mpsc::Receiver<(u64, Control)> {
         }
         attached.store(false, Ordering::Release);
     });
-    receiver
+    Ok(receiver)
 }
 
 async fn serve(mut start: Start) -> Result<()> {
@@ -272,8 +306,12 @@ async fn serve(mut start: Start) -> Result<()> {
     }
     let mut ticket = queue::Ticket::join(&db, request)?;
     let attached = Arc::new(AtomicBool::new(true));
-    let mut control = receive(attached.clone());
-    let stream = events(attached);
+    let (_, _, lease) = queue::endpoint(&db, &request.operation)?;
+    let mut control = receive(attached, lease)?;
+    reconnect::record(&Packet::Event(
+        json!({"kind":"identity","value":request.identity}),
+    ));
+    let stream = events();
     let runtime = Arc::new(Runtime::default());
     let operation = request.operation.clone();
     let mut timer = tokio::time::interval(Duration::from_millis(350));
@@ -369,6 +407,10 @@ pub(crate) fn main() {
         return;
     };
     drop(line);
+    let notify = start.notify;
     let result = tauri::async_runtime::block_on(serve(start));
+    if notify && !matches!(&result, Err(error) if error.0 == STOP.0) {
+        super::notice::finished(result.is_ok());
+    }
     let _ = output(&Packet::End(result.err().map(String::from)));
 }

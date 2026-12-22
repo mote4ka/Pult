@@ -1,5 +1,7 @@
 pub(crate) mod background;
+mod notice;
 pub(crate) mod queue;
+mod reconnect;
 pub(crate) mod steer;
 
 use crate::{

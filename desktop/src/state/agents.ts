@@ -2,15 +2,22 @@ import { invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
 import { describe, workspace } from '../ipc/workspace'
 import { publish } from './workspace'
-import { useStreams } from './streams'
+import { followAgent, useStreams } from './streams'
 
 export type AgentTask = {
   chat: string, operation: string, project: string, profile: string,
   started: number, running: boolean, cancelled: boolean, turn: number | null,
 }
 
-interface Agents { tasks: AgentTask[], error: string }
-export const useAgents = create<Agents>(() => ({ tasks: [], error: '' }))
+interface Agents { tasks: AgentTask[], error: string, capacity: number }
+export const useAgents = create<Agents>(() => ({ tasks: [], error: '', capacity:2 }))
+
+export async function setCapacity(value?: number) {
+  try {
+    const capacity = await invoke<number>('agent_capacity', { capacity: value ?? null })
+    useAgents.setState({ capacity })
+  } catch (e) { useAgents.setState({ error:describe(e) }) }
+}
 
 export async function stopAgent(operation: string) {
   try {
@@ -58,7 +65,12 @@ export function observeAgents() {
     if (polling || stopped) return
     clearTimeout(timer)
     polling = true
-    try { await refreshAgents() }
+    try {
+      await refreshAgents()
+      for (const task of useAgents.getState().tasks) {
+        if (task.running && !task.cancelled) void followAgent(task)
+      }
+    }
     catch (e) { useAgents.setState({ error: describe(e) }) }
     finally {
       polling = false
@@ -76,6 +88,7 @@ export function observeAgents() {
     timer = setTimeout(poll, 300)
   })
   window.addEventListener('focus', poll)
+  void setCapacity()
   void poll()
   return () => {
     stopped = true

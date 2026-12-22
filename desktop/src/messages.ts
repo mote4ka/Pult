@@ -809,4 +809,11 @@ export const messages = {
   "Updates can wait for active tasks. On Windows, Pult checks the new launch and can restore the previous EXE.": ["Обновление может дождаться завершения задач. В Windows Pult проверяет запуск и может вернуть предыдущий EXE.","更新可等待任务完成。在 Windows 中，Pult 会检查启动状态，并可恢复旧版程序。"],
   "Could not prepare the separate Pult process.": ["Не удалось подготовить отдельный процесс Pult.","无法准备独立的 Pult 进程。"],
   "Open settings": ["Открыть настройки","打开设置"],
+  "Reconnect to active agents, review their progress and send follow-ups after reopening Pult.": ["После перезапуска Pult можно снова видеть ход работы агентов, отправлять уточнения и подтверждать действия.","重新打开 Pult 后可查看代理进度、补充消息和批准操作。"],
+  "Parallel tasks": ["Параллельные задачи","并行任务"],
+  "Notify me when a background agent finishes": ["Уведомлять о завершении фоновой задачи","后台任务完成时通知我"],
+  "Running {0} of {1} · Queued {2}": ["В работе {0} из {1} · В очереди {2}","运行中 {0}/{1} · 排队中 {2}"],
+  "{0} tokens": ["{0} токенов","{0} 个令牌"],
+  "New project requests use separate processes. Pult reconnects when you reopen it. Permission requests expire after three minutes. Reducing the limit does not stop running tasks.": ["Новые запросы проектов выполняются в отдельных процессах. При запуске Pult подключается к ним снова. На подтверждение действия есть три минуты. Снижение лимита не останавливает запущенные задачи.","项目请求在独立进程中运行。重新打开 Pult 后会自动连接。权限请求在三分钟后过期。降低上限不会停止已运行的任务。"],
+  "Reopen Pult to follow progress, send a message or approve an action.": ["Откройте Pult снова, чтобы видеть ход работы, отправлять уточнения и подтверждать действия.","重新打开 Pult 可查看进度、补充消息或批准操作。"],
 } as const satisfies Record<string, readonly [string, string]>
