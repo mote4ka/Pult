@@ -11,6 +11,7 @@ export interface Profile {
   eventDate: string | null
 }
 export interface Project {
+  webSlot?: number | null
   id: string
   name: string
   note: string
@@ -61,6 +62,7 @@ export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
   rows.find(t => t.profile === profile && t.state === 'done' && t.cursor === identity)?.id ?? 0
 
 export type Change =
+  | { type: 'webSlot', project: string, slot: number }
   | { type: 'createChat', project: string }
   | { type: 'reuseChat', id: string, project: string }
   | { type: 'renameChat', id: string, name: string }

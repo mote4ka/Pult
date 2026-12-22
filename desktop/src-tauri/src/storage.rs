@@ -5,6 +5,11 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
 use uuid::Uuid;
 
+// A local browser container preference. It never attests to a website login.
+pub(crate) const WEB_SLOTS: &str = "CREATE TABLE IF NOT EXISTS web_slots (
+    project TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 9))";
+
 #[derive(Clone)]
 pub struct Store {
     pub file: PathBuf,
@@ -93,6 +98,16 @@ pub(crate) fn current_settings(db: &Connection, revision: i64) -> Result<bool> {
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
+        Change::WebSlot { project, slot } => {
+            if !(1..=9).contains(&slot) {
+                return Err(Failure("Неизвестный веб-профиль."));
+            }
+            require(db.execute(
+                "INSERT INTO web_slots(project,slot) SELECT id,?2 FROM projects WHERE id=?1
+                 ON CONFLICT(project) DO UPDATE SET slot=excluded.slot",
+                params![project, slot],
+            )?)?;
+        }
         Change::CreateProject { name } => {
             let id = Uuid::new_v4().to_string();
             db.execute(
@@ -298,6 +313,7 @@ impl Store {
             tx.execute_batch(include_str!("../migrations/005_context.sql"))?;
         }
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
+        tx.execute_batch(WEB_SLOTS)?;
         tx.commit()?;
         Ok(db)
     }
@@ -336,8 +352,8 @@ impl Store {
         let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
-            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],turns:r.get(7)?}))?
+        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT COUNT(*) FROM turns WHERE project=p.id),(SELECT slot FROM web_slots WHERE project=p.id) FROM projects p ORDER BY rowid")?
+            .query_map([],|r| Ok(Project{web_slot:r.get(8)?,id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],turns:r.get(7)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
             db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;

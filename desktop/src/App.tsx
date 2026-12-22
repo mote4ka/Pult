@@ -78,7 +78,6 @@ export default function App() {
   const [review, setReview] = useState<{ chat: string, id: string }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin(data?.profiles, settings.masked)
-  const web = useWebChats(login)
   const { accounts, now, update, refresh: refreshUsage } = login.usage
   const routing = useRouting(accounts, update)
   const [dialog, openDialog] = useState<Dialog | null>(null)
@@ -107,9 +106,10 @@ export default function App() {
   useEffect(() => { void load() }, [load])
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
+  const web = useWebChats(login, project)
   useEffect(() => {
     if (!data || !project || setupId !== undefined || busy || dialog || preferences || searching) return
-    if (data.chats.some(c => c.turns > 0) || routing.drafts.size) {
+    if (project.webSlot || data.chats.some(c => c.turns > 0) || routing.drafts.size) {
       setSetupId(null)
       return
     }
@@ -197,6 +197,15 @@ export default function App() {
     if (target || mode === 'web') guide(target?.id ?? '', mode)
     else open({ kind: 'newProfile' })
   }
+  async function openWebsite() {
+    if (busy || web.opening || web.active) return
+    const opened = await web.open(web.selected)
+    if (!opened) { quickStart('web'); return }
+    if (pool && !local && !login.pending) setPool(false)
+    if (chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]) {
+      resetComposer(n => n + 1)
+    }
+  }
   async function openChat() {
     if (!setup || !project || !available(project, setup) || !accounts[setup.id]?.ready) return
     const route = routing.resolve(project, profiles)
@@ -214,7 +223,7 @@ export default function App() {
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
   const importReady = data.sourceAvailable && !data.imported
   return <><div inert={!!web.active || web.opening} className={`layout${collapsed ? ' collapsed' : ''}`}>
-    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => quickStart('web')} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar local={local} openLocal={() => { setPool(true); showLocal(true); clearError() }} webActive={pool && setupMode === 'web'} openWeb={() => void openWebsite()} accounts={accounts} preferences={() => showPreferences(true)} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <main className={pool ? 'pool-page' : 'chat-page'}>
@@ -241,12 +250,12 @@ export default function App() {
           choose={p => routing.choose(project, p, false)} refresh={refreshUsage} openChat={() => setPool(false)} />
       } /></Suspense> : pool && (setup || setupMode === 'web') ? <SetupFrame mode={setupMode} locked={busy}
         select={mode => setup ? setSetupMode(mode) : quickStart(mode)} close={() => setPool(true)}
-        access={<>{web.picker}<ChatAccess web={web} key={JSON.stringify([project.id, setup?.id, chat?.id])}
+        access={<>{web.picker(() => void openWebsite())}<details className="web-extras"><summary>Отдельный вход в Codex CLI</summary><ChatAccess web={web} key={JSON.stringify([project.id, setup?.id, chat?.id])}
           project={project} profiles={profiles} selected={setup} login={login}
           locked={busy || !!dialog || preferences || searching} choose={id => guide(id, 'web')}
           configure={() => quickStart('cli')} add={() => open({ kind: 'newProfile' })}
           details={() => setup && guide(setup.id)} chat={openChat}
-          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} /></>}>
+          blank={!!chat && emptyChat(chat, routing.drafts) && !useStreams.getState().jobs[chat.id]} /></details></>}>
         {setup && <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
           allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login}
           choose={guide} refresh={() => refreshUsage(setup.id)}
@@ -261,7 +270,7 @@ export default function App() {
             <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />Добавить профиль</button>
           </div>
         </div>
-        <AccountWeb locked={busy} />
+        <AccountWeb locked={busy} open={() => void openWebsite()} slot={web.selected} />
         {!count && <div className="notice">Нет доступных аккаунтов. Включите профиль в пуле или проверьте доступ к проекту.</div>}
         <section aria-label="Профили">
           <div className="grid-row columns" aria-hidden="true"><span>Профиль</span><span className="limits">Вход и лимиты</span><span>Дата подписки</span><span>В проекте</span><span className="text-center">В пуле</span></div>

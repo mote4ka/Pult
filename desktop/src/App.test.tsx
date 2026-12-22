@@ -654,7 +654,10 @@ describe('Account setup', () => {
   function mock(state: Snapshot, respond: (cmd: string, args: any) => unknown) {
     vi.mocked(isTauri).mockReturnValue(true)
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) =>
-      cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
+      cmd === 'workspace' ? state :
+      cmd === 'apply_change' && args.change.type === 'webSlot' ? {
+        ...state,revision:state.revision+1,projects:state.projects.map(p=>p.id===args.change.project?{...p,webSlot:args.change.slot}:p),
+      } : respond(cmd, args)) as typeof invoke)
   }
 
   it('saves a local exchange in the internal chat and never sends the project note implicitly', async () => {
@@ -737,6 +740,46 @@ describe('Account setup', () => {
     expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
   })
 
+  it('opens the website in one click, saves only the project slot and skips CLI on restart', async () => {
+    const user = userEvent.setup()
+    const state = initial()
+    mock(state, cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
+    const view = render(<App />)
+    await screen.findByLabelText('Веб-аккаунт')
+    await user.click(screen.getByRole('button', { name:'Перейти к Codex Web' }))
+    const menu = await screen.findByLabelText('Активный веб-аккаунт')
+    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:1})
+    await user.selectOptions(menu,'2')
+    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('apply_change',{revision:4,change:{type:'webSlot',project:'atlas',slot:2}}))
+    await user.click(screen.getByText('В Пульт'))
+    expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('website')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd])=>['login_web_profile','login_profile','choose_profile','send_message'].includes(cmd))).toBe(false)
+    view.unmount()
+    localStorage.clear()
+    const saved=useWorkspace.getState().data!
+    mock(saved, cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
+    render(<App/>)
+    await screen.findByLabelText('Получатель')
+    expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
+    await user.click(screen.getByRole('button', { name:'Перейти к Codex Web' }))
+    await screen.findByLabelText('Активный веб-аккаунт')
+    expect(invoke).toHaveBeenCalledWith('web_chat',{slot:2})
+    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
+  })
+
+  it('never binds a slot when the native website fails to open',async()=>{
+    const user=userEvent.setup()
+    mock(initial(),cmd=>{
+      if(cmd==='web_chat') throw 'Ошибка окна'
+      if(cmd==='inspect_profile') return loggedOut
+    })
+    render(<App/>)
+    await user.click(await screen.findByRole('button',{name:'Перейти к Codex Web'}))
+    await screen.findByText('Ошибка окна')
+    expect(invoke).not.toHaveBeenCalledWith('apply_change',expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith('login_web_profile',expect.anything())
+  })
+
   it('connects Web 2 by device confirmation and requires a verified recipient before using CLI', async () => {
     const user = userEvent.setup()
     const state = initial()
@@ -751,9 +794,11 @@ describe('Account setup', () => {
       if (cmd === 'choose_profile') return [state, signedIn]
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
     await user.selectOptions(screen.getByLabelText('Веб-аккаунт'), '2')
-    await user.click(await screen.findByText('Подключить через Web 2'))
+    await user.click(await screen.findByText('Ввести код устройства для CLI · Web 2'))
     await screen.findByText('TEST-1234')
     expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 2, device: true })
     expect(invoke).toHaveBeenCalledWith('login_web_profile', { profile: 'one', project: 'atlas', link: expect.anything() })
@@ -790,21 +835,24 @@ describe('Account setup', () => {
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
     const view = render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await screen.findByLabelText('Веб-аккаунт')
     await user.click(screen.getByText('Добавить веб-профиль'))
     await user.click(screen.getByText('Открыть веб-чат'))
     expect(invoke).toHaveBeenCalledWith('web_chat', { slot: 4 })
     await user.click(screen.getByText('В Пульт'))
     view.unmount()
-    mock(initial(), cmd => {
+    const saved = useWorkspace.getState().data!
+    useWorkspace.setState({data:null})
+    localStorage.clear()
+    mock(saved, cmd => {
       if (cmd === 'inspect_profile') return missing
       if (cmd === 'web_chat') throw 'Профиль недоступен'
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
-    expect((screen.getByLabelText('Веб-аккаунт') as HTMLSelectElement).value).toBe('4')
+    await screen.findByLabelText('Получатель')
     expect(invoke).not.toHaveBeenCalledWith('web_chat', expect.anything())
-    await user.click(screen.getByText('Открыть веб-чат'))
+    await user.click(screen.getByRole('button',{name:'Перейти к Codex Web'}))
+    expect((await screen.findByLabelText('Веб-аккаунт') as HTMLSelectElement).value).toBe('4')
     await screen.findByText('Профиль недоступен')
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_chat')).toEqual([['web_chat',{ slot: 4 }]])
     expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
@@ -821,7 +869,9 @@ describe('Account setup', () => {
       if (cmd === 'choose_profile') return [state, signedIn]
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
     await user.selectOptions(await screen.findByLabelText('Профиль чата'), 'b')
     expect(document.querySelector('input[type=password],input[type=email]')).toBeNull()
     await user.click(await screen.findByText('Войти и открыть чат'))
@@ -840,7 +890,9 @@ describe('Account setup', () => {
     mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false,
       windows: [{ label: '5 ч', left: 0, reset }], reason: 'Лимит исчерпан' } : undefined)
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
     await screen.findByText('Лимит исчерпан')
     expect(screen.getByText('0%')).toBeDefined()
     expect(screen.getByText(/^до /)).toBeDefined()
@@ -858,7 +910,9 @@ describe('Account setup', () => {
       if (cmd === 'login_profile') return new Promise<void>(resolve => { finish = () => { loggedIn = true; resolve() } })
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
     await user.click(await screen.findByText('Войти и открыть чат'))
     await screen.findByText('Остановить вход')
     await user.click(screen.getByText('Все профили'))
@@ -880,7 +934,9 @@ describe('Account setup', () => {
       if (cmd === 'login_profile') loggedIn = true
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Отдельный вход в Codex CLI'))
     expect((await screen.findByLabelText('Профиль чата') as HTMLSelectElement).options).toHaveLength(1)
     await user.click(await screen.findByText('Войти через ChatGPT'))
     await screen.findByText('Открыть чат')
@@ -943,6 +999,7 @@ describe('Account setup', () => {
     await screen.findByRole('region', { name: 'Codex Web' })
     expect(screen.getAllByText('Как установить Codex')).toHaveLength(2)
     expect(invoke).not.toHaveBeenCalledWith('open_codex_web', expect.anything())
+    await user.click(screen.getByText('Другие окна'))
     await user.click(screen.getByRole('button', { name: 'Открыть в браузере' }))
     await screen.findByText('Ссылка передана браузеру.')
     await user.click(screen.getByRole('button', { name: 'Открыть в Пульте' }))
@@ -963,7 +1020,9 @@ describe('Account setup', () => {
         if (cmd === 'open_codex_web' && args.target === 'chrome') throw 'Не удалось открыть Google Chrome'
       })
       render(<App />)
-      await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Другие окна и помощь со входом'))
       await user.click(screen.getByText('Открыть в Пульте'))
       await screen.findByText(/Если после пароля появилось/)
       await user.click(screen.getByText('В окне Chrome'))
@@ -977,6 +1036,7 @@ describe('Account setup', () => {
   })
 
   it('opens Codex Web without the CLI and never sends the local profile or workspace to it', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? missing : undefined)
     render(<App />)
@@ -985,6 +1045,7 @@ describe('Account setup', () => {
     expect(screen.queryByLabelText('Профиль')).toBeNull()
     expect(screen.queryByText('Установите Codex CLI')).toBeNull()
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web')).toHaveLength(0)
+    await user.click(screen.getByText('Другие окна и помощь со входом'))
     await user.click(screen.getByText('Открыть в Пульте'))
     expect(await screen.findByText('Окно Codex Web открыто.')).toBeDefined()
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'open_codex_web'))
@@ -1002,7 +1063,9 @@ describe('Account setup', () => {
       if (cmd === 'open_codex_web' && args.target === 'app') throw 'Окно недоступно'
     })
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Другие окна и помощь со входом'))
     await user.click(screen.getByText('Открыть в Пульте'))
     expect(await screen.findByText('Окно недоступно')).toBeDefined()
     expect(invoke).not.toHaveBeenCalledWith('open_codex_web', { target: 'browser' })
@@ -1015,6 +1078,7 @@ describe('Account setup', () => {
   })
 
   it('restores the chosen mode without opening an external site and keeps profile login on CLI', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
     const view = render(<App />)
@@ -1037,13 +1101,16 @@ describe('Account setup', () => {
     state.profiles.forEach(p => { p.enabled = false })
     mock(state, () => undefined)
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Перейти к Codex Web' }))
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByText('Как подключить'))
+    await user.click(await screen.findByText('Другие окна и помощь со входом'))
     await user.click(screen.getByText('Открыть в Пульте'))
     expect(invoke).toHaveBeenCalledWith('open_codex_web', { target: 'app' })
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'inspect_profile')).toBe(false)
   })
 
   it('guides a single enabled profile from missing CLI to the correct chat and model without sending', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = initial()
     const checks = [missing, loggedOut, signedIn]
@@ -1070,6 +1137,7 @@ describe('Account setup', () => {
   })
 
   it('separates CLI completion from account confirmation and keeps the password outside Pult', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? loggedOut : undefined)
     render(<App />)
@@ -1083,6 +1151,7 @@ describe('Account setup', () => {
   })
 
   it('requires a fresh read before retrying login and leaves unrelated profiles alone', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = seed()
     const calls: string[] = []
@@ -1108,6 +1177,7 @@ describe('Account setup', () => {
   })
 
   it('keeps the existing chat and opens the new profile with the correct terminal command', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = seed()
     state.profiles[1]!.enabled = false
@@ -1130,6 +1200,7 @@ describe('Account setup', () => {
   })
 
   it('does not replace an authenticated profile with an exhausted quota', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     mock(initial(), cmd => cmd === 'inspect_profile' ? { ...signedIn, ready: false, reason: 'Лимит исчерпан' } : undefined)
     render(<App />)
@@ -1141,6 +1212,7 @@ describe('Account setup', () => {
   })
 
   it('cancels a phone verification wait for just this profile and allows a new attempt', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let cancel: () => void = () => {}
     mock(initial(), cmd => {
@@ -1171,6 +1243,7 @@ describe('Account setup', () => {
   })
 
   it('keeps the guide visible when the account changes before selecting the chat', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let authorized = false
     mock(initial(), cmd => {
@@ -1187,6 +1260,7 @@ describe('Account setup', () => {
   })
 
   it('keeps names and addresses masked in the guide, including the selector', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     localStorage.setItem('daily-settings', JSON.stringify({ masked: true }))
     const state = initial()
@@ -1200,6 +1274,7 @@ describe('Account setup', () => {
   })
 
   it('prevents login outside a restricted project even for an enabled profile', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     const state = initial()
     state.projects[0]!.restricted = true
@@ -1212,6 +1287,7 @@ describe('Account setup', () => {
   })
 
   it('preserves the history of the same identity across restarts without showing stale data for another login', async () => {
+    localStorage.setItem('setup-mode','cli')
     const user = userEvent.setup()
     let status = { ...signedIn, windows: [{ label: '5 ч', left: 12, reset: null }] }
     mock(initial(), cmd => cmd === 'inspect_profile' ? status : undefined)

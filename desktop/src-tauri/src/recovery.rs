@@ -29,6 +29,7 @@ const TABLES: &[&str] = &[
     "archived_sessions",
     "operations",
     "local_documents",
+    "web_slots",
 ];
 
 #[derive(Serialize)]
@@ -215,7 +216,8 @@ impl Store {
         {
             return Err(BUSY);
         }
-        // Normalize only the optional local table in the private in-memory copy.
+        // Old v5 backups predate one or both local tables.
+        db.execute_batch(&crate::storage::WEB_SLOTS.replacen("web_slots", "saved.web_slots", 1))?;
         db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
             "local_documents",
             "saved.local_documents",

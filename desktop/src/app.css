@@ -549,3 +549,9 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 .unified-line button:last-child { margin-left: auto; }
 .unified pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15vh; overflow: auto; }
 .unified textarea[aria-label="Память для передачи"] { background: var(--surface); font-size: 13px; }
+
+.web-extras { margin: 8px 0; border-top: 1px solid var(--edge); padding: 12px 0; }
+.web-extras summary, .account-web summary { color: var(--dim); cursor: pointer; font-size: 13px; }
+.web-extras[open] > summary { margin-bottom: 12px; }
+.web-panel select { width: auto; max-width: 185px; }
+.web-panel button { flex: none; }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Project } from '../ipc/workspace'
+import { useWorkspace } from '../state/workspace'
 import type { useLogin } from './Setup'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { ArrowLeft, Globe, Plus } from 'lucide-react'
@@ -8,15 +10,22 @@ const recent = 'codex-web-recent'
 const label = (n: number) => 'Web ' + n
 
 // Only integers are remembered locally. The site owns authentication and history.
-export function useWebChats(login: ReturnType<typeof useLogin>) {
-  const [count, setCount] = useState(() => {
+export function useWebChats(login: ReturnType<typeof useLogin>, project: Project | undefined) {
+  const [total, setCount] = useState(() => {
     const n = Number(localStorage.getItem(slots))
     return Number.isInteger(n) && n >= 3 && n <= 9 ? n : 3
   })
-  const [selected, pick] = useState(() => {
+  const stored = project?.webSlot ?? 0
+  const saved = Number.isInteger(stored) && stored >= 1 && stored <= 9 ? stored : 0
+  const count = Math.max(total, saved)
+  const [choice, choose] = useState<{ project: string, slot: number }>()
+  const selected = choice && choice.project === project?.id ? choice.slot : saved || (() => {
     const n = Number(localStorage.getItem(recent))
     return Number.isInteger(n) && n >= 1 && n <= count ? n : 1
-  })
+  })()
+  function pick(slot: number) {
+    if (project) choose({ project: project.id, slot })
+  }
   const [active, show] = useState(0)
   const [opening, wait] = useState(false)
   const [error, warn] = useState('')
@@ -25,17 +34,24 @@ export function useWebChats(login: ReturnType<typeof useLogin>) {
   const pending = useRef(false)
   const numbers = Array.from({ length: count }, (_, i) => i + 1)
 
-  async function open(slot: number, verify = false) {
-    if (pending.current || !Number.isInteger(slot) || slot < 0 || slot > count) return false
+  async function open(slot: number, verify = false, limit = count) {
+    if (pending.current || !Number.isInteger(slot) || slot < 0 || slot > Math.min(limit,9)) return false
     pending.current = true
     wait(true)
     warn('')
     try {
       await invoke('web_chat', verify ? { slot, device: true } : { slot })
       show(slot)
-      if (slot) {
+      if (slot && !verify) {
         pick(slot)
-        try { localStorage.setItem(recent, String(slot)) } catch { /* Keep the current session. */ }
+        try {
+          localStorage.setItem(recent, String(slot))
+          localStorage.setItem('setup-mode','web')
+        } catch { /* SQLite remains authoritative for this project. */ }
+        if (project && slot !== saved) {
+          const ok = await useWorkspace.getState().save({ type: 'webSlot', project: project.id, slot })
+          if (!ok) warn('Сайт открыт. Не удалось запомнить профиль проекта.')
+        }
       }
       return true
     } catch (e) {
@@ -76,18 +92,23 @@ export function useWebChats(login: ReturnType<typeof useLogin>) {
     return () => { window.removeEventListener('resize', resize); cancelAnimationFrame(frame) }
   }, [active])
 
+  function addSlot(launch = false) {
+    const next = count + 1
+    if (next > 9) return
+    try { localStorage.setItem(slots, String(next)) } catch { /* Session only. */ }
+    setCount(next)
+    if (launch) void open(next, false, next)
+    else pick(next)
+  }
+
   const options = numbers.map(n => <option key={n} value={n}>{label(n)}</option>)
-  const picker = <section className="web-profiles" aria-label="Веб-аккаунты">
+  const picker = (launch: () => void) => <section className="web-profiles" aria-label="Веб-аккаунты">
     <h2><Globe />Чат Codex Web</h2>
-    <p>Выберите отдельный вход для каждого аккаунта. Авторизуйтесь на сайте один раз для каждого профиля. CLI не нужен.</p>
+    <p>Войдите на сайте OpenAI. Пульт запомнит выбранный веб-профиль для этого проекта. Подключать CLI не нужно.</p>
     <div className="setup-actions">
       <select aria-label="Веб-аккаунт" disabled={opening} value={selected} onChange={e => pick(Number(e.target.value))}>{options}</select>
-      <button className="primary" disabled={opening} onClick={() => void open(selected)}>Открыть веб-чат</button>
-      {count < 9 && <button className="plain" disabled={opening} onClick={() => {
-        localStorage.setItem(slots, String(count + 1))
-        setCount(count + 1)
-        pick(count + 1)
-      }}><Plus />Добавить веб-профиль</button>}
+      <button className="primary" disabled={opening} onClick={launch}>Открыть веб-чат</button>
+      {count < 9 && <button className="plain" disabled={opening} onClick={() => addSlot()}><Plus />Добавить веб-профиль</button>}
     </div>
     <small>Web 1 сохраняет прежний вход Пульта. На Mac для Web 2 и следующих нужна macOS 14+.</small>
   </section>
@@ -103,9 +124,12 @@ export function useWebChats(login: ReturnType<typeof useLogin>) {
       <button className="plain" disabled={opening} onClick={() => void open(0)}><ArrowLeft />В Пульт</button>
       <strong>Codex Web</strong>
       <select aria-label="Активный веб-аккаунт" value={active} disabled={opening}
-        onChange={e => void open(Number(e.target.value))}>{options}</select>
+        onChange={e => {
+          if (e.target.value === 'add') addSlot(true)
+          else void open(Number(e.target.value))
+        }}>{options}{count < 9 && <option value="add">＋ Новый профиль</option>}</select>
       {error ? <small className="warning" role="alert">{error}</small> :
-        <small>{opening ? 'Переключение…' : 'Проверьте аккаунт на сайте. Переключение перезагрузит страницу.'}</small>}
+        <small>{opening ? 'Переключение…' : 'Вход на сайте OpenAI · сессия хранится на устройстве'}</small>}
       </>}
     </div>
   </section>

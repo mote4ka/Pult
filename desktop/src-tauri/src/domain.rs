@@ -25,6 +25,8 @@ pub struct Profile {
 
 #[derive(Serialize, Debug)]
 pub struct Project {
+    #[serde(rename = "webSlot")]
+    pub web_slot: Option<u8>,
     pub id: String,
     pub name: String,
     pub note: String,
@@ -87,6 +89,10 @@ pub struct Turn {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
+    WebSlot {
+        project: String,
+        slot: u8,
+    },
     CreateChat {
         project: String,
     },

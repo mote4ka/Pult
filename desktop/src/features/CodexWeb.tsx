@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { AppWindow, ArrowLeft, ExternalLink, Globe, LockKeyhole, SquareTerminal } from 'lucide-react'
 
 export type SetupMode = 'cli' | 'web'
-export const preferredMode = (): SetupMode => localStorage.getItem('setup-mode') === 'web' ? 'web' : 'cli'
+export const preferredMode = (): SetupMode => localStorage.getItem('setup-mode') === 'cli' ? 'cli' : 'web'
 
 type Target = 'app' | 'browser' | 'chrome'
 
@@ -48,13 +48,14 @@ function WebActions({ compact = false, locked = false }: { compact?: boolean, lo
   </>
 }
 
-export function AccountWeb({ locked }: { locked: boolean }) {
+export function AccountWeb({ locked, open, slot }: { locked: boolean, open: () => void, slot: number }) {
   return <section className="account-web" aria-label="Codex Web">
     <div>
       <h2><Globe />Codex Web</h2>
       <small>Вход на сайте OpenAI без установки CLI. Профили ниже подключаются отдельно.</small>
     </div>
-    <WebActions compact locked={locked} />
+    <button disabled={locked} onClick={open}>Открыть Web {slot}</button>
+    <details><summary>Другие окна</summary><WebActions compact locked={locked} /></details>
   </section>
 }
 
@@ -91,6 +92,6 @@ export function SetupFrame({ mode, select, close, locked, access, children }: {
         <button aria-pressed={mode === 'web'} disabled={locked} onClick={() => choose('web')}><Globe />Codex Web</button>
       </div>
     </div>
-    {mode === 'web' ? <>{access}<CodexWeb /></> : children}
+    {mode === 'web' ? <>{access}<details className="web-extras"><summary>Другие окна и помощь со входом</summary><CodexWeb /></details></> : children}
   </section>
 }

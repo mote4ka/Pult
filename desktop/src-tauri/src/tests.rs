@@ -501,3 +501,41 @@ fn restore_rolls_back_if_the_replacement_workspace_is_incomplete() {
     assert_eq!(current.projects[0].name, "Current");
     assert_eq!(current.revision, 10);
 }
+
+#[test]
+fn web_preference_survives_reopen_and_restore_without_a_cli_login() {
+    let (_dir, s) = fixture();
+    let choose = |slot| WebSlot {
+        project: "first".into(),
+        slot,
+    };
+    assert!(s.apply(0, choose(0)).is_err());
+    assert!(s.apply(0, choose(10)).is_err());
+    assert!(s
+        .apply(
+            0,
+            WebSlot {
+                project: "missing".into(),
+                slot: 1
+            }
+        )
+        .is_err());
+    let first = s.apply(0, choose(3)).unwrap();
+    assert_eq!(s.workspace().unwrap().projects[0].web_slot, Some(3));
+    let copy = s.backup().unwrap().remove(0);
+    let second = s.apply(first.revision, choose(2)).unwrap();
+    assert_eq!(second.projects[0].web_slot, Some(2));
+    s.restore(&copy.id, second.revision).unwrap();
+    let data = s.workspace().unwrap();
+    assert_eq!(data.projects[0].web_slot, Some(3));
+    assert_eq!(data.projects[0].pinned, None);
+    assert_eq!(data.profiles.len(), 1);
+    assert_eq!(
+        s.open()
+            .unwrap()
+            .query_row("SELECT count(*) FROM profile_logins", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

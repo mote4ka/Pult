@@ -5,7 +5,7 @@ umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 die() { printf 'Пульт: %s\n' "$*" >&2; exit 1; }
 
-version=0.9.5
+version=0.9.6
 app=/Applications/Pult.app
 data=${PULT_DESKTOP_DATA_DIR:-"$HOME/Library/Application Support/app.pult.desktop"}
 [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64) == 1 ]] || die 'Нужен Mac с Apple Silicon.'
@@ -46,7 +46,7 @@ else
   [[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
   tag=$1
   expected=$2
-  [[ $tag =~ ^mac-0\.9\.5-beta\.[0-9]+$ ]] || die 'Проверьте тег выпуска.'
+  [[ $tag =~ ^mac-0\.9\.6-beta\.[0-9]+$ ]] || die 'Проверьте тег выпуска.'
 fi
 [[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте SHA-256.'
 if [[ $latest == true ]]; then

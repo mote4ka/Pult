@@ -281,10 +281,10 @@ export function ChatAccess({ web, project, profiles, selected, login, locked, ch
         <p>Для чата с проектами и агентами один раз установите Codex CLI и войдите через ChatGPT.</p>
         <button disabled={locked} onClick={details}>Как подключить чат <ArrowRight /></button>
       </> : status.login ? <>
-        <p>Подтвердите подключение на сайте OpenAI через выбранный веб-аккаунт или войдите отдельно в браузере. Проверьте аккаунт перед подтверждением.</p>
+        <p>Только для прямых ответов через CLI. OpenAI может запросить номер телефона. Для сайта этот шаг не нужен.</p>
         {attempt?.id === profile.id && attempt.completed && <p role="alert" className="warning">Профиль пока не подтверждён. Проверьте вход в настройках.</p>}
         <div className="setup-actions">
-          <button className="primary" disabled={locked} onClick={() => void web.connect(project.id, profile.id)}>Подключить через Web {web.selected}</button>
+          <button className="primary" disabled={locked} onClick={() => void web.connect(project.id, profile.id)}>Ввести код устройства для CLI · Web {web.selected}</button>
           <button disabled={locked} onClick={() => {
             resume.current = blank
             void login.signIn(project.id, profile.id)

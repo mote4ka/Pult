@@ -39,11 +39,13 @@ export function Chat({ web, target, review, chat, project, profiles, accounts, r
   const modeKey = 'channel:' + chat.id
   const [mode, setMode] = useState<Channels | ''>(() => {
     const saved = localStorage.getItem(modeKey)
+    if (!saved && project.webSlot && !project.restricted && !project.blocked.length &&
+        !chat.turns && !project.pinned && !account?.ready && !routing.drafts.has(draftKey(chat.id, current.id, current.identity))) return 'website'
     return saved === 'auto' || saved === 'local' || (saved === 'website' && !project.restricted && !project.blocked.length) ? saved : ''
   })
   function switchMode(channel: Channels | '') {
     setMode(channel)
-    localStorage.setItem(modeKey,channel)
+    localStorage.setItem(modeKey,channel || 'cli')
   }
   const [locked, lock] = useState(false)
   const active = !!job
