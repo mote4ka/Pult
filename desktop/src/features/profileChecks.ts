@@ -10,6 +10,7 @@ export class ProfileChecks {
   constructor(
     private inspect: (id: string) => Promise<Status>,
     private publish: (id: string, value: Status) => void,
+    private pending?: (ids: Set<string>) => void,
   ) {}
 
   sync(ids: string[]) {
@@ -33,6 +34,7 @@ export class ProfileChecks {
     this.tickets.set(id, Symbol())
     this.queued.delete(id)
     this.publish(id, value)
+    this.pump()
   }
 
   refresh(id?: string) {
@@ -46,7 +48,7 @@ export class ProfileChecks {
 
   private pump() {
     for (const id of this.queued) {
-      if (this.active.size >= 2) return
+      if (this.active.size >= 2) break
       if (this.active.has(id)) continue
       this.queued.delete(id)
       this.active.add(id)
@@ -58,5 +60,7 @@ export class ProfileChecks {
         this.pump()
       })
     }
+    // A queued refresh also invalidates the previous quota for automatic sends.
+    this.pending?.(new Set([...this.active, ...this.queued]))
   }
 }

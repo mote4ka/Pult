@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.27.0', 'Queue messages while Codex works. Edit, reorder or pause them before they are sent.'],
   ['0.26.11', 'Codex uses the profile proxy before the system proxy. SOCKS5 connections are checked before sending.'],
   ['0.26.10', 'Paste a proxy line, review the login and password, and measure TCP latency to the proxy.'],
   ['0.26.9', 'Set a proxy for each Codex profile and check its outgoing IP and location.'],

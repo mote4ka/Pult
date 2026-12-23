@@ -2224,3 +2224,135 @@ it('keeps histories and drafts isolated when working in two chats', async () => 
   expect(screen.getByText('Question atlas')).toBeDefined()
   expect(screen.getByDisplayValue('Left draft')).toBeDefined()
 })
+
+describe('Project message queue', () => {
+  async function runningChat() {
+    let state: Snapshot = { ...seed(), draftScope: 'queue-tests' }
+    let identity = 'first'
+    let checking: Promise<void> | undefined
+    const rows: any[] = []
+    const requests: any[] = []
+    let finish!: (result?: 'done' | 'stopped' | 'rejected') => void
+    let rejectNext = false
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'agent_tasks') return []
+      if (cmd === 'inspect_profile' && args.profile === 'a' && checking) await checking
+      if (cmd === 'inspect_profile') return { models: [{ id:'m', label:'Test model', default:true, efforts:[], preferred:null }],
+        ready:true, version:'1', identity:args.profile === 'a' ? identity : 'second', user:'user', plan:'Pro', windows:[] }
+      if (cmd === 'history') return args.chat === 'atlas' ? rows.slice() : []
+      if (cmd === 'send_message') {
+        requests.push(args.request)
+        if (rejectNext) { rejectNext = false; throw 'Rejected before startup' }
+        args.stream.onmessage({kind:'accepted'})
+        return new Promise<void>((resolve, reject) => {
+          finish = (result = 'done') => {
+            if (result === 'rejected') { reject('Rejected'); return }
+            rows.push({ id:rows.length+1, cursor:identity, profile:'a', text:args.request.text,
+              answer:'Reply ' + (rows.length+1), state:result, context:'', error:'', created:123 })
+            state = { ...state, revision:state.revision+1,
+              chats:state.chats.map(c => c.id === 'atlas' ? {...c, turns:rows.length} : c) }
+            if (result === 'done') resolve()
+            else reject('Stopped')
+          }
+        })
+      }
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByText('Test model')
+    const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+    const type = (value:string) => fireEvent.change(field, {target:{value}})
+    type('First')
+    fireEvent.keyDown(field, {key:'Enter'})
+    await screen.findByLabelText('Остановить')
+    return {
+      field, type, requests, queue(value:string) {
+        type(value)
+        fireEvent.click(screen.getByText('В очередь'))
+        expect(field.value).toBe('')
+      },
+      finish: (result?: 'done' | 'stopped') => act(async () => { finish(result) }),
+      rejectNext: () => { rejectNext = true },
+      delayCheck: () => {
+        let resume!: () => void
+        checking = new Promise<void>(resolve => { resume = resolve })
+        return () => act(async () => { resume() })
+      },
+      changeLogin: () => { identity = 'different' },
+    }
+  }
+
+  it('edits, deletes, reorders and dispatches once per success even in another project', async () => {
+    const run = await runningChat()
+    run.queue('Second')
+    run.queue('Third')
+    expect(screen.getAllByTitle('Очередь (2)').length).toBeGreaterThan(0)
+    run.type('Discard')
+    fireEvent.keyDown(run.field, {key:'Enter', ctrlKey:true})
+    fireEvent.click(screen.getByLabelText('Удалить сообщение 3'))
+    fireEvent.click(screen.getByLabelText('Переместить сообщение 2 выше'))
+    fireEvent.click(screen.getByLabelText('Изменить сообщение 1'))
+    fireEvent.change(screen.getByLabelText('Сообщение в очереди 1'), {target:{value:'Edited'}})
+    fireEvent.click(screen.getByLabelText('Сохранить'))
+    expect(run.requests.map(r => r.text)).toEqual(['First'])
+    fireEvent.click(screen.getByText('Продолжить очередь'))
+    run.type('Unsent next draft')
+    fireEvent.click(screen.getByText('Forma'))
+    await run.finish()
+    await waitFor(() => expect(run.requests.map(r => r.text)).toEqual(['First','Edited']))
+    expect(run.requests[1]).toMatchObject({ chat:'atlas', project:'atlas', profile:'a', identity:'first',
+      context:'', fresh:false, approval:null, revision:4 })
+    await run.finish()
+    await waitFor(() => expect(run.requests.map(r => r.text)).toEqual(['First','Edited','Second']))
+    await run.finish()
+    await waitFor(() => expect(useStreams.getState().jobs.atlas).toBeUndefined())
+    expect(new Set(run.requests.map(r => r.operation)).size).toBe(3)
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'steer_turn')).toBe(false)
+    expect(JSON.stringify(localStorage)).toContain('Unsent next draft')
+  })
+
+  it('pauses on interruption and requires a separate explicit retry for a rejected head', async () => {
+    const run = await runningChat()
+    run.queue('Waiting')
+    await run.finish('stopped')
+    await screen.findByText('Продолжить очередь')
+    expect(run.requests).toHaveLength(1)
+    run.rejectNext()
+    fireEvent.click(screen.getByText('Продолжить очередь'))
+    await screen.findByText('Rejected before startup')
+    expect(run.requests).toHaveLength(2)
+    expect(screen.getByText('Waiting')).toBeDefined()
+    fireEvent.click(screen.getByText('Продолжить очередь'))
+    await waitFor(() => expect(run.requests).toHaveLength(3))
+    await run.finish()
+    await screen.findByText('Reply 2')
+    expect(screen.queryByLabelText('Очередь сообщений')).toBeNull()
+  })
+
+  it('waits for the post-turn profile check even if the previous quota was valid', async () => {
+    const run = await runningChat()
+    run.queue('Wait for verification')
+    const completeCheck = run.delayCheck()
+    await run.finish()
+    await screen.findByText('Reply 1')
+    expect(run.requests).toHaveLength(1)
+    run.changeLogin()
+    await completeCheck()
+    await screen.findByText('Чтобы увидеть очередь, вернитесь к исходному аккаунту.')
+    expect(run.requests).toHaveLength(1)
+  })
+
+  it('keeps waiting messages private when the authenticated login changes', async () => {
+    const run = await runningChat()
+    run.queue('Do not cross accounts')
+    run.changeLogin()
+    fireEvent.click(screen.getByLabelText('Обновить список'))
+    await screen.findByText('Чтобы увидеть очередь, вернитесь к исходному аккаунту.')
+    expect(screen.queryByText('Do not cross accounts')).toBeNull()
+    expect(screen.queryByTitle(/Очередь \(1\)/)).toBeNull()
+    await run.finish()
+    await waitFor(() => expect(useStreams.getState().jobs.atlas).toBeUndefined())
+    expect(run.requests).toHaveLength(1)
+  })
+})

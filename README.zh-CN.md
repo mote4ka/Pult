@@ -4,7 +4,7 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.26.4 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.27.0 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
 ![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
 
@@ -40,6 +40,8 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 在 **设置 → 代理权限** 中选择受限、常规或完全访问。可设置默认规则，也可为关联文件夹单独设置。常规模式在运行程序前会在聊天中请求确认。程序使用你的系统权限，可能访问项目以外的文件。仅对可信项目和账号启用自动运行。
 
 ## 聊天与模型
+
+在项目聊天中，Codex 工作时按 **Enter** 可立即补充说明。点击**加入队列**或按 **Ctrl+Enter**（macOS 上使用 **⌘+Enter**），即可在当前请求成功后发送独立的新请求。你可以编辑、排序或移除待发送的消息，也可以暂停队列。重启后，已保存的文本队列默认暂停。带附件的消息仅保存在内存中。
 
 展开侧栏中默认折叠的**本地 Codex 聊天**，按标题搜索这台电脑上的聊天。打开最近的聊天后，可使用本机默认的 Codex 账号直接在原对话中回复。归档聊天仅供查看。Pult 项目的账号和文件保持独立。
 

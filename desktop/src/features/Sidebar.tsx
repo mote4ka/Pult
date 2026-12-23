@@ -7,7 +7,6 @@ import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
 import type { Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
-import type { Draft } from '../state/attachments'
 import { emptyChat } from '../state/routing'
 import { DraftMark } from './Drafts'
 import { draftTargets } from '../state/draftAccess'
@@ -19,7 +18,7 @@ import type { Dialog } from './Dialogs'
 type Props = {
   library: LocalLibrary, manageDrafts: () => void,
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
-  drafts: Map<string, Draft>, data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
+  data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
   searching: boolean, showSearch: (value: boolean) => void,
   collapse: () => void, open: (dialog: Dialog) => void,
   showPool: () => void, showChat: () => void, create: (id: string, group?: string) => void, locked: boolean,
@@ -27,7 +26,7 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || tr("New chat")
 
-export function Sidebar({ library, manageDrafts, accounts, preferences, pick, drafts, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ library, manageDrafts, accounts, preferences, pick, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const menu = useMenu()
   const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
@@ -48,7 +47,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, dr
   const visibleDrafts = draftTargets(library.book, data, accounts)
   const draftIds = new Set(visibleDrafts.map(item => item.id))
   const active = data.chats.filter(c => !c.archived && (
-    (!library.selected && !pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, drafts)
+    (!library.selected && !pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, library.book)
   ))
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
@@ -101,12 +100,17 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, dr
       (searching || (c.pinned ? !nested : nested === (expanded[c.project] ?? true)))
     const state = status[c.id] ?? (c.interrupted ? 'failed' : undefined)
     const hint = state === 'running' ? tr("Reply in progress") : state === 'failed' ? tr("Reply interrupted") : tr("New reply")
+    const q = library.book.queues.chats.get(c.id)
+    const queued = q && accounts[q.profile]?.identity === q.identity ? q.items.length - Number(!!q.sending) : 0
+    const queueLabel = tr('Message queue ({0})', queued) + (q?.paused ? ' · ' + tr('Queue paused') : '')
     const name = titleOf(c)
     const group = data.projects.find(p => p.id === c.project)?.name ?? ''
     return <div key={c.id} onContextMenu={e => chatMenu(e, c)} className={`nav-row thread${isCurrent ? ' current' : ''}`}>
       <button className="plain entry" aria-current={isCurrent ? 'page' : undefined}
         onClick={() => go(c)} title={group + ' / ' + name}>
         {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
+        {queued > 0 && <span className="thread-queue" data-paused={!!q?.paused}
+          aria-label={queueLabel} title={queueLabel}>{q?.paused && 'Ⅱ '}{queued}</span>}
         {draftIds.has(c.id) && <DraftMark />}
         {waiting.split(' ').includes(c.id)
           ? <span className="thread-permission" title={tr('Permission requested')}><ShieldAlert size={15} aria-label={tr('Permission requested')} /></span>

@@ -51,16 +51,17 @@ type Section = typeof sections[number]['title']
 function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean }) {
   const running = useStreams(s => Object.values(s.jobs).some(Boolean))
   const [confirm, ask] = useState(false)
-  const count = book.drafts.length
+  const count = book.drafts.length + book.queues.count
   return <>
     <label className="check"><input type="checkbox" checked={book.enabled} disabled={pending || running || book.loadingFailed}
       onChange={event => { ask(false); book.configure(event.currentTarget.checked) }} />
       {tr('Save text drafts on this device')}</label>
     <small>{tr('Project and local Codex drafts are saved without encryption. Files and shared context are excluded. Turning this off removes saved drafts and keeps open drafts in memory.')}</small>
+    <small>{tr('Text queues follow draft settings. Clearing drafts also clears queued messages.')}</small>
     {book.error && <p role="alert" className="warning">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
     {(count > 0 || book.error) && <div className="flex items-center gap-2 flex-wrap">
       {confirm ? <>
-        <span>{tr('Delete all draft text and unsent files from every chat?')}</span>
+        <span>{book.queues.count ? tr('Delete drafts and queued messages in all chats?') : tr('Delete all draft text and unsent files from every chat?')}</span>
         <button className="plain" disabled={pending} onClick={() => ask(false)}>{tr('Cancel')}</button>
         <button disabled={pending || running} onClick={() => { book.clear(); ask(false) }}>{tr('Delete drafts')}</button>
       </> : <button className="plain" disabled={pending || running} onClick={() => ask(true)}>{tr('Clear drafts ({0})', count)}</button>}
@@ -187,7 +188,7 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
             <p>{tr("Pult checks GitHub at startup and every 6 hours. Download and installation start only when you click Install.")}</p>
           </>}
           {section === "Backups" && <>
-            <Backups drafts={book.error || book.hasContent || !!document.querySelector('.compose .attachment')}
+            <Backups drafts={book.error || book.hasContent || !!book.queues.count || !!document.querySelector('.compose .attachment')}
               pending={pending} setPending={setPending} />
             {draftLink}
           </>}

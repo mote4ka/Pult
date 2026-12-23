@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.26.4 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.27.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -40,6 +40,8 @@ Click the shield above the chat to filter project rules and review changes befor
 Open **Settings → Agent permissions** to choose Restricted, Normal or Full access. Set defaults or override them per linked folder. Normal asks for approval in chat before launching programs. Programs run with your system privileges and can access files outside the project. Only grant automatic execution to trusted projects and accounts.
 
 ## Chats and models
+
+While Codex is working in a project chat, press **Enter** to send a follow-up now. Choose **Add to queue** or press **Ctrl+Enter** (**⌘+Enter** on macOS) to send a separate request after the current one succeeds. You can edit, reorder, pause or remove queued messages. Saved text queues reopen paused. Messages with files stay in memory only.
 
 Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
 

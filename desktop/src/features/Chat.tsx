@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -17,6 +17,8 @@ import type { Conversation, Profile, Project } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
+import { MessageQueue } from './MessageQueue'
+import { sameRecipient } from '../state/messageQueue'
 import { Handoff } from './Handoff'
 import { imminent, type Forecasts } from './forecast'
 import { stopAgent, useAgents } from '../state/agents'
@@ -95,6 +97,13 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const canSend = !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
     ? canSteer(job, profile?.id, account?.identity)
     : selection.allowed && account?.ready && chat.turns === rows.length)
+  const queues = routing.book.queues
+  const queue = queues.chats.get(chat.id)
+  const route = { chat: chat.id, project: project.id, profile: current.id, identity: current.identity }
+  const same = !!profile && !changed && !!account?.identity && account.identity === current.identity &&
+    (!queue || sameRecipient(queue, route))
+  const canQueue = !queues.loadingFailed && !!job && !job.ending && !job.steering && !preparing && hasInput && same &&
+    job.profile === current.id && job.identity === current.identity && !(hasImages && selection.model?.images === false)
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
@@ -190,7 +199,15 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     review()
   }
 
+  function enqueue() {
+    if (!job || !canQueue || useStreams.getState().jobs[chat.id]?.operation !== job.operation
+        || routing.drafts.get(key) !== draft || !queues.add(route, job.operation, text, files)) return
+    updateDraft({ text: '', files: [], issue: undefined })
+    input.current?.focus()
+  }
+
   function stop() {
+    queues.pause(chat.id, 'interrupted')
     if (detached) { void stopAgent(service.operation); return }
     if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
   }
@@ -309,6 +326,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         project={project.name} profile={accountName(job.profile)} />}
       {(error || job?.steerError || failure) && <p role="alert" className="warning">{error || job?.steerError || failure}</p>}
       {account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
+      {queue && <MessageQueue key={key} q={queue} queues={queues} recipient={accountName(queue.profile)}
+        same={same} ready={!busy && !detached && !job?.ending && !!account?.ready && selection.allowed && !attachment && !fresh}
+        operation={pending} saving={routing.book.enabled} />}
       <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
@@ -339,7 +359,11 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
               e.preventDefault()
               stop()
             }
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              if (job && (e.ctrlKey || e.metaKey)) enqueue()
+              else send()
+            }
           }} />
         <div className="editor-actions">
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
@@ -351,6 +375,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
+          {job && <button type="button" className="plain enqueue" disabled={!canQueue} onClick={enqueue}
+            title={tr('Send after this reply · Ctrl+Enter')} aria-keyshortcuts="Control+Enter Meta+Enter">
+            <ListPlus />{tr('Add to queue')}</button>}
           {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button>}
           {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}

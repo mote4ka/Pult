@@ -1,3 +1,4 @@
+import { MessageQueues } from './messageQueue'
 import type { Draft } from './attachments'
 
 // Project keys contain chat, profile and verified login. A native thread has
@@ -18,6 +19,7 @@ const limit = 32_000
 // One synchronous write per edited text. There is no delayed save that can
 // resurrect a sent draft or cross a sign-in change. Files stay in memory.
 export class DraftBook {
+  readonly queues: MessageQueues
   readonly entries = new Map<string, Draft>()
   private readonly prefix: string
   private readonly preference: string
@@ -32,6 +34,7 @@ export class DraftBook {
     this.preference = 'pult.saveDrafts:' + scope
     this.location = 'pult.lastThread:' + scope
     if (scope) this.load()
+    this.queues = new MessageQueues(scope, this.failed.has('load') ? undefined : this.enabled, changed)
   }
 
   private load() {
@@ -74,8 +77,8 @@ export class DraftBook {
     return names
   }
 
-  get error() { return this.failed.size > 0 }
-  get loadingFailed() { return this.failed.has('load') }
+  get error() { return this.failed.size > 0 || this.queues.error }
+  get loadingFailed() { return this.failed.has('load') || this.queues.loadingFailed }
 
   get drafts() {
     return Array.from(this.entries).filter(([, d]) => d.text || d.preparing || d.files.length)
@@ -90,13 +93,13 @@ export class DraftBook {
   }
 
   get unsaved() {
-    return this.error || this.drafts.some(([key, draft]) => this.status(key, draft) !== 'saved')
+    return this.error || this.queues.unsaved || this.drafts.some(([key, draft]) => this.status(key, draft) !== 'saved')
   }
 
   // Read back at the point of installation. A second window or a cleared
   // WebView store can invalidate a previously successful write.
   canRestart() {
-    if (this.unsaved) return false
+    if (this.unsaved || !this.queues.canRestart()) return false
     for (const [key, draft] of this.drafts) {
       try {
         if (localStorage.getItem(this.prefix + key) === draft.text) continue
@@ -108,15 +111,17 @@ export class DraftBook {
   }
 
   retry() {
-    if (this.loadingFailed) {
+    if (this.failed.has('load')) {
       this.failed.delete('load')
       this.load()
+      if (!this.failed.has('load')) this.queues.retry(this.enabled)
       if (this.enabled && !this.loadingFailed) {
         for (const [key, draft] of this.entries) this.persist(key, draft.text)
       }
       this.changed()
       return
     }
+    this.queues.retry(this.enabled)
     if (this.failed.has('storage')) {
       this.configure(this.enabled)
       return
@@ -160,6 +165,7 @@ export class DraftBook {
   }
 
   retain(chats: Set<string>) {
+    this.queues.retain(chats)
     for (const key of this.entries.keys()) {
       const ids = parseKey(key)
       if (ids?.length === 3 && !chats.has(ids[0]!)) this.put(key)
@@ -174,6 +180,7 @@ export class DraftBook {
     try {
       localStorage.setItem(this.preference, enabled ? 'on' : 'off')
       this.enabled = enabled
+      this.queues.persist(enabled)
       for (const key of this.failed) {
         if (key !== 'storage' && key !== 'load' && !this.entries.has(key)) this.persist(key, '')
       }
@@ -194,6 +201,7 @@ export class DraftBook {
       this.erase()
       this.failed.clear()
       this.entries.clear()
+      this.queues.clear()
     } catch { this.failed.add('storage') }
     this.changed()
   }

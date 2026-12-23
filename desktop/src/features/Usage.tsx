@@ -54,17 +54,7 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
   const latest = useRef(raw)
   useEffect(() => { latest.current = raw }, [raw])
   const [checking, setChecking] = useState(() => new Set<string>())
-  const [checks] = useState(() => new ProfileChecks(async id => {
-    setChecking(prev => new Set(prev).add(id))
-    try { return await inspect(id) }
-    finally {
-      setChecking(prev => {
-        const next = new Set(prev)
-        next.delete(id)
-        return next
-      })
-    }
-  }, (id, value) => {
+  const [checks] = useState(() => new ProfileChecks(inspect, (id, value) => {
     setAccounts(prev => {
       const current = prev[id]
       // A failed probe is not a sign-out. Keep drafts and steering tied to
@@ -78,7 +68,7 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
       }
       return { ...prev, [id]: value }
     })
-  }))
+  }, setChecking))
   const ids = JSON.stringify(profiles?.filter(p => p.enabled).map(p => p.id) ?? [])
   useEffect(() => {
     if (!isTauri()) return

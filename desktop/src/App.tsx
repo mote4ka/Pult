@@ -2,6 +2,7 @@ import { Columns2, FolderGit2, Globe, X as ClosePeer } from 'lucide-react'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
+import { QueueRunner } from './features/QueueRunner'
 import { DraftBook } from './state/drafts'
 import { draftTargets, type DraftTarget } from './state/draftAccess'
 import { DraftsDialog } from './features/Drafts'
@@ -177,7 +178,7 @@ function Workspace() {
   const [composer, resetComposer] = useState(0)
   async function create(id: string, group?: string) {
     const { status } = useStreams.getState()
-    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !status[c.id] && emptyChat(c, routing.drafts))
+    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !status[c.id] && emptyChat(c, book))
     if (blank) {
       for (const [key, text] of routing.drafts) {
         if (!hasDraft(text) && JSON.parse(key)[0] === blank.id) book.put(key)
@@ -224,7 +225,7 @@ function Workspace() {
     return () => window.removeEventListener('keydown', keys)
   })
   const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
-  const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, routing.drafts)) ?? list[0]
+  const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, book)) ?? list[0]
   const peer = list.find(c => c.id === peerId && c.id !== chat?.id)
   useEffect(() => { if (!peer || local || pool) pair(undefined) }, [peer,local,pool])
   useEffect(() => {
@@ -306,9 +307,12 @@ function Workspace() {
       { text: tr("Settings"), icon: Settings2, run: () => showPreferences('General') },
     ])
   }} data-motion={themes.motion ? "on" : "off"} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
+    {Array.from(book.queues.chats.values(), q =>
+      <QueueRunner key={q.chat} q={q} data={data} routing={routing} accounts={accounts} refresh={refreshUsage}
+        checking={checking.has(q.profile)} background={settings.backgroundAgents} reviewing={review?.chat === q.chat} />)}
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
-    {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} drafts={routing.drafts} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <ClassicPicker.Provider value={settings.classicPicker}>
@@ -370,7 +374,7 @@ function Workspace() {
         chat={async () => {
           const route = routing.resolve(project, profiles, chat)
           const switching = route.current.id !== setup.id || route.changed
-          if (switching && chat && !emptyChat(chat, routing.drafts) && !hasJob(chat.id)) {
+          if (switching && chat && !emptyChat(chat, book) && !hasJob(chat.id)) {
             setPool(false)
             chooseRecipient(setup)
             return

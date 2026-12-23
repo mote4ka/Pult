@@ -1,0 +1,71 @@
+.message-queue {
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 15px;
+  background: var(--editor);
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.message-queue header, .message-queue li, .queue-grip, .queue-files {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+.message-queue header { flex-wrap: wrap; }
+.message-queue header .plain, .editor-actions .enqueue {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 5px 7px;
+  gap: 4px;
+  color: var(--accent);
+}
+.message-queue header .queue-heading { color: var(--ink); }
+.message-queue header small, .queue-preview {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.message-queue > small { display: block; padding: 3px 7px; color: var(--dim); }
+.message-queue ol { max-height: min(165px, 22vh); overflow: auto; margin: 2px 0; padding: 0; }
+.message-queue li { border-radius: 9px; padding: 2px; }
+.message-queue li:hover, .message-queue li:focus-within { background: var(--chosen); }
+.message-queue li[data-over] { outline: 1px solid var(--accent); outline-offset: -1px; }
+.message-queue .icon { width: 25px; height: 25px; padding: 3px; flex: none; }
+.message-queue svg, .editor-actions .enqueue svg { width: 15px; height: 15px; flex: none; }
+.message-queue textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 3.75em;
+  max-height: 15vh;
+  resize: vertical;
+  margin: 0;
+  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--edge);
+}
+.queue-grip, .queue-files { color: var(--dim); font-size: 11px; user-select: none; }
+.queue-grip { cursor: grab; padding: 5px 4px 5px 0; }
+.queue-grip:active { cursor: grabbing; }
+.editor-actions:has(.enqueue) { flex-wrap: wrap; }
+.editor-actions .enqueue { background: var(--chosen); flex: none; border-radius: 12px; }
+@media (max-height: 640px) {
+  .message-queue ol { max-height: 15vh; }
+}
+.thread-queue {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.thread-queue[data-paused=true] { background: color-mix(in srgb, var(--warning) 18%, transparent); }

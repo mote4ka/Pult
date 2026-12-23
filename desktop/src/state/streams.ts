@@ -28,6 +28,7 @@ export type Running = {
 type Status = 'running' | 'unread' | 'failed'
 interface Streams {
   jobs: Record<string, Running | undefined>
+  completed?: Record<string, { operation: string, success: boolean, turn?: number | null }>
   status: Record<string, Status | undefined>
   errors: Record<string, string>
   view?: { id: string, rows: Turn[], invalidate?: string } | undefined
@@ -198,6 +199,7 @@ export async function followAgent(task: { operation: string, chat: string, profi
   if (!task.turn || following.has(operation) || useStreams.getState().jobs[id]) return
   following.add(operation)
   let bound = false
+  let finished = false
   try {
     const rows = await history(id)
     const last = rows.at(-1)
@@ -223,14 +225,16 @@ export async function followAgent(task: { operation: string, chat: string, profi
       } else progress(id,operation,event)
     }
     await invoke('attach_agent', { operation, stream })
+    finished = true
   } catch {
     // A worker can finish while the pipe opens. The next poll reconciles it.
   } finally {
     if (bound) {
       await useStreams.getState().jobs[id]?.steering
-      try { publish(await workspace()) } catch { /* Retry on the next poll. */ }
+      try { publish(await workspace()) } catch { finished = false }
       useStreams.setState(s => s.jobs[id]?.operation !== operation ? s : {
         jobs: { ...s.jobs, [id]:undefined },
+        completed: { ...s.completed, [id]:{ operation, success:finished, turn:task.turn } },
         status: { ...s.status, [id]:s.view?.id === id || s.side?.id === id ? undefined : 'unread' },
         side: s.side?.id === id ? { id, rows:[], invalidate:operation } : s.side,
         view: s.view?.id === id ? { id, rows:[], invalidate:operation } : s.view,
@@ -240,11 +244,10 @@ export async function followAgent(task: { operation: string, chat: string, profi
   }
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation = crypto.randomUUID()) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   background = background && localHead === undefined
-  const operation = crypto.randomUUID()
   const attachments = previews(request.attachments)
   useStreams.setState(s => ({
     jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, model: request.generation.model,
@@ -304,6 +307,7 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     const visible = s.view?.id === id || s.side?.id === id
     return {
       jobs: { ...s.jobs, [id]: undefined },
+      completed: { ...s.completed, [id]: { operation, turn: result.at(-1)?.id, success: !failure && result.length > rows.length && result.at(-1)?.state === 'done' } },
       side: s.side?.id === id ? { id, rows:result } : s.side,
       view: s.view?.id === id ? { id, rows: result } : s.view,
       errors: { ...s.errors, [id]: (result.length > rows.length ? '' : failure) || s.jobs[id]?.steerError || '' },

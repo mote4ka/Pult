@@ -1,4 +1,4 @@
-import { hasDraft, type Draft } from './attachments'
+import { hasDraft } from './attachments'
 import { useState } from 'react'
 import type { DraftBook } from './drafts'
 import { invoke } from '@tauri-apps/api/core'
@@ -32,10 +32,11 @@ function pendingChoice(scope: string | undefined, chat: Conversation): Target | 
 export const draftKey = (chat: string, profile: string, identity: string) =>
   JSON.stringify([chat, profile, identity])
 
-export function emptyChat(c: Conversation, drafts: Map<string, Draft>) {
+export function emptyChat(c: Conversation, book: DraftBook) {
+  if (book.queues.chats.has(c.id)) return false
   if (c.title || c.turns || c.archived || c.pinned || c.task.goal || c.task.decisions || c.task.next) return false
   // Drafts from any login keep the conversation reachable without showing their text.
-  for (const [key, text] of drafts) {
+  for (const [key, text] of book.entries) {
     if (hasDraft(text) && JSON.parse(key)[0] === c.id) return false
   }
   return true
