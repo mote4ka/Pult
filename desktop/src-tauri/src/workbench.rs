@@ -23,33 +23,18 @@ const FAILED: Failure =
     Failure("Git не завершил операцию. Проверьте индекс, настройки Git и доступ к origin.");
 
 fn visible(path: &str) -> bool {
-    path.len() <= 1024
-        && path.split('/').all(|part| {
-            let p = part.to_ascii_lowercase();
-            allowed(part)
-                && !matches!(
-                    p.as_str(),
-                    "auth.json"
-                        | "credentials"
-                        | "credentials.json"
-                        | "id_rsa"
-                        | "id_ed25519"
-                        | "secrets.json"
-                )
-                && ![".key", ".pfx", ".pem", ".p12", ".kdbx"]
-                    .iter()
-                    .any(|e| p.ends_with(e))
-        })
+    path.len() <= 1024 && path.split('/').all(allowed)
 }
 
-fn folder(db: &Store, project: &str) -> Result<FileArea> {
-    db.file_area(project)?.ok_or(UNLINKED)
+fn folder(db: &Store, project: &str, slot: Option<usize>) -> Result<FileArea> {
+    db.file_area_at(project, slot.unwrap_or(1))?.ok_or(UNLINKED)
 }
 
 #[tauri::command]
 pub(crate) async fn browse_project(
     state: State<'_, Store>,
     project: String,
+    slot: Option<usize>,
     path: String,
     listing: bool,
 ) -> Result<String> {
@@ -57,7 +42,7 @@ pub(crate) async fn browse_project(
         if !(visible(&path) || (listing && path == ".")) {
             return Err(UNLINKED);
         }
-        let mut area = folder(&db, &project)?;
+        let mut area = folder(&db, &project, slot)?;
         let data = area.run(
             if listing {
                 "project_list"
@@ -144,19 +129,27 @@ fn overview(root: &Path) -> Result<Overview> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_overview(state: State<'_, Store>, project: String) -> Result<Overview> {
-    crate::worker(state, move |db| overview(&folder(&db, &project)?.root)).await
+pub(crate) async fn git_overview(
+    state: State<'_, Store>,
+    project: String,
+    slot: Option<usize>,
+) -> Result<Overview> {
+    crate::worker(state, move |db| {
+        overview(&folder(&db, &project, slot)?.root)
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn git_patch(
     state: State<'_, Store>,
     project: String,
+    slot: Option<usize>,
     path: String,
     stamp: String,
 ) -> Result<String> {
     crate::worker(state, move |db| {
-        let mut area = folder(&db, &project)?;
+        let mut area = folder(&db, &project, slot)?;
         let current = overview(&area.root)?;
         if current.stamp != stamp || !current.files.contains(&path) {
             return Err(STALE);
@@ -242,12 +235,13 @@ async fn git(root: &Path, args: &[&str], paths: &[String]) -> Result<()> {
 pub(crate) async fn git_apply(
     state: State<'_, Store>,
     project: String,
+    slot: Option<usize>,
     stamp: String,
     files: Vec<String>,
     message: String,
     push: bool,
 ) -> Result<bool> {
-    let root = folder(&state, &project)?.root;
+    let root = folder(&state, &project, slot)?.root;
     let current = overview(&root)?;
     if current.stamp != stamp || !valid_selection(&current, push, &files, &message) {
         return Err(STALE);
@@ -280,7 +274,7 @@ pub(crate) async fn git_apply(
         return Ok(false);
     }
     let _idle = state.activity(true)?;
-    if folder(&state, &project)?.root != root || overview(&root)?.stamp != stamp {
+    if folder(&state, &project, slot)?.root != root || overview(&root)?.stamp != stamp {
         return Err(STALE);
     }
     if push {

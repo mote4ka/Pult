@@ -68,6 +68,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         .apply(
             0,
             CreateProfile {
+                proxy: None,
                 provider: "codex".into(),
                 name: "Второй".into(),
             },
@@ -128,6 +129,7 @@ fn pin_respects_explicit_access_even_for_direct_commands() {
         .apply(
             6,
             CreateProfile {
+                proxy: None,
                 provider: "codex".into(),
                 name: "Третий".into(),
             },

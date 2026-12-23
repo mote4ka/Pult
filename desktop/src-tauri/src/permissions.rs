@@ -123,6 +123,10 @@ impl Right {
     }
 }
 
+pub(crate) fn full_access(rules: &Rules) -> bool {
+    NORMAL.iter().all(|(key, _)| rules.get(key) == Some(&Allow))
+}
+
 fn normal() -> Rules {
     NORMAL.into_iter().collect()
 }
@@ -224,13 +228,14 @@ fn set_rules(db: &Connection, project: Option<&str>, rules: Option<&Rules>) -> R
 }
 
 impl Store {
-    fn change_rules(
+    pub(crate) fn change_rules(
         &self,
         revision: i64,
         project: Option<&str>,
         rules: Option<&Rules>,
     ) -> Result<Snapshot> {
-        let _idle = self.activity(true)?;
+        // Share the activity lock with workers. Restore still needs exclusive access.
+        let _activity = self.activity(false)?;
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !current_settings(&tx, revision)? {
@@ -272,13 +277,15 @@ pub(crate) async fn save_permissions(
             .projects
             .iter()
             .find(|p| p.id == id)
-            .and_then(|p| p.files.as_deref())
+            .filter(|p| !p.roots.is_empty())
+            .map(|p| p.roots.join("\n"))
             .ok_or(STALE)?,
         None => label(
             "All linked projects",
             "Все подключённые проекты",
             "所有关联项目",
-        ),
+        )
+        .to_owned(),
     };
     let next = match (&project, &rules) {
         (_, Some(policy)) => policy.clone(),
@@ -287,7 +294,7 @@ pub(crate) async fn save_permissions(
     };
     validate(&next)?;
     if next.iter().any(|(key, mode)| key.host() && *mode == Allow) {
-        confirm_programs(target).await?;
+        confirm_programs(&target).await?;
     }
     crate::worker(state, move |db| {
         db.change_rules(revision, project.as_deref(), rules.as_ref())
@@ -444,11 +451,11 @@ pub(crate) async fn resolve_permission(
     if decision == Answer::Always {
         let (project, right) = runtime.prompts.target(&id, &operation)?;
         if let Some(category) = right.program_label() {
-            let folder: String = state.open()?.query_row(
-                "SELECT root FROM project_files WHERE project=?1",
-                [project],
-                |row| row.get(0),
-            )?;
+            let folder = crate::storage::linked_roots(&state.open()?, &project)?
+                .into_iter()
+                .map(|link| link.path)
+                .collect::<Vec<_>>()
+                .join("\n");
             confirm_programs(&format!("{category}\n{folder}")).await?;
         }
     }
@@ -457,7 +464,7 @@ pub(crate) async fn resolve_permission(
 }
 
 pub(crate) struct Grant {
-    pub fingerprint: String,
+    pub roots: Vec<crate::domain::FolderLink>,
     pub store: Store,
     pub project: String,
     pub profile: String,
@@ -469,11 +476,7 @@ impl Grant {
     pub(crate) fn check(&self, db: &Connection) -> Result<Rules> {
         // A stale folder handle must never fall back to the defaults of a new link.
         if !permitted(db, &self.project, &self.profile, true)?
-            || !db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM project_files WHERE project=?1 AND fingerprint=?2)",
-                params![self.project, self.fingerprint],
-                |row| row.get::<_, bool>(0),
-            )?
+            || crate::storage::linked_roots(db, &self.project)? != self.roots
         {
             return Err(CLOSED);
         }
@@ -524,7 +527,13 @@ impl Grant {
         let mut db = self.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut current = self.check(&tx)?;
-        if level(&current) == Deny {
+        // An open card only covers the permissions it showed. A rule that
+        // switched from Allow to Ask needs a new, explicit decision.
+        if level(&current) == Deny
+            || std::iter::once(&right)
+                .chain(dependencies)
+                .any(|key| current[key] == Ask && rules[key] != Ask)
+        {
             return Err(CLOSED);
         }
         if answer == Answer::Always && current[&category] == Ask {
@@ -553,12 +562,52 @@ mod tests {
             0,
             Change::LinkFiles {
                 project: "first".into(),
-                root: root.to_string_lossy().into(),
-                fingerprint: crate::repository::identity(&root).unwrap(),
+                keep_rules: false,
+                roots: vec![crate::domain::FolderLink {
+                    path: root.to_string_lossy().into(),
+                    fingerprint: crate::repository::identity(&root).unwrap(),
+                }],
             },
         )
         .unwrap();
         (dir, db)
+    }
+
+    #[test]
+    fn adding_and_removing_a_folder_retains_the_project_override() {
+        let (dir, db) = fixture();
+        let rules = db.workspace().unwrap().permissions.presets["restricted"].clone();
+        db.change_rules(1, Some("first"), Some(&rules)).unwrap();
+        let folder = dir.path().join("other");
+        std::fs::create_dir(&folder).unwrap();
+        let mut roots = crate::storage::linked_roots(&db.open().unwrap(), "first").unwrap();
+        roots.push(crate::domain::FolderLink {
+            path: folder.to_str().unwrap().to_string(),
+            fingerprint: crate::repository::identity(&folder).unwrap(),
+        });
+        let add = db
+            .apply(
+                2,
+                Change::LinkFiles {
+                    project: "first".into(),
+                    roots: roots.clone(),
+                    keep_rules: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(add.permissions.projects["first"], rules);
+        roots.remove(0);
+        let remove = db
+            .apply(
+                add.revision,
+                Change::LinkFiles {
+                    project: "first".into(),
+                    roots,
+                    keep_rules: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(remove.permissions.projects["first"], rules);
     }
 
     #[test]
@@ -591,6 +640,75 @@ mod tests {
         assert_eq!(restored.permissions.defaults, initial.defaults);
         assert!(restored.permissions.projects.is_empty());
         assert!(restored.projects[0].files.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_full_access_can_use_external_paths_and_revocation_is_live() {
+        let (_dir, db) = fixture();
+        let other = tempfile::Builder::new()
+            .prefix("pult-other-")
+            .tempdir()
+            .unwrap();
+        let folder = other.path();
+        let file = folder.join("notes with spaces.txt");
+        std::fs::write(&file, "before").unwrap();
+        let mut files = db.file_area("first").unwrap().unwrap();
+        files.bind("op", "codex", Default::default());
+        let stream = Channel::new(|_| Ok(()));
+        let policy = db.workspace().unwrap().permissions;
+        let list = serde_json::json!({"tool":"project_list","arguments":{"path":folder}});
+        let read = serde_json::json!({"tool":"project_read","arguments":{"path":file}});
+        let write =
+            serde_json::json!({"tool":"project_write","arguments":{"path":file,"content":"after"}});
+        let run = serde_json::json!({"tool":"project_exec","arguments":{
+            "program":"rustc","args":["--version"],"cwd":folder
+        }});
+        let _active = db.activity(false).unwrap();
+        assert_eq!(files.call(&read, &stream).await.0["success"], false);
+        let mut custom = policy.defaults.clone();
+        custom.insert(Outside, Allow);
+        db.change_rules(1, Some("first"), Some(&custom)).unwrap();
+        assert_eq!(files.call(&list, &stream).await.0["success"], false);
+        assert_eq!(files.call(&run, &stream).await.0["success"], false);
+        db.change_rules(2, Some("first"), Some(&policy.presets["full"]))
+            .unwrap();
+        assert!(files
+            .specs()
+            .unwrap()
+            .to_string()
+            .contains("absolute local"));
+        assert_eq!(files.call(&list, &stream).await.0["success"], true);
+        // Full access does not relax the workbench, or skip the read-before-replace check.
+        assert!(files
+            .run("project_read", file.to_str().unwrap(), &read)
+            .is_err());
+        assert_eq!(files.call(&write, &stream).await.0["success"], false);
+        assert_eq!(
+            files.call(&read, &stream).await.0["contentItems"][0]["text"],
+            "before"
+        );
+        assert_eq!(files.call(&write, &stream).await.0["success"], true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert_eq!(files.call(&run, &stream).await.1, Some(0));
+        for path in [
+            folder.join(".."),
+            folder.join(".hidden"),
+            folder.join("auth.json"),
+            db.file.clone(),
+        ] {
+            let call = serde_json::json!({"tool":"project_read","arguments":{"path":path}});
+            assert_eq!(files.call(&call, &stream).await.0["success"], false);
+        }
+        db.change_rules(3, Some("first"), Some(&policy.presets["restricted"]))
+            .unwrap();
+        assert_eq!(files.call(&read, &stream).await.0["success"], false);
+        assert_eq!(files.call(&write, &stream).await.0["success"], false);
+        assert_eq!(files.call(&run, &stream).await.0["success"], false);
+        assert!(!files
+            .specs()
+            .unwrap()
+            .to_string()
+            .contains("absolute local"));
     }
 
     #[tokio::test]
@@ -645,6 +763,31 @@ mod tests {
         assert!(prompts.ask("op", "first", prompt, &stream).await.is_err());
         assert!(prompts.0.lock().unwrap().is_empty());
         assert!(prompts.answer("one", "op", Answer::Always).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_prompt_cannot_approve_a_new_requirement() {
+        let (_dir, db) = fixture();
+        let prompts = Arc::new(Prompts::default());
+        let mut files = db.file_area("first").unwrap().unwrap();
+        files.bind("op", "codex", prompts.clone());
+        let stream = Channel::new(|_| Ok(()));
+        let (result, ()) = tokio::join!(
+            files.grant.authorize(Build, &[Write], "test", &stream),
+            async {
+                tokio::task::yield_now().await;
+                let id = prompts.0.lock().unwrap().keys().next().unwrap().clone();
+                let mut rules = normal();
+                rules.insert(Write, Ask);
+                db.change_rules(1, Some("first"), Some(&rules)).unwrap();
+                prompts.answer(&id, "op", Answer::Always).unwrap();
+            }
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            db.workspace().unwrap().permissions.projects["first"][&Build],
+            Ask
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -719,8 +862,11 @@ mod tests {
                 2,
                 Change::LinkFiles {
                     project: "first".into(),
-                    root: next.to_string_lossy().into(),
-                    fingerprint: crate::repository::identity(&next).unwrap(),
+                    keep_rules: false,
+                    roots: vec![crate::domain::FolderLink {
+                        path: next.to_string_lossy().into(),
+                        fingerprint: crate::repository::identity(&next).unwrap(),
+                    }],
                 },
             )
             .unwrap();

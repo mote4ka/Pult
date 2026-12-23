@@ -157,11 +157,13 @@ interface Props {
   refresh: () => void
   enable: () => void
   access: () => void
+  proxy: () => void
+  hasProxy: boolean
   chat: () => void
 }
 
 export function Setup({ profiles, profile, status, allowed, busy, project, login, installer,
-  choose, close, refresh, enable, access, chat }: Props) {
+  choose, close, refresh, enable, access, chat, proxy, hasProxy }: Props) {
   const waiting = login.pending === profile.id
   const problem = login.error?.id === profile.id && login.error.text
   const [checked, setChecked] = useState(false)
@@ -187,7 +189,9 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
           </li>)}
       </ol>
       <div className="setup-body">
-        <div className="setup-service"><Avatar />ChatGPT · {profile.name}</div>
+        <div className="setup-service"><Avatar />ChatGPT · {profile.name}
+          <button type="button" className="plain ml-auto" onClick={proxy} disabled={locked}>{tr('Profile proxy')}</button>
+        </div>
         {waiting ? <>
           <h2>{tr("Complete sign-in in your browser")}</h2>
           <p role="status">{tr("Choose the ChatGPT account for “{0}”. Pult waits up to 10 minutes for confirmation. If the link expires sooner, sign in again. Open it in a browser on this computer and keep it private.", profile.name)}</p>
@@ -239,6 +243,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             <VerificationHelp />
             <details>
               <summary>{tr("Sign in via terminal")}</summary>
+              {hasProxy && <p className="warning">{tr("The manual terminal command does not include your profile proxy.")}</p>}
               <p>{tr("Run the entire command in")} {/Win/i.test(navigator.platform) ? 'PowerShell' : tr("the terminal")}{tr(". It applies to “{0}”. Finish in your browser, then click Check sign-in.", profile.name)}</p>
               <Command text={status.login} />
             </details>

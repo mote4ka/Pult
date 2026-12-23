@@ -253,6 +253,14 @@ impl Store {
                     .replace("PRAGMA user_version", "PRAGMA saved.user_version"),
             )?;
         }
+        db.execute_batch(&include_str!("../migrations/009_extra_roots.sql").replace(
+            "EXISTS project_extra_roots",
+            "EXISTS saved.project_extra_roots",
+        ))?;
+        db.execute_batch(
+            &include_str!("../migrations/profile_proxies.sql")
+                .replace("EXISTS profile_proxies", "EXISTS saved.profile_proxies"),
+        )?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -280,6 +288,7 @@ impl Store {
         // Never restore filesystem grants from a backup.
         tx.execute("DELETE FROM main.agent_projects", [])?;
         tx.execute("DELETE FROM main.agent_defaults", [])?;
+        tx.execute("DELETE FROM main.project_extra_roots", [])?;
         tx.execute("DELETE FROM main.project_files", [])?;
         for table in TABLES.iter().rev() {
             tx.execute(&format!("DELETE FROM main.{table}"), [])?;
@@ -290,6 +299,11 @@ impl Store {
                 [],
             )?;
         }
+        // Never import a network route from a backup. Keep routes for the same local IDs.
+        tx.execute(
+            "DELETE FROM main.profile_proxies WHERE profile NOT IN (SELECT id FROM main.profiles)",
+            [],
+        )?;
         tx.execute("UPDATE main.workspace SET revision=max(revision,?1)+1, edited=max(revision,?1)+1 WHERE id=1",[current])?;
         tx.execute_batch("UPDATE main.projects SET policy=(SELECT revision FROM main.workspace);
             UPDATE main.chats SET modified=(SELECT revision FROM main.workspace),task_revision=(SELECT revision FROM main.workspace);")?;
@@ -321,8 +335,10 @@ fn restore_previous_copy(previous: i64) {
         source: dir.path().join("unused"),
     };
     let db = store.open().unwrap();
-    db.execute_batch("DROP TABLE agent_projects; DROP TABLE agent_defaults;")
-        .unwrap();
+    db.execute_batch(
+        "DROP TABLE profile_proxies; DROP TABLE project_extra_roots; DROP TABLE agent_projects; DROP TABLE agent_defaults;",
+    )
+    .unwrap();
     if previous == 5 {
         db.execute_batch(
             "DROP TABLE turn_context_info; DROP TABLE chat_locations; DROP TABLE chat_folders;

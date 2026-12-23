@@ -24,6 +24,7 @@ def verify(database, previous):
     with sqlite3.connect(database, timeout=1) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] != 9:
             return False
+        assert db.execute("SELECT COUNT(*) FROM project_extra_roots").fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM agent_defaults").fetchone() == (0,)
         expected = 1 if previous == 9 else 0
         assert db.execute("SELECT COUNT(*) FROM agent_projects").fetchone() == (expected,)
@@ -59,7 +60,8 @@ def launch(binary, directory, previous):
                 INSERT INTO chat_sessions VALUES('first','codex','test','test-session',1);
             """)
             for version in range(3, previous + 1):
-                migration, = sql.glob(f"{version:03d}_*.sql")
+                # The original schema 9 predates the additive extra folders table.
+                migration, = (p for p in sql.glob(f"{version:03d}_*.sql") if p.name != "009_extra_roots.sql")
                 db.executescript(migration.read_text(encoding="utf-8"))
             if previous >= 8:
                 db.execute("INSERT INTO project_files VALUES('first','test-folder','test-id')")

@@ -2839,16 +2839,20 @@ dependencies = [
 
 [[package]]
 name = "pult-desktop"
-version = "0.26.4"
+version = "0.26.11"
 dependencies = [
  "base64 0.23.1",
  "cap-std",
  "chrono",
  "flate2",
  "git2",
+ "http",
+ "httparse",
+ "hyper-util",
  "minisign-verify",
  "nix",
  "open",
+ "percent-encoding",
  "reqwest",
  "rfd",
  "rusqlite",
@@ -2864,6 +2868,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tokio",
+ "tower-service",
  "uuid",
  "windows",
  "windows-sys 0.61.2",

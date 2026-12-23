@@ -16,6 +16,7 @@ export interface ChatFolder { id: string, name: string }
 export interface Project {
   groups?: ChatFolder[]
   files?: string | null
+  roots?: string[]
   id: string
   name: string
   note: string
@@ -26,6 +27,9 @@ export interface Project {
   allowed: string[]
   pinned: string | null
   turns: number
+}
+export function workingFolders(project: Project): string[] {
+  return project.roots ?? (project.files ? [project.files] : [])
 }
 export interface Task { goal: string, decisions: string, next: string }
 export interface Revision { branch: string, head: string, changes: number, stamp: string }
@@ -43,7 +47,13 @@ export interface Conversation {
   model: string | null
   effort: string | null
 }
+export type ProxyInfo = { endpoint: string, enabled: boolean, hasLogin: boolean }
+export type ProxySettings = {
+  endpoint: string, enabled: boolean,
+  auth: { kind: 'none' } | { kind: 'keep' } | { kind: 'replace', username: string, password: string }
+}
 export interface Snapshot {
+  proxies?: Record<string, ProxyInfo>
   permissions?: import('../state/agentPermissions').AgentPermissions
   draftScope?: string
   chats: Conversation[]
@@ -101,7 +111,8 @@ export type Change =
   | { type: 'createProject', name: string, folder?: string }
   | { type: 'deleteChat' | 'deleteProject', id: string }
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
-  | { type: 'createProfile', name: string, provider: Provider }
+  | { type: 'createProfile', name: string, provider: Provider, proxy?: ProxySettings }
+  | { type: 'setProxy', profile: string, proxy: ProxySettings | null }
   | { type: 'pool', profile: string, enabled: boolean }
   | { type: 'access', project: string, restricted: boolean, allowed: string[], blocked: string[] }
   | { type: 'taskCard', id: string, task: Task }

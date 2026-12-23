@@ -227,7 +227,8 @@ impl Store {
             .into_iter()
             .find(|p| p.id == id && p.enabled)
             .ok_or(UNAVAILABLE)?;
-        Config::new(&p, self.file.parent().ok_or(STALE)?)
+        let route = crate::proxy::route(&self.open()?, id)?;
+        Ok(Config::new(&p, self.file.parent().ok_or(STALE)?)?.with_proxy(route))
     }
 
     pub(crate) fn login_config(&self, project: &str, profile: &str) -> Result<Config> {
@@ -267,10 +268,16 @@ impl Store {
 
     fn cursor(&self, r: &Request) -> Result<Option<String>> {
         let db = self.open()?;
-        if !permitted(&db, &r.project, &r.profile, true)? {
+        self.check_chat(&db, r)?;
+        self.submitted_cursor(&db, r)
+    }
+
+    // The parent validated the selected generation at submission. A background
+    // request may wait in the queue while the user picks their next model.
+    fn submitted_cursor(&self, db: &rusqlite::Connection, r: &Request) -> Result<Option<String>> {
+        if !permitted(db, &r.project, &r.profile, true)? {
             return Err(UNAVAILABLE);
         }
-        self.check_chat(&db, r)?;
         if r.fresh {
             return Ok(None);
         }
@@ -292,7 +299,7 @@ impl Store {
         }
         if tx.execute(
             "UPDATE workspace SET revision=revision+1 WHERE id=1 AND ?1 <= revision
-             AND ?1 >= (SELECT modified FROM chats WHERE id=?2)
+             AND ?1 >= (SELECT modified FROM chats WHERE id=?2 AND project=?3 AND archived=0)
              AND ?1 >= (SELECT policy FROM projects WHERE id=?3)",
             params![r.revision, r.chat, r.project],
         )? != 1
@@ -310,7 +317,6 @@ impl Store {
         )? {
             return Err(Failure(DRIFT));
         }
-        self.check_chat(&tx, r)?;
         if !r.context.is_empty() {
             r.review.as_ref().ok_or(STALE)?.check(&tx)?;
         }
@@ -322,7 +328,7 @@ impl Store {
         let created = crate::storage::now_millis();
         tx.execute(
             "UPDATE chats SET modified=(SELECT revision FROM workspace), updated=?2, title=CASE WHEN title='' THEN substr(?3,1,60) ELSE title END,
-             model=?4,effort=?5 WHERE id=?1",
+             model=coalesce(model,?4),effort=CASE WHEN model IS NULL THEN ?5 ELSE effort END WHERE id=?1",
             params![r.chat, created, title, r.generation.model, r.generation.effort],
         )?;
         tx.execute(
@@ -389,7 +395,14 @@ impl Store {
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
                 progress.context_info.record(&tx, id, session)?;
-                tx.execute("INSERT INTO chat_sessions SELECT chat,profile,identity,?1,id FROM turns WHERE id=?2",params![session,id])?;
+                // A policy edit invalidates even a thread that is still answering.
+                // Keep its answer, but never restore that thread's old tool set.
+                tx.execute(
+                    "INSERT INTO chat_sessions SELECT t.chat,t.profile,t.identity,?1,t.id
+                     FROM turns t JOIN projects p ON t.project=p.id
+                     WHERE t.id=?2 AND (?3 IS NULL OR p.policy=?3)",
+                    params![session, id, progress.files.as_ref().map(|area| area.policy)],
+                )?;
                 ("done", answer.as_str(), "")
             }
             Err(e) => (
@@ -531,8 +544,8 @@ pub async fn inspect_profile(
     runtime: State<'_, Runtime>,
     profile: String,
 ) -> Result<Account> {
-    let cfg = state.config(&profile)?;
     let _guard = runtime.inspection(&profile)?.lock_owned().await;
+    let cfg = state.config(&profile)?;
     let mut status = inspect(&cfg).await?;
     state.bind_status(&profile, &mut status)?;
     runtime
@@ -713,20 +726,21 @@ pub async fn send_message(
     let _chat = queue::chat_guard(&state, &request.chat)?;
     let mut request = request;
     request.authorize_context(&approvals)?;
-    run_project(&state, &runtime, request, stream).await
+    let session = state.cursor(&request)?;
+    run_project(&state, &runtime, request, session, stream).await
 }
 
 async fn run_project(
     state: &Store,
     runtime: &Runtime,
     mut request: Request,
+    session: Option<String>,
     stream: Channel<Event>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
-    let session = state.cursor(&request)?;
     let cfg = state.config(&request.profile)?;
     let mut client = tokio::select! {
         biased;
@@ -969,6 +983,106 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_next_model_while_queued_preserves_the_submitted_generation() {
+        use crate::domain::Change::SetModel;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("empty"),
+        };
+        let r = request();
+        assert!(db.cursor(&r).unwrap().is_none());
+        let pick = |effort: &str| SetModel {
+            id: r.chat.clone(),
+            model: "next".into(),
+            effort: Some(effort.into()),
+        };
+        db.apply(0, pick("medium")).unwrap();
+        assert!(db.cursor(&r).is_err());
+        assert!(db
+            .submitted_cursor(&db.open().unwrap(), &r)
+            .unwrap()
+            .is_none());
+        let id = db.begin(&r).unwrap();
+        assert_eq!(
+            db.workspace().unwrap().chats[0].model.as_deref(),
+            Some("next")
+        );
+        db.apply(1, pick("high")).unwrap();
+        db.finish(id, &Ok(("done".into(), "thread".into())), "")
+            .unwrap();
+        let snap = db.workspace().unwrap();
+        assert_eq!(snap.chats[0].effort.as_deref(), Some("high"));
+        let previous = db.history(&r.chat).unwrap().remove(0);
+        assert_eq!(previous.model.as_deref(), Some("test"));
+        assert_eq!(previous.effort.as_deref(), Some("low"));
+        let mut next = request();
+        next.revision = snap.revision;
+        next.generation.model = "next".into();
+        next.generation.effort = Some("high".into());
+        assert_eq!(db.cursor(&next).unwrap().as_deref(), Some("thread"));
+        let id = db.begin(&next).unwrap();
+        db.finish(id, &Ok(("next answer".into(), "thread".into())), "")
+            .unwrap();
+        assert_eq!(
+            db.history(&next.chat).unwrap()[1].effort.as_deref(),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn permission_edits_during_a_turn_keep_the_answer_but_not_its_session() {
+        use crate::domain::Change::LinkFiles;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("empty"),
+        };
+        let mut r = request();
+        let root = dir.path().join("linked");
+        std::fs::create_dir(&root).unwrap();
+        db.apply(
+            0,
+            LinkFiles {
+                project: r.project.clone(),
+                keep_rules: false,
+                roots: vec![crate::domain::FolderLink {
+                    path: root.to_string_lossy().into(),
+                    fingerprint: crate::repository::identity(&root).unwrap(),
+                }],
+            },
+        )
+        .unwrap();
+        r.revision = 1;
+        let _active = db.activity(false).unwrap();
+        let progress = Progress {
+            files: db.file_area(&r.project).unwrap(),
+            ..Default::default()
+        };
+        let id = db.begin(&r).unwrap();
+        let mut rules = crate::permissions::effective(&db.open().unwrap(), &r.project).unwrap();
+        rules.insert(
+            crate::permissions::Right::Write,
+            crate::permissions::Mode::Deny,
+        );
+        db.change_rules(1, None, Some(&rules)).unwrap();
+        db.complete(id, &Ok(("kept".into(), "obsolete".into())), &progress, 42)
+            .unwrap();
+        assert_eq!(db.history(&r.chat).unwrap()[0].answer, "kept");
+        assert!(db.cursor(&r).unwrap().is_none());
+        let mut next = request();
+        next.revision = db.workspace().unwrap().revision;
+        let progress = Progress {
+            files: db.file_area(&next.project).unwrap(),
+            ..Default::default()
+        };
+        let id = db.begin(&next).unwrap();
+        db.complete(id, &Ok(("second".into(), "fresh".into())), &progress, 42)
+            .unwrap();
+        assert_eq!(db.cursor(&next).unwrap().as_deref(), Some("fresh"));
+    }
+
+    #[test]
     fn changing_work_folder_invalidates_cursors_but_keeps_answer_details() {
         let dir = tempfile::tempdir().unwrap();
         let db = Store {
@@ -990,8 +1104,11 @@ mod tests {
             revision,
             crate::domain::Change::LinkFiles {
                 project: r.project.clone(),
-                root: "chosen".into(),
-                fingerprint: "test".into(),
+                keep_rules: false,
+                roots: vec![crate::domain::FolderLink {
+                    path: "chosen".into(),
+                    fingerprint: "test".into(),
+                }],
             },
         )
         .unwrap();
@@ -1161,6 +1278,7 @@ mod tests {
             .apply(
                 0,
                 CreateProfile {
+                    proxy: None,
                     provider: "codex".into(),
                     name: "B".into(),
                 },

@@ -4,6 +4,8 @@
 .wallpaper > * { width: 100%; height: 100%; object-fit: inherit; object-position: inherit; }
 .wallpaper-error { position: absolute; inset: 4px 4px auto auto; z-index: 4; background: var(--surface); padding: 6px; }
 .snowfall { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9; }
+/* Custom themes isolate the composer, so the popup's own z-index cannot lift it above the snow. */
+.snowfall ~ main .compose:has(.model-list) { position: relative; z-index: 10; }
 
 [data-custom] .layout { font-family: var(--ui-font, inherit); }
 [data-custom] ::selection { background: var(--highlight); color: var(--on-highlight); }

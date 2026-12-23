@@ -1,4 +1,4 @@
-import { Columns2, FolderGit2, X as ClosePeer } from 'lucide-react'
+import { Columns2, FolderGit2, Globe, X as ClosePeer } from 'lucide-react'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
@@ -51,11 +51,13 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 }) {
   const { save, busy } = useWorkspace()
   const menu = useMenu()
+  const proxy = useWorkspace(s => s.data?.proxies?.[p.id])
   const pin = project.pinned === p.id
   const allowed = canUse(project, p.id)
   const pinLabel = pin ? tr("Unpin") : tr("Pin")
   return <div className="account grid-row" onContextMenu={e => menu(e, tr("Account actions"), [
     { text: tr("Rename"), icon: Pencil, run: () => open({ kind: 'renameProfile', profile: p }) },
+    { text: tr("Profile proxy"), icon: Globe, disabled: busy || signingIn, run: () => open({ kind: 'proxy', profile: p }) },
     { text: tr("Subscription date"), icon: CalendarDays, run: () => open({ kind: 'subscription', profile: p }) },
     { text: pinLabel, icon: pin ? PinOff : Pin, disabled: busy || !allowed || (!pin && (!p.enabled || !status?.ready)),
       run: () => pin ? save({ type: 'pin', project: project.id, profile: null }) : remember() },
@@ -65,7 +67,13 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
       <div className="min-w-0 flex-1"><strong className="block">{p.name}</strong>
-        <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small></div>
+        <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small>
+        <button className="plain proxy-link" aria-label={tr("Proxy for {0}", p.name)}
+          title={tr("Profile proxy")} data-enabled={!!proxy?.enabled} disabled={busy || signingIn}
+          onClick={() => open({kind:'proxy',profile:p})}><Globe />
+          {proxy?.enabled ? proxy.endpoint.split('://')[0]?.toUpperCase() : tr("Proxy")}
+        </button>
+      </div>
       <button className="icon edit" title={tr("Rename")} aria-label={tr("Rename ") + p.name}
         onClick={() => open({ kind: 'renameProfile', profile: p })}><Pencil /></button>
     </div>
@@ -318,8 +326,9 @@ function Workspace() {
           </button>
           {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
           <div className="ml-auto flex items-center gap-1">
-            <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
+            <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.roots?.join('\n') || project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
               <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
+              {project.roots && project.roots.length > 1 && <small>+{project.roots.length - 1}</small>}
             </button>
             {project.files && <button className="icon" title={tr('Workspace')} aria-label={tr('Workspace')} onClick={() => inspect(true)}><FolderGit2 /></button>}
             {!pool && chat && list.length > 1 && <button className="icon" aria-label={tr('Split view')} aria-pressed={!!peer} title={tr('Split view')}
@@ -356,6 +365,7 @@ function Workspace() {
         allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}
         choose={guide} close={() => setPool(true)} refresh={() => refreshUsage(setup.id)}
         enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
+        proxy={() => open({kind:'proxy',profile:setup})} hasProxy={!!data.proxies?.[setup.id]?.enabled}
         access={() => open({ kind: 'access' })}
         chat={async () => {
           const route = routing.resolve(project, profiles, chat)
@@ -418,12 +428,12 @@ function Workspace() {
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     </ClassicPicker.Provider>
-    {workbench && project.files && <Workbench project={project} key={project.id+':'+project.files} close={() => inspect(false)} />}
+    {workbench && project.files && <Workbench project={project} key={project.id+':'+project.policy} close={() => inspect(false)} />}
     <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
     {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}
-    {dialog && dialogProject && <Dialogs created={guide} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
+    {dialog && dialogProject && <Dialogs created={guide} proxyChanged={refreshUsage} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
   </div>
 }

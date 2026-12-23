@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { Check, ChevronDown, ChevronRight, FileCode2, Folder, GitBranch, GitCommitHorizontal, RefreshCw, Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { tr } from '../i18n'
-import { describe, type Project } from '../ipc/workspace'
+import { describe, workingFolders, type Project } from '../ipc/workspace'
 import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
 import './workbench.css'
@@ -10,19 +10,19 @@ import './workbench.css'
 type GitView = { branch:string, head:string, stamp:string, files:string[], history:string, origin:boolean }
 type Mode = 'files' | 'changes' | 'history'
 
-function Tree({ project, path, selected, pick }: {
-  project:string, path:string, selected:string, pick:(value:string)=>void,
+function Tree({ project, slot, path, selected, pick }: {
+  project:string, slot:number, path:string, selected:string, pick:(value:string)=>void,
 }) {
   const [list, setList] = useState<string[]>()
   const [error, fail] = useState('')
   const [open, expand] = useState<string[]>([])
   useEffect(() => {
     let alive = true
-    invoke<string>('browse_project', { project, path:path || '.', listing:true }).then(raw => {
+    invoke<string>('browse_project', { project, slot, path:path || '.', listing:true }).then(raw => {
       if (alive) setList((JSON.parse(raw) as string[]).sort((a,b) => Number(b.endsWith('/'))-Number(a.endsWith('/')) || a.localeCompare(b)))
     }).catch(e => { if (alive) fail(describe(e)) })
     return () => { alive=false }
-  }, [project,path])
+  }, [project,slot,path])
   if (error) return <small className="warning">{error}</small>
   if (!list) return <small>…</small>
   return <div className="work-tree">
@@ -38,7 +38,7 @@ function Tree({ project, path, selected, pick }: {
           {dir ? <>{expanded ? <ChevronDown /> : <ChevronRight />}<Folder /></> : <FileCode2 />}
           <span>{name}</span>
         </button>
-        {dir && expanded && <Tree {...{project,selected,pick}} path={full} />}
+        {dir && expanded && <Tree {...{project,slot,selected,pick}} path={full} />}
       </div>
     })}
   </div>
@@ -63,6 +63,8 @@ export function CodeView({ text, diff }: { text:string, diff:boolean }) {
 
 export function Workbench({ project, close }: {project:Project,close:()=>void}) {
   const ref = useRef<HTMLDialogElement>(null)
+  const folders = workingFolders(project)
+  const [slot, setSlot] = useState(1)
   const [mode, change] = useState<Mode>('files')
   const [rev, reload] = useState(0)
   const [path, pick] = useState('')
@@ -93,28 +95,28 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
   useEffect(() => {
     if (mode==='files') return
     let alive = true
-    invoke<GitView>('git_overview',{ project:id }).then(g => {
+    invoke<GitView>('git_overview',{ project:id,slot }).then(g => {
       if (alive) { loaded(g); if (mode==='changes') pick(g.files[0] ?? '') }
     }).catch(e => { if (alive) fail(describe(e)) })
     return () => { alive=false }
-  }, [mode,id,rev])
+  }, [mode,id,slot,rev])
   useEffect(() => {
     show(undefined)
     if (!path) return
     let alive = true
     fail('')
-    const data = mode==='files' ? invoke<string>('browse_project',{ project:id, path, listing:false })
-      : invoke<string>('git_patch',{project:id, path, stamp:git?.stamp})
+    const data = mode==='files' ? invoke<string>('browse_project',{ project:id,slot, path, listing:false })
+      : invoke<string>('git_patch',{project:id,slot, path, stamp:git?.stamp})
     data.then(t => { if (alive) show(t) }).catch(e => { if (alive) fail(describe(e)) })
     return () => { alive=false }
-  }, [git,mode,path,id])
+  }, [git,mode,path,id,slot])
   async function apply(push:boolean) {
     if (!git || busy || active) return
     lock(true)
     fail('')
     report('')
     try {
-      const ok = await invoke<boolean>('git_apply',{ project:id, stamp:git.stamp, files:push ? [] : chosen, message:push ? '' : message.trim(), push })
+      const ok = await invoke<boolean>('git_apply',{ project:id,slot, stamp:git.stamp, files:push ? [] : chosen, message:push ? '' : message.trim(), push })
       if (ok) {
         reset(mode)
         if (!push) edit('')
@@ -132,6 +134,12 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
       <button className="icon ml-auto" aria-label={tr('Refresh list')} disabled={busy} onClick={() => reset(mode)}><RefreshCw /></button>
       <button className="icon" aria-label={tr('Close')} disabled={busy} onClick={close}><X /></button>
     </header>
+    {folders.length > 1 && <div className="work-branch">
+      <Folder /><select aria-label={tr("Working folder")} value={slot} disabled={busy}
+        className="min-w-0 mt-0" onChange={e => { setSlot(Number(e.target.value)); edit(''); reset(mode) }}>
+        {folders.map((folder, i) => <option key={folder} value={i + 1}>{i + 1} · {folder}</option>)}
+      </select>
+    </div>}
     {git && <div className="work-branch"><GitBranch />{git.branch} · {git.head.slice(0,9)}
       <button className="plain ml-auto" disabled={busy || active || !git.origin} onClick={() => void apply(true)}><Upload />{tr('Push to origin')}</button>
     </div>}
@@ -141,7 +149,7 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
       <p key={l}><GitCommitHorizontal /><code>{l.slice(0,9)}</code>{l.slice(41)}</p>)}</div> :
       <div className="work-columns">
         <nav>
-          {mode==='files' ? <Tree project={id} path="" selected={path} pick={pick} key={rev} /> :
+          {mode==='files' ? <Tree project={id} slot={slot} path="" selected={path} pick={pick} key={rev} /> :
             git?.files.map(file => <div key={file} className="work-item">
               <input aria-label={tr('Include {0}', file)} type="checkbox" disabled={busy} checked={chosen.includes(file)}
                 onChange={e => select(e.target.checked ? [...chosen,file] : chosen.filter(p => p!==file))} />

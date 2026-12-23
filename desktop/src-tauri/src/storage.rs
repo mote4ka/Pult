@@ -1,6 +1,6 @@
 use crate::domain::{
-    label, Change, ChatFolder, Conversation, Failure, Profile, Project, Recipient, Result,
-    Snapshot, Task, Turn,
+    label, Change, ChatFolder, Conversation, Failure, FolderLink, Profile, Project, Recipient,
+    Result, Snapshot, Task, Turn,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
@@ -166,13 +166,59 @@ fn delete_project(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn linked_roots(db: &Connection, project: &str) -> Result<Vec<FolderLink>> {
+    let mut statement = db.prepare(
+        "SELECT root,fingerprint,1 AS slot FROM project_files WHERE project=?1
+         UNION ALL SELECT root,fingerprint,slot FROM project_extra_roots WHERE project=?1 ORDER BY slot",
+    )?;
+    let rows = statement.query_map([project], |r| {
+        Ok(FolderLink {
+            path: r.get(0)?,
+            fingerprint: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn save_roots(
+    db: &Connection,
+    project: &str,
+    roots: &[FolderLink],
+    keep_rules: bool,
+) -> Result<()> {
+    let primary = roots.first().ok_or(Failure("Выберите папку проекта."))?;
+    if keep_rules {
+        // Adding or detaching individual roots keeps the project's own policy.
+        require(db.execute(
+            "UPDATE project_files SET root=?2,fingerprint=?3 WHERE project=?1",
+            params![project, primary.path, primary.fingerprint],
+        )?)?;
+        db.execute(
+            "DELETE FROM project_extra_roots WHERE project=?1",
+            [project],
+        )?;
+    } else {
+        db.execute(
+            "INSERT OR REPLACE INTO project_files VALUES(?1,?2,?3)",
+            params![project, primary.path, primary.fingerprint],
+        )?;
+    }
+    for (index, link) in roots.iter().enumerate().skip(1) {
+        db.execute(
+            "INSERT INTO project_extra_roots(project,slot,root,fingerprint) VALUES(?1,?2,?3,?4)",
+            params![project, index + 1, link.path, link.fingerprint],
+        )?;
+    }
+    Ok(())
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
         Change::CreateProject { name } => { create_project(db, &name)?; }
-        Change::CreateLinkedProject { name, root, fingerprint } => {
+        Change::CreateLinkedProject { name, roots } => {
             let id = create_project(db, &name)?;
-            db.execute("INSERT INTO project_files VALUES(?1,?2,?3)", params![id,root,fingerprint])?;
+            save_roots(db, &id, &roots, false)?;
         }
         Change::DeleteChat { id } => delete_chat(db,&id)?,
         Change::DeleteProject { id } => delete_project(db,&id)?,
@@ -186,8 +232,8 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
         Change::RenameGroup { id, name } => require(db.execute("UPDATE chat_folders SET name=?2 WHERE id=?1",params![id,label(&name)?])?)?,
         Change::RemoveGroup { id } => require(db.execute("DELETE FROM chat_folders WHERE id=?1",[id])?)?,
         Change::MoveChat { id, group } => move_chat(db,&id,group)?,
-        Change::LinkFiles { project, root, fingerprint } => {
-            db.execute("INSERT OR REPLACE INTO project_files VALUES(?1,?2,?3)",params![project,root,fingerprint])?;
+        Change::LinkFiles { project, roots, keep_rules } => {
+            save_roots(db, &project, &roots, keep_rules)?;
             reset_project_sessions(db, &project)?;
         }
         Change::UnlinkFiles { project } => {
@@ -270,14 +316,19 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 params![project, text],
             )?)?;
         }
-        Change::CreateProfile { provider, name } => {
+        Change::SetProxy { profile, proxy } => crate::proxy::save(db, &profile, proxy)?,
+        Change::CreateProfile { provider, name, proxy } => {
             if provider != "codex" {
                 return Err(Failure("Неизвестный сервис."));
             }
+            let id = Uuid::new_v4().to_string();
             db.execute(
                 "INSERT INTO profiles(id,provider,name,enabled) VALUES (?1,?2,?3,1)",
-                params![Uuid::new_v4().to_string(), provider, label(&name)?],
+                params![id, provider, label(&name)?],
             )?;
+            if proxy.is_some() {
+                crate::proxy::save(db, &id, proxy)?;
+            }
         }
         Change::RenameProfile { id, name } => {
             require(db.execute(
@@ -410,6 +461,8 @@ impl Store {
         if version < 9 {
             tx.execute_batch(include_str!("../migrations/009_agent_permissions.sql"))?;
         }
+        tx.execute_batch(include_str!("../migrations/009_extra_roots.sql"))?;
+        tx.execute_batch(include_str!("../migrations/profile_proxies.sql"))?;
         tx.commit()?;
         Ok(db)
     }
@@ -449,7 +502,7 @@ impl Store {
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT root FROM project_files WHERE project=p.id) AS files,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
-            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,groups:vec![],turns:r.get(8)?}))?
+            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,roots:vec![],groups:vec![],turns:r.get(8)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
             db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
@@ -458,6 +511,12 @@ impl Store {
         let mut groups =
             db.prepare("SELECT id,name FROM chat_folders WHERE project=?1 ORDER BY rowid")?;
         for p in &mut projects {
+            if p.files.is_some() {
+                p.roots = linked_roots(db, &p.id)?
+                    .into_iter()
+                    .map(|link| link.path)
+                    .collect();
+            }
             p.groups = groups
                 .query_map([&p.id], |r| {
                     Ok(ChatFolder {
@@ -507,6 +566,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
             permissions: crate::permissions::Settings::read(db)?,
+            proxies: crate::proxy::list(db)?,
             // Different data directories can both contain the starter chat "first".
             draft_scope: crate::providers::digest(&format!("{:?}", self.file)),
             chats,

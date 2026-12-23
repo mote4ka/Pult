@@ -134,7 +134,7 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       ctx.lineWidth = .85
     }
     const move = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest('dialog')) {
+      if (event.target instanceof Element && event.target.closest('dialog, .popup')) {
         previous = undefined
         return
       }

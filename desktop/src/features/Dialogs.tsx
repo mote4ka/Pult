@@ -5,6 +5,7 @@ import { currentBuild } from './Updates'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, FolderOpen, SquareTerminal, Trash2, X } from 'lucide-react'
 import type { Change, ChatFolder, Conversation, EventKind, Profile, Project, Snapshot } from '../ipc/workspace'
+import { ProxyEditor, proxyDraft, proxySettings } from './ProxyEditor'
 import { Repository, WorkFolder } from './Repository'
 import { canUse, useWorkspace } from '../state/workspace'
 
@@ -18,7 +19,7 @@ export type Dialog =
   | { kind: 'files' | 'deleteProject' | 'renameProject' | 'note' | 'access', project?: string }
   | { kind: 'task' | 'renameChat' | 'moveChat' | 'deleteChat', chat: Conversation }
   | { kind: 'newProject' | 'newProfile' | 'import' | 'about' }
-  | { kind: 'renameProfile' | 'pool' | 'subscription', profile: Profile }
+  | { kind: 'renameProfile' | 'pool' | 'subscription' | 'proxy', profile: Profile }
 
 const titles = {
   deleteChat: "Delete chat?", deleteProject: "Delete project?",
@@ -28,16 +29,16 @@ const titles = {
   newProject: "New project", renameProject: "Project name",
   newProfile: "New profile", renameProfile: "Profile name",
   pool: "Disable profile?", access: "Project access",
-  subscription: "Subscription date", note: "Project note",
+  proxy: "Profile proxy", subscription: "Subscription date", note: "Project note",
   import: "Import chat history", about: "About Pult",
 } as const
 
-interface Props { model: Dialog, data: Snapshot, project: Project, close: () => void, created: (profile: string) => void }
+interface Props { proxyChanged?: (id:string) => void, model: Dialog, data: Snapshot, project: Project, close: () => void, created: (profile: string) => void }
 
-export function Dialogs({ model, data, project, close, created }: Props) {
+export function Dialogs({ model, data, project, close, created, proxyChanged }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, save } = useWorkspace()
-  const [picked, setPicked] = useState<{ token: string, path: string }>()
+  const [picked, setPicked] = useState<{ token: string, paths: string[] }>()
   const [choosing, choose] = useState(false)
   const busy = saving || choosing
   const deleting = model.kind === 'deleteChat' || model.kind === 'deleteProject'
@@ -45,16 +46,18 @@ export function Dialogs({ model, data, project, close, created }: Props) {
     choose(true)
     useWorkspace.getState().clearError()
     try {
-      const next = await invoke<{ token: string, path: string } | null>('pick_project_folder')
+      const next = await invoke<{ token: string, paths: string[] } | null>('pick_project_folder')
       if (next) {
-        const previous = picked?.path.split(/[\\/]/).at(-1)?.slice(0, 60)
-        if (!name.trim() || name === previous) setName(next.path.split(/[\\/]/).at(-1)?.slice(0, 60) ?? '')
+        const previous = picked?.paths[0]?.split(/[\\/]/).at(-1)?.slice(0, 60)
+        if (!name.trim() || name === previous) setName(next.paths[0]?.split(/[\\/]/).at(-1)?.slice(0, 60) ?? '')
         setPicked(next)
       }
     } catch (e) { useWorkspace.setState({ error: describe(e) }) }
     finally { choose(false) }
   }
   const profile = 'profile' in model ? model.profile : undefined
+  const savedProxy = model.kind === 'proxy' ? data.proxies?.[model.profile.id] : undefined
+  const [proxy, editProxy] = useState(() => proxyDraft(savedProxy))
   const hiddenName = model.kind === 'renameProfile' && useWorkspace.getState().data?.profiles.find(p => p.id === profile?.id)?.name !== profile?.name
   const [destination, move] = useState(model.kind === 'moveChat' ? model.chat.group ?? '' : '')
   const [remove, setRemove] = useState(model.kind === 'renameGroup' && !!model.remove)
@@ -77,6 +80,7 @@ export function Dialogs({ model, data, project, close, created }: Props) {
   async function submit(change: Change) {
     if (!await save(change)) return
     close()
+    if (change.type === 'setProxy') proxyChanged?.(change.profile)
     if (change.type === 'createProfile') {
       const added = useWorkspace.getState().data?.profiles.find(p => !data.profiles.some(old => old.id === p.id))
       if (added) created(added.id)
@@ -95,7 +99,8 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       case 'deleteChat': return { type: 'deleteChat', id: model.chat.id }
       case 'newProject': return { type: 'createProject', name, ...(picked ? { folder: picked.token } : {}) }
       case 'renameProject': return { type: 'renameProject', id: project.id, name }
-      case 'newProfile': return { type: 'createProfile', provider: 'codex', name }
+      case 'proxy': return { type: 'setProxy', profile: model.profile.id, proxy: proxySettings(proxy, savedProxy) }
+      case 'newProfile': return { type: 'createProfile', provider: 'codex', name, ...(proxy.enabled ? {proxy: proxySettings(proxy)!} : {}) }
       case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
       case 'pool': return { type: 'pool', profile: model.profile.id, enabled: false }
       case 'task': return { type: 'taskCard', id: model.chat.id, task }
@@ -140,6 +145,8 @@ export function Dialogs({ model, data, project, close, created }: Props) {
       {!remove && (destination === 'new' || kind === 'newGroup' || kind === 'renameGroup' || kind === 'renameChat' || kind === 'newProject' || kind === 'renameProject' || kind === 'newProfile' || kind === 'renameProfile') &&
         <label>{tr("Name")}<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
           placeholder={kind === 'newProfile' ? tr("Work") : tr("Name")} onChange={e => setName(e.target.value)} /></label>}
+      {model.kind === 'proxy' && <p>{model.profile.name}</p>}
+      {(kind === 'proxy' || kind === 'newProfile') && <ProxyEditor profile={profile?.id} saved={savedProxy} draft={proxy} change={editProxy} />}
       {kind === 'newProject' && <div className="folder-picker">
         <label>{tr("Working folder")} <small>{tr("optional")}</small></label>
         <div className="flex items-center gap-2">
@@ -148,7 +155,8 @@ export function Dialogs({ model, data, project, close, created }: Props) {
           </button>
           {picked && <button type="button" className="plain" disabled={busy} onClick={() => setPicked(undefined)}>{tr("Remove")}</button>}
         </div>
-        {picked && <p className="file-path">{picked.path}</p>}
+        <small>{tr("You can select several folders at once. The first is the default.")}</small>
+        {picked?.paths.map((path, i) => <p key={path} className="file-path">{i + 1} · {path}</p>)}
         <p>{tr("The default agent permissions apply to all allowed profiles. Check Settings → Agent permissions before linking a folder.")}</p>
       </div>}
       {model.kind === 'deleteChat' && <p>{tr("Chat “{0}” and its history will be deleted from Pult. You can't undo this.", model.chat.title || tr("New chat"))}</p>}
@@ -216,7 +224,9 @@ export function Dialogs({ model, data, project, close, created }: Props) {
         <p>{tr("Chat uses the installed Codex CLI. The selected service receives your message and any attached context. Extra charges depend on your subscription settings with the provider.")}</p>
       </>}
       {error && <p role="alert" className="warning">{error}</p>}
-      <div className="actions flex items-center justify-end gap-2">
+      <div className="actions flex flex-wrap items-center justify-end gap-2">
+        {model.kind === 'proxy' && savedProxy && <button className="plain mr-auto" type="button" disabled={busy}
+          onClick={() => void submit({type:'setProxy', profile:model.profile.id, proxy:null})}>{tr('Remove proxy')}</button>}
         {model.kind === 'subscription' && model.profile.eventDate && <button className="plain mr-auto" type="button"
           disabled={busy} onClick={() => void submit({ type: 'subscription', profile: model.profile.id, event: null })}>{tr("Clear date")}</button>}
         {kind === 'renameGroup' && !remove && <button type="button" className="plain mr-auto" disabled={busy} onClick={() => setRemove(true)}>{tr("Delete folder…")}</button>}

@@ -23,6 +23,12 @@ pub struct Profile {
     pub event_date: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderLink {
+    pub path: String,
+    pub fingerprint: String,
+}
+
 #[derive(Serialize, Debug)]
 pub struct Project {
     pub id: String,
@@ -30,6 +36,7 @@ pub struct Project {
     pub note: String,
     pub folder: Option<String>,
     pub files: Option<String>,
+    pub roots: Vec<String>,
     pub groups: Vec<ChatFolder>,
     pub blocked: Vec<String>,
     pub policy: i64,
@@ -43,6 +50,7 @@ pub struct Project {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub permissions: crate::permissions::Settings,
+    pub proxies: std::collections::BTreeMap<String, crate::proxy::Info>,
     pub draft_scope: String,
     pub revision: i64,
     pub imported: bool,
@@ -137,8 +145,8 @@ pub enum Change {
     #[serde(skip)]
     LinkFiles {
         project: String,
-        root: String,
-        fingerprint: String,
+        roots: Vec<FolderLink>,
+        keep_rules: bool,
     },
     UnlinkFiles {
         project: String,
@@ -161,8 +169,7 @@ pub enum Change {
     #[serde(skip)]
     CreateLinkedProject {
         name: String,
-        root: String,
-        fingerprint: String,
+        roots: Vec<FolderLink>,
     },
     RenameChat {
         id: String,
@@ -205,7 +212,12 @@ pub enum Change {
         project: String,
         text: String,
     },
+    SetProxy {
+        profile: String,
+        proxy: Option<crate::proxy::Settings>,
+    },
     CreateProfile {
+        proxy: Option<crate::proxy::Settings>,
         provider: String,
         name: String,
     },

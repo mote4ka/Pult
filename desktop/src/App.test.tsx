@@ -479,21 +479,25 @@ describe('Workspace', () => {
     expect(invoke).toHaveBeenLastCalledWith('apply_change', {
       revision: 3, change: { type: 'setModel', id: 'atlas', model: 'two', effort: 'medium' },
     })
-    await user.click(screen.getByLabelText('Выбрать модель'))
+    expect(screen.getByRole('button', { name: 'Two' }).getAttribute('aria-pressed')).toBe('true')
+    await user.click(screen.getByRole('button', { name: 'Уровень рассуждения' }))
     const slider = screen.getByRole('slider', { name: 'Уровень рассуждения' })
     expect(slider.getAttribute('max')).toBe('1')
     fireEvent.change(slider, { target: { value: '1' } })
     await waitFor(() => expect(state.chats[0]!.effort).toBe('high'))
-    await user.click(screen.getByLabelText('Выбрать модель'))
+    expect(screen.getByRole('slider', { name: 'Уровень рассуждения' })).toBe(slider)
     await user.click(screen.getByLabelText('Вернуть уровень по умолчанию'))
     await waitFor(() => expect(state.chats[0]!.effort).toBe('medium'))
+    expect(slider.getAttribute('aria-valuetext')).toBe('Средний')
     await user.click(screen.getByLabelText('Настройки'))
+    expect(screen.queryByRole('slider', { name: 'Уровень рассуждения' })).toBeNull()
     await user.click(screen.getByLabelText('Использовать классический выбор модели'))
     await user.click(screen.getByText('Готово'))
     expect(JSON.parse(localStorage.getItem('daily-settings')!).classicPicker).toBe(true)
     await user.click(screen.getByLabelText('Выбрать модель'))
     await user.click(screen.getByRole('button', { name: /Рассуждение/ }))
     await user.click(screen.getByRole('button', { name: 'Высокий' }))
+    expect(screen.getByRole('button', { name: 'Высокий' }).getAttribute('aria-pressed')).toBe('true')
     await user.click(screen.getAllByTitle('Atlas / Второй чат')[0]!)
     expect(screen.getByText('One')).toBeDefined()
     expect(screen.queryByDisplayValue('черновик')).toBeNull()
@@ -871,6 +875,61 @@ it('counts local calendar days across a year boundary', () => {
   expect(until('2027-01-21', date)).toBe('Через 21 день')
 })
 
+it('picks the next model and effort during a reply without changing the active turn or its follow-ups', async () => {
+  const state = seed()
+  const sent: { model: string, effort: string }[] = []
+  let finish!: () => void
+  const models = [
+    { id: 'm', label: 'Vision', default: true, efforts: ['low', 'high'], preferred: 'low', images: true },
+    { id: 'n', label: 'Text', efforts: ['low', 'high'], preferred: 'low', images: false },
+  ]
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return { models, ready: true, version: '1',
+      identity: args.profile, user: 'user', plan: 'Pro', windows: [] }
+    if (cmd === 'send_message') {
+      sent.push(args.request.generation)
+      args.stream.onmessage({ kind: 'accepted' })
+      return new Promise<void>(resolve => { finish = resolve })
+    }
+    if (cmd === 'apply_change') {
+      const { id, model, effort } = args.change
+      state.chats = state.chats.map(c => c.id === id ? { ...c, model, effort } : c)
+      return { ...state, revision: ++state.revision }
+    }
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Vision')
+  const field = screen.getByLabelText('Сообщение')
+  const enter = (value: string) => {
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+  }
+  enter('First')
+  await screen.findByLabelText('Остановить')
+  fireEvent.click(screen.getByLabelText('Выбрать модель'))
+  expect(screen.getByText('Для следующего запроса')).toBeDefined()
+  fireEvent.click(screen.getByLabelText('Модели аккаунта'))
+  fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+  await waitFor(() => expect(useWorkspace.getState().busy).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Уровень рассуждения' }))
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
+  await waitFor(() => expect(useWorkspace.getState().busy).toBe(false))
+  expect(screen.getByText('Для следующего запроса')).toBeDefined()
+  expect(useStreams.getState().jobs.atlas?.model).toBe('m')
+  fireEvent.pointerDown(field)
+  enter('Clarify')
+  await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe(''))
+  expect(invoke).toHaveBeenCalledWith('steer_turn', { message: expect.objectContaining({ text: 'Clarify' }) })
+  expect(sent).toEqual([{ model: 'm', effort: 'low' }])
+  await act(async () => { finish() })
+  await waitFor(() => expect(screen.queryByLabelText('Остановить')).toBeNull())
+  enter('Second')
+  expect(sent[1]).toEqual({ model: 'n', effort: 'high' })
+  await act(async () => { finish() })
+})
+
 it('sends an in-flight follow-up once, waits for confirmation and retains a rejected draft', async () => {
   const state = seed()
   let finish!: () => void
@@ -1184,7 +1243,7 @@ it('steers a native thread without resuming it twice or starting a project turn'
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
     if (cmd === 'workspace') return state
     if (cmd === 'inspect_profile') return {
-      models: [{ id: 'm', label: 'Model', default: true, efforts: [], preferred: null }],
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low', 'high'], preferred: 'low' }],
       ready: true, version: '1', identity: args.profile, user: 'user', plan: 'Pro', windows: [],
     }
     if (cmd === 'list_codex_threads') return { data: [{ id: 'n', title: 'Local note', folder: 'Demo' }] }
@@ -1204,6 +1263,11 @@ it('steers a native thread without resuming it twice or starting a project turn'
   await waitFor(() => expect(screen.getByLabelText('Отправить').hasAttribute('disabled')).toBe(false))
   fireEvent.click(screen.getByLabelText('Отправить'))
   await screen.findByLabelText('Остановить')
+  fireEvent.click(screen.getByLabelText('Выбрать модель'))
+  expect(screen.getByText('Для следующего запроса')).toBeDefined()
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
+  expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toBe('Высокий')
+  fireEvent.pointerDown(field)
   fireEvent.change(field, { target: { value: 'More details' } })
   fireEvent.keyDown(field, { key: 'Enter' })
   await screen.findByText('More details')
@@ -1868,15 +1932,61 @@ describe('Context menus and project creation', () => {
   it('autofills the folder name and submits only the selection token with the chosen project name', async () => {
     const user = userEvent.setup()
     vi.mocked(invoke).mockImplementation((async (cmd: string) => cmd === 'pick_project_folder'
-      ? { token: 'chosen', path: 'C:\\work\\Example' } : seed()) as typeof invoke)
+      ? { token: 'chosen', paths: ['C:\\work\\Example','D:\\assets'] } : seed()) as typeof invoke)
     render(<App />)
     await user.click(await screen.findByLabelText('Новый проект'))
     await user.click(screen.getByText('Выбрать папку'))
     const name = await screen.findByDisplayValue('Example')
+    expect(screen.getByText('2 · D:\\assets')).toBeDefined()
     await user.clear(name)
     await user.type(name, 'Demo')
     await user.click(screen.getByText('Создать'))
     expect(invoke).toHaveBeenCalledWith('apply_change', { revision: 3, folder: 'chosen', change: { type: 'createProject', name: 'Demo' } })
+  })
+})
+
+describe('Per-profile proxy', () => {
+  it('tests a draft with the selected lookup service, invalidates the result and saves only one account', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'test_proxy') return {ip:'192.0.2.7',city:'Sample',region:'Sample',country:'GB'}
+      if (cmd === 'apply_change') return {...seed(),revision:4,proxies:{a:{enabled:true,endpoint:'socks5://localhost:1080',hasLogin:false}}}
+    }) as typeof invoke)
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(screen.getByLabelText('Прокси для «Студия»'))
+    await user.click(screen.getByLabelText('Использовать прокси для этого профиля'))
+    const address = screen.getByLabelText('Адрес и порт')
+    fireEvent.change(address, {target:{value:'https://localhost:8443'}})
+    expect(invoke).not.toHaveBeenCalledWith('test_proxy',expect.anything())
+    await user.selectOptions(screen.getByLabelText('Сервис проверки IP'),'ipApi')
+    await user.click(screen.getByText('Проверить прокси'))
+    expect(await screen.findByText('192.0.2.7')).toBeDefined()
+    expect(screen.getByText('Sample, GB')).toBeDefined()
+    expect(invoke).toHaveBeenCalledWith('test_proxy',{profile:'a',service:'ipApi',settings:{
+      endpoint:'https://localhost:8443',enabled:true,auth:{kind:'none'},
+    }})
+    fireEvent.change(address, {target:{value:'socks5://localhost:1080'}})
+    expect(screen.queryByText('192.0.2.7')).toBeNull()
+    await user.click(screen.getByRole('button',{name:'Сохранить'}))
+    expect(invoke).toHaveBeenCalledWith('apply_change',{revision:3,change:{
+      type:'setProxy',profile:'a',proxy:{endpoint:'socks5://localhost:1080',enabled:true,auth:{kind:'none'}},
+    }})
+    expect(await screen.findByText('SOCKS5')).toBeDefined()
+    await user.click(screen.getByLabelText('Прокси для «Личный»'))
+    expect((screen.getByLabelText('Использовать прокси для этого профиля') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('does not send a saved login to a changed proxy address', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockReset().mockResolvedValueOnce({...seed(),proxies:{a:{enabled:true,endpoint:'https://first.example:443',hasLogin:true}}})
+    render(<App />)
+    await user.click(await screen.findByRole('button',{name:/Аккаунты/}))
+    await user.click(screen.getByLabelText('Прокси для «Студия»'))
+    expect(screen.getByText('Данные для входа сохранены на этом устройстве')).toBeDefined()
+    fireEvent.change(screen.getByLabelText('Адрес и порт'),{target:{value:'second.example:443'}})
+    expect((screen.getByLabelText('Пароль прокси') as HTMLInputElement).value).toBe('')
+    expect((screen.getByText('Проверить прокси') as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
@@ -2031,7 +2141,7 @@ describe('Draft management', () => {
 })
 
 describe('Agent permissions', () => {
-  it('saves a project preset separately and can return to inherited rules', async () => {
+  it('can save permissions during a reply and return to inherited rules', async () => {
     const data = seed()
     data.projects[0]!.files = '/work/atlas'
     const full = Object.fromEntries(rights.map(k => [k, 'allow'])) as Rules
@@ -2040,7 +2150,13 @@ describe('Agent permissions', () => {
     data.permissions = { defaults: normal, projects: {}, presets: { full, restricted, normal } }
     vi.mocked(invoke).mockReset().mockResolvedValueOnce(data)
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Права агента · Обычный' }))
+    const badge = await screen.findByRole('button', { name: 'Права агента · Обычный' })
+    act(() => useStreams.setState({ jobs: { atlas: {
+      operation: 'op', profile: 'a', identity: 'a', text: 'test', rows: [], started: Date.now(),
+      answer: '', steps: [], accepted: true,
+    } } }))
+    fireEvent.click(badge)
+    expect(await screen.findByText(/Сохранённые права действуют/)).toBeDefined()
     const group = await screen.findByRole('group', { name: 'Наборы разрешений' })
     const filters = within(screen.getByRole('group', { name: 'Фильтр прав' }))
     fireEvent.click(filters.getByRole('button', { name: /Спрашивать 2/ }))

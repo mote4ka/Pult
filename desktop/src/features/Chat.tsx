@@ -77,7 +77,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const sending = !!job?.steering
   const attachEnabled = !!profile && !!account?.identity && !changed
   const hasImages = files.some(f => f.kind === 'image')
-  const incompatible = selection.model?.images === false && hasImages
+  // Follow-ups go to the model that started this turn, even after picking the next one.
+  const inputModel = job ? models.find(m => m.id === job.model) : selection.model
+  const incompatible = inputModel?.images === false && hasImages
   const unavailable = !profile || !!changed || !account?.ready || !selection.allowed || incompatible
   const runningLow = forecasts[current.id]?.some(f => imminent(f, Date.now() / 1000))
   const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
@@ -348,7 +350,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
-          <ModelPicker speed={speed} chat={chat} models={models} disabled={active} />
+          <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
           {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button>}
           {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}

@@ -61,6 +61,7 @@ impl Progress {
     }
 }
 mod process;
+mod proxy_bridge;
 use crate::domain::{Failure, Result};
 pub use process::Config;
 use process::Pipe;

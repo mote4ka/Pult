@@ -1,7 +1,7 @@
 .model-picker, .model-picker .model-option {
   --model-color: color-mix(in srgb, var(--accent) var(--model-tint, 75%), var(--ink));
 }
-.model-picker .pick strong, .depth-model > span { color: var(--model-color); }
+.model-picker .pick strong, .depth-model .truncate { color: var(--model-color); }
 .model-picker .model-option::before {
   content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
   background: var(--model-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--model-color) 12%, transparent);
@@ -25,84 +25,175 @@
 .model-picker.codex-picker .pick[aria-expanded=true],
 .model-picker.codex-picker .pick:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
 .codex-picker .pick .effort { font-size: 13px; opacity: .8; }
+.model-picker .next-model-note {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  color: var(--dim); font-size: 12px; line-height: 18px; margin: 3px 0 7px;
+}
+.model-picker .pick .next-model, .next-model-note svg { width: 13px; height: 13px; color: var(--mint); }
 .model-picker .popup.depth-panel {
-  width: min(282px, 85vw);
+  width: min(282px, 85vw); overflow: hidden;
   padding: 10px 12px 12px;
   border-radius: 19px;
   background: color-mix(in srgb, var(--ink) 4%, var(--panel));
   border-color: color-mix(in srgb, var(--ink) 9%, transparent);
 }
+.codex-picker .pick .effort[data-persistent] { color: var(--mint); opacity: 1; }
 .depth-dial {
-  --level: color-mix(in srgb, var(--accent) var(--strength), var(--ink));
-  --track-start: color-mix(in srgb, var(--accent) var(--strength), var(--panel));
+  --level: color-mix(in srgb, var(--mint) var(--strength), var(--ink));
+  --tint: color-mix(in srgb, var(--accent) 84%, var(--mint));
+  --shade: color-mix(in srgb, var(--tint) 68%, black);
+  --light: color-mix(in srgb, var(--tint) 68%, white);
+  --knob: color-mix(in srgb, white 96%, var(--accent));
+  --gap: 8px;
+  --max-size: 30px;
+}
+/* Shift nearby hues only. A neutral accent keeps a silver gradient. */
+@supports (color: oklch(from red l c h)) {
+  .depth-dial {
+    --shade: oklch(from var(--tint) calc(l * .73) calc(c * 1.12) calc(h - 18));
+    --light: oklch(from var(--tint) calc(l + (1 - l) * .28) c calc(h + 16));
+  }
 }
 .depth-heading { display: grid; grid-template-columns: 30px minmax(0, 1fr) 30px; align-items: start; }
 .depth-heading .icon { width: 30px; height: 28px; color: var(--quiet); }
 .depth-heading .depth-model {
-  min-width: 0; display: flex; flex-direction: column; padding: 2px 6px; gap: 0;
-  background: transparent; color: var(--dim); border-color: transparent; white-space: normal;
+  min-width: 0; display: flex; flex-direction: column; padding: 2px 0; gap: 0;
+  background: transparent; color: var(--dim); border-color: transparent;
 }
 .depth-model strong { font-size: 15px; color: var(--level); font-weight: 650; }
-.depth-model > span { display: flex; align-items: center; max-width: 100%; font-size: 12px; }
-.depth-model svg { width: 12px; height: 12px; }
-.depth-controls { display: flex; align-items: center; gap: 9px; margin: 10px 1px 0; }
-.depth-controls button.depth-max {
-  border-radius: 50%; width: 30px; height: 30px; color: var(--model-color);
-  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+.depth-model > span {
+  display: flex; align-items: center; max-width: 100%; font-size: 12px; color: var(--dim);
+  overflow: hidden; white-space: nowrap;
 }
-.depth-controls button.depth-max:enabled:hover,
-.depth-dial[data-persistent] button.depth-max {
-  opacity: 1; background: var(--accent); color: var(--on-accent);
+.depth-model svg { width: 12px; height: 12px; }
+.depth-dial[data-holding] .depth-model strong {
+  background: linear-gradient(90deg, var(--level) 48%, var(--quiet) 52%) 0 0 / 220% 100%;
+  background-clip: text; color: transparent;
+}
+.depth-controls {
+  display: flex; align-items: center; gap: var(--gap); margin: 10px 1px 0;
+  touch-action: none; user-select: none; cursor: grab;
+}
+.depth-controls button.depth-max {
+  position: relative; z-index: 2;
+  width: var(--max-size); height: var(--max-size); border-radius: 50%;
+  color: color-mix(in srgb, var(--accent) 30%, black); background: var(--knob);
+  box-shadow: 0 1px 4px #0002;
+}
+.depth-controls button.depth-max:enabled:hover {
+  background: var(--knob); color: color-mix(in srgb, var(--accent) 42%, black);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .depth-controls .depth-max svg { width: 18px; height: 18px; }
+.depth-dial[data-persistent] .depth-max {
+  scale: 1.08; cursor: grab;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent), 0 1px 6px #0003;
+}
+.depth-dial[data-dragging] .depth-controls, .depth-dial[data-dragging] .depth-max { cursor: grabbing; }
 .depth-track {
+  --end: calc(var(--thumb-size) / 2 + (100% - var(--thumb-size)) * var(--fraction) + 17px * var(--pull));
   flex: 1; position: relative; height: 26px; border-radius: 30px;
   background: color-mix(in srgb, var(--ink) 16%, transparent);
 }
+.depth-dial[data-persistent] .depth-track { --end: calc(100% + var(--gap) + var(--max-size) / 2); }
 .depth-fill {
-  position: absolute; inset: 0 auto 0 0; border-radius: inherit; overflow: hidden;
-  background: linear-gradient(105deg, var(--track-start), var(--accent) 66%, var(--level));
+  position: absolute; inset: 0 auto 0 0; width: var(--end); pointer-events: none;
+  border-radius: 30px 0 0 30px; overflow: hidden;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--tint) var(--strength), var(--panel)), var(--accent));
 }
+.depth-dial[data-ultra] .depth-fill {
+  background: linear-gradient(105deg, var(--shade), color-mix(in srgb, var(--tint) 60%, var(--shade)) 48%, var(--shade) 90%, var(--light));
+  box-shadow: 0 0 11px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.depth-dial[data-persistent] .depth-fill {
+  background: linear-gradient(110deg,
+    color-mix(in srgb, var(--shade) 45%, black),
+    color-mix(in srgb, var(--tint) 52%, black) 45%,
+    color-mix(in srgb, var(--shade) 32%, black));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.depth-fill::before, .depth-fill::after {
+  content: ""; position: absolute; inset: 0 -50%;
+}
+.depth-fill::before {
+  background:
+    radial-gradient(ellipse 19% 175% at 48% 0%, var(--light), transparent 78%),
+    radial-gradient(ellipse 17% 130% at 29% 92%, var(--tint), transparent 86%),
+    radial-gradient(ellipse 22% 170% at 68% 115%, var(--shade), transparent 90%);
+  opacity: .24;
+}
+.depth-dial[data-ultra] .depth-fill::before { opacity: .8; }
+.depth-dial[data-persistent] .depth-fill::before { opacity: .54; }
 .depth-fill::after {
-  content: ""; position: absolute; inset: 0; opacity: .7;
-  background: radial-gradient(circle, var(--on-accent) 1px, transparent 1.4px) 2px 0 / 29px 17px,
-    radial-gradient(circle, var(--ink) 1px, transparent 1.5px) 6px 6px / 41px 19px;
+  inset: 0 0 0 -114px; opacity: 0;
+  background:
+    radial-gradient(circle at 8px 18px, white .8px, transparent 1.7px),
+    radial-gradient(circle at 15px 7px, #fff9 .5px, transparent 1.4px),
+    radial-gradient(circle at 29px 11px, #fffc .6px, transparent 1.3px),
+    radial-gradient(circle at 40px 20px, white 1px, transparent 2px),
+    radial-gradient(circle at 54px 4px, #fffc .4px, transparent 1.2px),
+    radial-gradient(circle at 74px 16px, #fff9 .7px, transparent 2.2px),
+    radial-gradient(circle at 78px 12px, white .5px, transparent 1.4px),
+    radial-gradient(circle at 89px 19px, #fffc .5px, transparent 1.5px),
+    radial-gradient(circle at 104px 8px, white 1px, transparent 2px);
+  background-size: 114px 26px;
+  filter: drop-shadow(0 1px 1px #0004);
 }
-.depth-dial[data-persistent] .depth-fill { inset-inline-end: -12px; width: auto !important; }
-.depth-dial[data-persistent] .depth-track { box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 38%, transparent); }
-.depth-stops { position: absolute; inset: 0 14px; display: flex; justify-content: space-between; align-items: center; }
-.depth-stops i { width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 36%, transparent); }
+.depth-dial[data-ultra] .depth-fill::after, .depth-dial[data-persistent] .depth-fill::after { opacity: .82; }
+.depth-stops {
+  position: absolute; inset: 0 calc((var(--thumb-size) - 4px) / 2);
+  display: flex; justify-content: space-between; align-items: center;
+}
+.depth-stops i { width: 4px; height: 4px; border-radius: 50%; background: var(--ink); opacity: .3; }
+.depth-stops i[data-filled] { background: var(--on-accent); }
+.depth-dial:is([data-ultra], [data-persistent]) .depth-stops { opacity: 0; }
 .depth-track input[type=range] {
   position: absolute; inset: -4px 0; appearance: none; -webkit-appearance: none;
   padding: 0; border: 0; margin: 0; height: 34px; width: 100%; background: transparent;
-  cursor: pointer; border-radius: inherit; touch-action: none;
+  pointer-events: none; opacity: 0;
 }
-.depth-track input::-webkit-slider-thumb {
-  appearance: none; -webkit-appearance: none; width: 33px; height: 33px;
-  border: none; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--panel), 0 1px 6px #0004;
+.depth-track:has(input:focus-visible) { outline: 2px solid var(--model-color); outline-offset: 4px; }
+.depth-thumb {
+  position: absolute; z-index: 1; top: 50%; left: var(--end); transform: translate(-50%, -50%);
+  width: var(--thumb-size); height: var(--thumb-size); border-radius: 50%; background: var(--knob);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / calc(.11 * (1 - var(--pull)))),
+    0 1px 5px rgb(0 0 0 / calc(.28 * (1 - var(--pull))));
 }
-.depth-track input::-moz-range-thumb {
-  width: 33px; height: 33px; border: none; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--panel), 0 1px 6px #0004;
+.depth-dial[data-persistent] .depth-thumb { opacity: 0; }
+.depth-dial[data-dragging] .depth-max { box-shadow: none; }
+/* A narrow curved join as the two circles touch. */
+.depth-thumb::after {
+  content: ""; position: absolute; left: 50%; top: 5px; width: 25px; height: 23px;
+  opacity: clamp(0, var(--pull) * 4 - 1, 1); background: inherit;
+  clip-path: path("M0 0 Q12 4 25 0 V23 Q12 19 0 23 Z");
 }
-@keyframes depth-rise {
-  from { opacity: 0; transform: translateY(3px) scale(.96); }
-  to { opacity: 1; transform: none; }
-}
+@keyframes depth-hold { from { background-position: 100% 0; } }
 @keyframes depth-drift {
-  to { background-position: 31px 0, -35px 6px; }
+  0% { transform: translate(0, 0); }
+  30% { transform: translate(34px, -2px); opacity: .52; }
+  70% { transform: translate(80px, 1px); }
+  100% { transform: translate(114px, 0); }
+}
+@keyframes depth-wave {
+  from { transform: translateX(-23%); }
+  to { transform: translateX(23%); }
 }
 @keyframes depth-spark {
   45% { transform: scale(1.3) rotate(-12deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion=on] .depth-dial, [data-motion=on] .depth-model strong,
-  [data-motion=on] .speed-badge { animation: depth-rise 160ms ease-out; }
-  [data-motion=on] .depth-fill { transition: width 120ms ease-out; }
-  [data-motion=on] .depth-fill::after { animation: depth-drift 6s linear infinite; }
-  [data-motion=on] .depth-dial[data-persistent] .depth-fill::after { animation-duration: 2s; }
+  [data-motion=on] .depth-dial { --snap: 150ms cubic-bezier(.22, 1, .36, 1); }
+  [data-motion=on] .depth-dial[data-holding] .depth-model strong { animation: depth-hold var(--hold-time) linear both; }
+  [data-motion=on] .depth-dial[data-dragging]:not([data-persistent]) { --snap: 45ms linear; }
+  [data-motion=on] .depth-fill { transition: width var(--snap), box-shadow 180ms; }
+  [data-motion=on] .depth-thumb { transition: left var(--snap), opacity var(--snap); }
+  [data-motion=on] .depth-fill::before { animation: depth-wave var(--period) ease-in-out infinite alternate; }
+  [data-motion=on] .depth-dial:is([data-ultra], [data-persistent]) .depth-fill::after {
+    animation: depth-drift calc(var(--period) * 1.8) linear infinite;
+  }
   [data-motion=on] .depth-fast[aria-pressed=true] svg,
   [data-motion=on] .depth-dial[data-persistent] .depth-max svg { animation: depth-spark 280ms ease-out; }
   [data-motion=on] .depth-heading button, [data-motion=on] .depth-max,
-  [data-motion=on] .model-picker .pick strong { transition: color 180ms, background-color 180ms, box-shadow 180ms; }
+  [data-motion=on] .depth-model strong, [data-motion=on] .depth-stops,
+  [data-motion=on] .model-picker .pick strong { transition: color 180ms, background-color 180ms, box-shadow 180ms, scale 180ms, opacity 120ms; }
 }

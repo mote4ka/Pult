@@ -1,3 +1,4 @@
+use super::proxy_bridge::Bridge;
 use crate::domain::{Failure, Profile, Result};
 use serde_json::{json, Value};
 use std::{
@@ -20,6 +21,7 @@ pub struct Config {
     pub cwd: PathBuf,
     pub(super) managed: PathBuf,
     home: PathBuf,
+    proxy: Option<reqwest::Url>,
 }
 impl Config {
     pub fn new(profile: &Profile, data: &Path) -> Result<Self> {
@@ -65,7 +67,13 @@ impl Config {
             cwd,
             home,
             managed: data.join("codex-cli"),
+            proxy: None,
         })
+    }
+
+    pub(crate) fn with_proxy(mut self, route: Option<reqwest::Url>) -> Self {
+        self.proxy = route;
+        self
     }
 
     pub fn login(&self) -> String {
@@ -202,13 +210,52 @@ impl Config {
             .ok_or(BAD_JSON)
     }
 
-    pub fn launch(&self, args: &[String]) -> Result<Pipe> {
+    async fn server(&self, bin: &Path, args: &[String]) -> Result<(Command, Option<Bridge>)> {
+        let mut cmd = self.program(bin)?;
+        cmd.args(args);
+        let Some(proxy) = &self.proxy else {
+            return Ok((cmd, None));
+        };
+        // Codex can resolve WinHTTP/PAC before the environment, or retry
+        // bootstrap through the system proxy. Override both per process.
+        cmd.args([
+            "-c",
+            "features.respect_system_proxy=false",
+            "-c",
+            "features.system_proxy_fallback=false",
+        ]);
+        let bridge = match proxy.scheme() {
+            "socks5" | "socks5h" => Some(Bridge::start(proxy).await?),
+            _ => None,
+        };
+        let endpoint = bridge
+            .as_ref()
+            .map_or(proxy.as_str(), |b| b.endpoint.as_str());
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            cmd.env(key, endpoint);
+        }
+        for key in ["NO_PROXY", "no_proxy"] {
+            cmd.env(key, "localhost,127.0.0.1,::1");
+        }
+        Ok((cmd, bridge))
+    }
+
+    pub async fn launch(&self, args: &[String]) -> Result<Pipe> {
         let bin = self.executable_path().ok_or(BROKEN)?;
-        let mut child = self.program(&bin)?.args(args).spawn().map_err(|_| BROKEN)?;
+        let (mut cmd, bridge) = self.server(&bin, args).await?;
+        let mut child = cmd.spawn().map_err(|_| BROKEN)?;
         let input = child.stdin.take().ok_or(BROKEN)?;
         let output = child.stdout.take().ok_or(BROKEN)?;
         Ok(Pipe {
             child: Some(child),
+            bridge,
             input: Box::new(input),
             lines: BufReader::new(Box::new(output) as Output).lines(),
         })
@@ -252,6 +299,7 @@ fn binary(dir: &Path, name: &str) -> Option<PathBuf> {
 type Output = Box<dyn AsyncRead + Unpin + Send + Sync>;
 pub struct Pipe {
     child: Option<Child>,
+    bridge: Option<Bridge>,
     input: Box<dyn AsyncWrite + Unpin + Send + Sync>,
     lines: Lines<BufReader<Output>>,
 }
@@ -263,11 +311,22 @@ impl Pipe {
         (
             Self {
                 child: None,
+                bridge: None,
                 input: Box::new(input),
                 lines: BufReader::new(Box::new(output) as Output).lines(),
             },
             server,
         )
+    }
+
+    pub(super) fn verified_usage(&self, usage: Result<Value>) -> Result<Value> {
+        if let Some(bridge) = &self.bridge {
+            bridge.check_api()?;
+            if matches!(usage, Err(Failure(super::NO_USAGE))) {
+                return Err(Failure("Туннель SOCKS5 открыт, но Codex не вернул квоту. Повторите проверку или смените прокси."));
+            }
+        }
+        usage
     }
 
     pub async fn write(&mut self, data: Value) -> Result<()> {
@@ -350,6 +409,78 @@ mod tests {
             event_kind: None,
             event_date: None,
         }
+    }
+
+    #[tokio::test]
+    async fn only_profiles_with_proxies_disable_system_routes_and_fallback() {
+        let data = tempfile::tempdir().unwrap();
+        let mut endpoints = Vec::new();
+        let mut bridges = Vec::new();
+        for url in [
+            Some("socks5://example:fake@proxy.invalid:1080"),
+            Some("socks5h://example:fake@proxy.invalid:1080"),
+            Some("https://proxy.invalid:8443"),
+            Some("http://proxy.invalid:8080"),
+            None,
+        ] {
+            let cfg = Config::new(&profile(), data.path())
+                .unwrap()
+                .with_proxy(url.map(|u| reqwest::Url::parse(u).unwrap()));
+            let (cmd, bridge) = cfg
+                .server(Path::new("codex"), &["app-server".into()])
+                .await
+                .unwrap();
+            let args = cmd.as_std().get_args().collect::<Vec<_>>();
+            for flag in [
+                "features.respect_system_proxy=false",
+                "features.system_proxy_fallback=false",
+            ] {
+                assert_eq!(
+                    args.windows(2).any(|p| p[0] == "-c" && p[1] == flag),
+                    url.is_some()
+                );
+            }
+            let env = |name: &str| {
+                cmd.as_std().get_envs().find_map(|(key, value)| {
+                    key.to_string_lossy()
+                        .eq_ignore_ascii_case(name)
+                        .then_some(value?.to_str()?)
+                })
+            };
+            assert_eq!(env("NO_PROXY"), url.map(|_| "localhost,127.0.0.1,::1"));
+            for name in [
+                "HTTPS_PROXY",
+                "HTTP_PROXY",
+                "ALL_PROXY",
+                "https_proxy",
+                "http_proxy",
+                "all_proxy",
+            ] {
+                assert_eq!(
+                    env(name),
+                    bridge
+                        .as_ref()
+                        .map(|b| b.endpoint.as_str())
+                        .or_else(|| cfg.proxy.as_ref().map(|u| u.as_str()))
+                );
+            }
+            if url.is_some_and(|s| s.starts_with("socks")) {
+                let uri = reqwest::Url::parse(env("HTTPS_PROXY").unwrap()).unwrap();
+                assert_eq!(uri.scheme(), "http");
+                assert_eq!(uri.host_str(), Some("127.0.0.1"));
+                assert!(!uri.as_str().contains("fake"));
+                assert!(!endpoints.contains(&uri.port().unwrap()));
+                endpoints.push(uri.port().unwrap());
+                bridges.push(bridge.unwrap());
+            } else {
+                assert!(bridge.is_none());
+            }
+            assert!(!cfg.login().contains("proxy.invalid"));
+        }
+        let (mut pipe, _) = Pipe::simulated();
+        assert!(pipe.verified_usage(Ok(json!({}))).is_ok());
+        pipe.bridge = bridges.pop();
+        assert!(pipe.verified_usage(Ok(json!({}))).is_err());
     }
 
     #[test]

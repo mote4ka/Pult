@@ -199,7 +199,7 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
               select(next)
               edit(null)
             }} />
-            <span className="truncate">{t.text || t.answer}</span>
+            <span className="truncate" title={t.text || t.answer}>{t.text || t.answer}</span>
             {t.state !== 'done' ? <small>{selected.has(t.id) ? tr('Incomplete reply') : tr('Incomplete · select to share')}</small> :
               fresh || t.id > seen ? <small>{tr("New")}</small> :
               turns.has(t.id) ? <small>{tr('In this session')}</small> :

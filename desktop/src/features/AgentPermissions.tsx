@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, LockKeyhole, ShieldAlert, ShieldCheck, Shield } from 'lucide-react'
+import { workingFolders } from '../ipc/workspace'
 import { tr } from '../i18n'
 import { describe, type Snapshot } from '../ipc/workspace'
 import { publish, useWorkspace } from '../state/workspace'
+import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
 import {
   automatic, choices, effective, modes, permissionLabels, presets, presetOf, rights, same,
@@ -33,7 +35,8 @@ export function PermissionsPanel({ dirty, pending, working }: {
   dirty: (value: boolean) => void, pending: boolean, working: (value: boolean) => void,
 }) {
   const { data, projectId, busy } = useWorkspace()
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const localJob = useStreams(s => Object.keys(s.jobs).some(id => !id.startsWith('local:') && s.jobs[id]))
+  const backgroundJob = useAgents(s => s.tasks.length > 0)
   const [scope, setScope] = useState(() => data?.projects.some(p => p.id === projectId && p.files) ? projectId : '')
   const [draft, setDraft] = useState<{ rules: Rules | null, revision: number }>()
   const [filter, setFilter] = useState<Level | 'all'>('all')
@@ -46,7 +49,7 @@ export function PermissionsPanel({ dirty, pending, working }: {
   const rules = proposed ?? policy.defaults
   const preset = presetOf(policy, rules)
   const project = data.projects.find(p => p.id === scope)
-  const locked = pending || busy || running
+  const locked = pending || busy
   const revision = data.revision
   const previous = own ?? policy.defaults
   const changed = rights.filter(key => rules[key] !== previous[key])
@@ -95,7 +98,8 @@ export function PermissionsPanel({ dirty, pending, working }: {
         {data.projects.filter(p => p.files).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </label>
-    {project && <div className="policy-location" title={project.files ?? ''}>{project.files}</div>}
+    {project && workingFolders(project).map((path, i) =>
+      <div key={path} className="policy-location" title={path}>{i + 1} · {path}</div>)}
     <p>{scope ? proposed ? tr('This project has its own rules.') : tr('Using the default rules. Edit any setting to override them.')
       : tr('Defaults apply to current and future linked folders unless the project has its own rules.')}</p>
     <div className="policy-choices" role="group" aria-label={tr('Permission presets')}>
@@ -116,6 +120,7 @@ export function PermissionsPanel({ dirty, pending, working }: {
         {scope ? tr('Use default rules') : tr('Reset permissions')}
       </button>
     </div>
+    {preset === 'full' && <p className="policy-warning">{tr('Full access includes local paths outside the project. Only use it with trusted projects and accounts.')}</p>}
     {automatic(rules) && <p role="alert" className="policy-warning"><ShieldAlert size={18} />
       {tr('Automatic programs run with your system privileges. They can change other files, access the network and publish data without asking.')}</p>}
     <small>{tr('Rules control tool calls. Programs you allow can perform other actions outside these rules. Use trusted folders only.')}</small>
@@ -137,7 +142,7 @@ export function PermissionsPanel({ dirty, pending, working }: {
       </label>
     </div>)}
     <p>{tr('For operations requiring several permissions, the most restrictive rule applies. Local Codex chats stay separate.')}</p>
-    {running && <p className="warning">{tr('Finish active tasks to change permissions.')}</p>}
+    {(localJob || backgroundJob) && <p className="warning">{tr('Changes apply to subsequent tool calls. New tools become available on the next request. Running programs continue.')}</p>}
     {saved && <p role="status" className="policy-saved"><Check size={16} />{tr('Permissions saved')}</p>}
     {draft && <div className="policy-actions">
       {changed.length > 0 && <details className="policy-changes">

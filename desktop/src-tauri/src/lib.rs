@@ -11,6 +11,7 @@ mod language;
 mod permissions;
 mod project_tools;
 mod providers;
+mod proxy;
 mod recovery;
 mod repository;
 mod storage;
@@ -174,6 +175,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            proxy::test_proxy,
+            proxy::proxy_login,
             workbench::browse_project,
             workbench::git_overview,
             workbench::git_patch,
@@ -195,6 +198,7 @@ pub fn run() {
             permissions::save_permissions,
             permissions::answer_permission,
             files::link_files,
+            files::detach_folder,
             files::pick_project_folder,
             repository_status,
             approve_context,

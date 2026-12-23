@@ -312,7 +312,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer,
         <div className="editor-actions">
           <small className="truncate" title={tr('Replies use the local Codex account and appear in the original chat.')}>Codex</small>
           {draft && <DraftIndicator book={library.book} draftKey={draftKey} draft={draft} open={manageDrafts} />}
-          <ModelPicker speed={speed} chat={{ id, ...choice }} models={models} disabled={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
+          <ModelPicker speed={speed} chat={{ id, ...choice }} models={models} disabled={!!thread.archived} nextRequest={!!job} onPick={(model, effort) => library.pick(id, model, effort)} />
           {job && <button className="send" aria-label={tr('Stop')} onClick={stop}><Square fill="currentColor" /></button>}
           {(!job || !!text.trim()) && <button className="send" aria-label={tr('Send')} aria-busy={!!job?.steering}
             title={job ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}

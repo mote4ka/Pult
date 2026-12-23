@@ -6,6 +6,10 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.26.11', 'Codex uses the profile proxy before the system proxy. SOCKS5 connections are checked before sending.'],
+  ['0.26.10', 'Paste a proxy line, review the login and password, and measure TCP latency to the proxy.'],
+  ['0.26.9', 'Set a proxy for each Codex profile and check its outgoing IP and location.'],
+  ['0.26.9', 'Link multiple folders, change permissions during a reply and pick the next model. Full access now includes external local paths.'],
   ['0.26.4', "Toggle speed without changing the model or reasoning effort. The slider follows your theme's accent color."],
   ['0.26.0', 'Browse files, review diffs, commit or push from the project toolbar. Open two chats side by side to work in parallel.'],
   ['0.25.0', 'Reconnect to active agents, review their progress and send follow-ups after reopening Pult.'],

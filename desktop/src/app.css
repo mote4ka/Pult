@@ -64,6 +64,31 @@ main > * { max-width: 1180px; margin-inline: auto; }
 .identity { overflow-wrap: anywhere; }
 .identity strong { font-size: 15px; line-height: 1.35; }
 .identity small { font-size: 12px; }
+.identity button.proxy-link { font-size: 12px; gap: 4px; padding: 1px 3px; margin-left: -4px; white-space: normal; }
+.identity .proxy-link svg { width: 13px; height: 13px; }
+.identity .proxy-link[data-enabled=true], .proxy-result strong { color: var(--mint); }
+.proxy-editor { min-width: 0; overflow-wrap: anywhere; }
+.proxy-editor small { color: var(--dim); }
+.proxy-fields { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 10px; align-items: end; }
+.proxy-fields label { min-width: 0; margin: 0; }
+.proxy-credentials { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 6px; margin-bottom: 6px; }
+.proxy-credentials label { margin: 0; min-width: 0; }
+.proxy-credentials button.icon { height: 40px; }
+.proxy-import { margin-block: 12px; padding: 12px; background: var(--surface); border-radius: 10px; }
+.proxy-import .proxy-fields { grid-template-columns: minmax(0,1fr) auto; margin-bottom: 6px; }
+.proxy-import .proxy-fields input { font-family: monospace; background: var(--panel); }
+.proxy-import [role=status] { color: var(--mint); }
+.proxy-choices { display: grid; gap: 4px; }
+.proxy-choices button { justify-content: space-between; flex-wrap: wrap; white-space: normal; text-align: left; }
+.proxy-choices code { color: var(--ink); }
+.proxy-test { margin: 14px 0; padding-block: 14px; border-block: 1px solid var(--edge); }
+.proxy-test .proxy-fields { grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 6px; }
+.proxy-result { margin-top: 10px; display: grid; gap: 4px; border-radius: 10px; background: var(--surface); padding: 12px; }
+.proxy-result strong { font-family: monospace; font-size: 15px; }
+.proxy-result span { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+@media (max-width: 440px) {
+  .proxy-fields, .proxy-test .proxy-fields, .proxy-import .proxy-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .identity button.edit { width: 26px; height: 26px; color: var(--muted); }
 .edit svg { height: 14px; width: 14px; }
 .avatar { display: inline-grid; flex-shrink: 0; place-items: center; width: 37px; height: 37px; background: #25272a; border: 1px solid #393c3f; color: #e2e5e6; border-radius: 10px; }
@@ -152,7 +177,13 @@ main.chat-page { display: flex; flex-direction: column; padding: 0; overflow: hi
   .limits .timestamp { margin-top: 0; }
   .limits details[open] { width: 100%; }
 }
-.handoff { width: min(570px, 90vw); }
+.handoff { width: min(570px, 94vw); padding: clamp(12px, 4vw, 24px); overflow-wrap: anywhere; }
+/* A fieldset defaults to min-content, including the longest single-line message. */
+.handoff fieldset, .handoff .checklist, .handoff textarea { min-width: 0; max-width: 100%; }
+.handoff .checklist .check > span { flex: 1; min-width: 0; }
+.handoff .checklist .check > small { max-width: 42%; white-space: normal; text-align: end; }
+.handoff button { max-width: 100%; white-space: normal; }
+.handoff textarea { white-space: pre-wrap; overflow-wrap: anywhere; }
 .handoff .usage { padding: 10px 0 12px; border-bottom: 1px solid var(--edge); margin-bottom: 12px; }
 .handoff .quota { grid-template-columns: 90px 1fr auto; }
 .handoff .checklist { margin: 4px 0 10px; max-height: 150px; }

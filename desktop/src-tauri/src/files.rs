@@ -1,6 +1,6 @@
 //! Project files are an explicit capability, independent of the Git context preview.
 use crate::{
-    domain::{Change, Failure, Result, Snapshot},
+    domain::{Change, Failure, FolderLink, Result, Snapshot},
     permissions::{Grant, Prompts},
     providers::digest,
     repository::identity,
@@ -10,12 +10,11 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
-use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tauri::State;
 
@@ -33,17 +32,18 @@ pub(crate) struct PendingFolder(std::sync::Mutex<Option<PickedFolder>>);
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct PickedFolder {
     token: String,
-    path: String,
+    paths: Vec<String>,
     #[serde(skip)]
-    fingerprint: String,
+    roots: Vec<FolderLink>,
 }
 
 impl PendingFolder {
-    fn stage(&self, db: &Store, path: &Path) -> Result<PickedFolder> {
+    fn stage(&self, db: &Store, paths: &[PathBuf]) -> Result<PickedFolder> {
+        let roots = db.validate_roots(paths)?;
         let picked = PickedFolder {
             token: uuid::Uuid::new_v4().to_string(),
-            path: path.to_str().ok_or(ACCESS)?.to_owned(),
-            fingerprint: db.validate_root(path)?,
+            paths: roots.iter().map(|root| root.path.clone()).collect(),
+            roots,
         };
         *self.0.lock().map_err(|_| ACCESS)? = Some(picked.clone());
         Ok(picked)
@@ -58,16 +58,16 @@ impl PendingFolder {
     ) -> Result<Snapshot> {
         let mut pending = self.0.lock().map_err(|_| ACCESS)?;
         let picked = pending.as_ref().filter(|p| p.token == token).ok_or(MOVED)?;
-        let fingerprint = db.validate_root(Path::new(&picked.path))?;
-        if fingerprint != picked.fingerprint {
-            return Err(MOVED);
+        for link in &picked.roots {
+            if db.validate_root(Path::new(&link.path))? != link.fingerprint {
+                return Err(MOVED);
+            }
         }
         let next = db.apply(
             revision,
             Change::CreateLinkedProject {
                 name,
-                root: picked.path.clone(),
-                fingerprint,
+                roots: picked.roots.clone(),
             },
         )?;
         *pending = None;
@@ -80,19 +80,32 @@ pub(crate) async fn pick_project_folder(
     state: State<'_, Store>,
     pending: State<'_, std::sync::Arc<PendingFolder>>,
 ) -> Result<Option<PickedFolder>> {
-    let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title(crate::language::label(
-            "Choose a working folder for the new project",
-            "Выберите рабочую папку нового проекта",
-            "为新项目选择工作文件夹",
-        ))
-        .pick_folder()
-        .await
-    else {
+    let Some(paths) = choose_roots(false).await else {
         return Ok(None);
     };
     let picked = pending.inner().clone();
-    crate::worker(state, move |db| picked.stage(&db, choice.path()).map(Some)).await
+    crate::worker(state, move |db| picked.stage(&db, &paths).map(Some)).await
+}
+
+async fn choose_roots(append: bool) -> Option<Vec<PathBuf>> {
+    let title = if append {
+        crate::language::label(
+            "Add folders with this project's agent permissions",
+            "Добавить папки с текущими правами агента проекта",
+            "使用此项目的代理权限添加文件夹",
+        )
+    } else {
+        crate::language::label(
+            "Choose one or more folders with default agent permissions",
+            "Выберите одну или несколько папок с общими правами агента",
+            "使用默认代理权限选择一个或多个文件夹",
+        )
+    };
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .pick_folders()
+        .await
+        .map(|items| items.iter().map(|item| item.path().to_owned()).collect())
 }
 
 #[tauri::command]
@@ -100,23 +113,26 @@ pub async fn link_files(
     state: State<'_, Store>,
     project: String,
     revision: i64,
+    append: Option<bool>,
 ) -> Result<Option<Snapshot>> {
-    let Some(choice) = rfd::AsyncFileDialog::new()
-        .set_title(crate::language::label(
-            "Connect a working folder using the default agent permissions",
-            "Подключить папку с общими правами агента",
-            "使用默认代理权限连接文件夹",
-        ))
-        .pick_folder()
-        .await
-    else {
+    let append = append.unwrap_or(false);
+    let Some(paths) = choose_roots(append).await else {
         return Ok(None);
     };
-    let root = choice.path().to_path_buf();
     crate::worker(state, move |db| {
-        db.link_files(project, revision, &root).map(Some)
+        db.link_files(project, revision, &paths, append).map(Some)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn detach_folder(
+    state: State<'_, Store>,
+    project: String,
+    revision: i64,
+    slot: usize,
+) -> Result<Snapshot> {
+    crate::worker(state, move |db| db.detach_folder(project, revision, slot)).await
 }
 
 impl Store {
@@ -144,59 +160,127 @@ impl Store {
         identity(root)
     }
 
-    fn link_files(&self, project: String, revision: i64, root: &Path) -> Result<Snapshot> {
-        let fingerprint = self.validate_root(root)?;
+    fn validate_roots(&self, paths: &[PathBuf]) -> Result<Vec<FolderLink>> {
+        let mut roots = Vec::new();
+        for path in paths {
+            let fingerprint = self.validate_root(path)?;
+            if !roots
+                .iter()
+                .any(|r: &FolderLink| r.fingerprint == fingerprint)
+            {
+                roots.push(FolderLink {
+                    path: path.to_str().ok_or(ACCESS)?.to_owned(),
+                    fingerprint,
+                });
+            }
+        }
+        if roots.is_empty() {
+            return Err(ACCESS);
+        }
+        Ok(roots)
+    }
+
+    fn link_files(
+        &self,
+        project: String,
+        revision: i64,
+        paths: &[PathBuf],
+        append: bool,
+    ) -> Result<Snapshot> {
+        let selected = self.validate_roots(paths)?;
         let _idle = self.activity(true)?;
+        let mut roots = if append {
+            crate::storage::linked_roots(&self.open()?, &project)?
+        } else {
+            Vec::new()
+        };
+        let count = roots.len();
+        for link in selected {
+            if !roots.iter().any(|r| r.fingerprint == link.fingerprint) {
+                roots.push(link);
+            }
+        }
+        if roots.len() == count {
+            return self.workspace();
+        }
         self.apply(
             revision,
             Change::LinkFiles {
                 project,
-                root: root.to_str().ok_or(ACCESS)?.to_owned(),
-                fingerprint,
+                roots,
+                keep_rules: append,
+            },
+        )
+    }
+
+    fn detach_folder(&self, project: String, revision: i64, slot: usize) -> Result<Snapshot> {
+        let _idle = self.activity(true)?;
+        let mut roots = crate::storage::linked_roots(&self.open()?, &project)?;
+        if roots.len() < 2 || !(1..=roots.len()).contains(&slot) {
+            return Err(MOVED);
+        }
+        roots.remove(slot - 1);
+        self.apply(
+            revision,
+            Change::LinkFiles {
+                project,
+                roots,
+                keep_rules: true,
             },
         )
     }
 
     pub(crate) fn file_area(&self, project: &str) -> Result<Option<FileArea>> {
-        let grant = self
-            .open()?
-            .query_row(
-                "SELECT root,fingerprint FROM project_files WHERE project=?1",
-                [project],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        grant
-            .map(|(root, expected)| {
-                let path = Path::new(&root);
-                if identity(path)? != expected {
-                    return Err(MOVED);
-                }
-                let dir = Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| MOVED)?;
-                if identity(path)? != expected {
-                    return Err(MOVED);
-                }
-                Ok(FileArea {
-                    dir,
-                    root: path.to_owned(),
-                    grant: Grant {
-                        fingerprint: expected,
-                        store: self.clone(),
-                        project: project.to_owned(),
-                        profile: String::new(),
-                        operation: String::new(),
-                        prompts: Default::default(),
-                    },
-                    seen: HashMap::new(),
-                    change: None,
-                })
-            })
-            .transpose()
+        self.file_area_at(project, 1)
     }
+
+    pub(crate) fn file_area_at(&self, project: &str, slot: usize) -> Result<Option<FileArea>> {
+        let mut db = self.open()?;
+        let tx = db.transaction()?;
+        let roots = crate::storage::linked_roots(&tx, project)?;
+        if roots.is_empty() {
+            return Ok(None);
+        }
+        let policy = tx.query_row("SELECT policy FROM projects WHERE id=?1", [project], |r| {
+            r.get(0)
+        })?;
+        let (root, dir) = open_root(&roots, slot)?;
+        Ok(Some(FileArea {
+            dir,
+            policy,
+            root,
+            slot,
+            grant: Grant {
+                roots,
+                store: self.clone(),
+                project: project.to_owned(),
+                profile: String::new(),
+                operation: String::new(),
+                prompts: Default::default(),
+            },
+            seen: HashMap::new(),
+            change: None,
+        }))
+    }
+}
+
+fn open_root(roots: &[FolderLink], slot: usize) -> Result<(PathBuf, Dir)> {
+    let link = roots.get(slot.checked_sub(1).ok_or(MOVED)?).ok_or(MOVED)?;
+    let path = PathBuf::from(&link.path);
+    if identity(&path)? != link.fingerprint {
+        return Err(MOVED);
+    }
+    let dir = Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| MOVED)?;
+    if identity(&path)? != link.fingerprint {
+        return Err(MOVED);
+    }
+    Ok((path, dir))
 }
 
 pub struct FileArea {
     dir: Dir,
+    pub(crate) slot: usize,
+    pub(crate) policy: i64,
     pub(crate) root: std::path::PathBuf,
     pub(crate) grant: Grant,
     seen: HashMap<String, String>,
@@ -206,6 +290,7 @@ pub struct FileArea {
 pub(crate) fn allowed(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
+        && public_name(name)
         && !name.ends_with(['.', ' '])
         && !name.contains(['\\', ':', '/'])
         && !name.chars().any(char::is_control)
@@ -223,7 +308,34 @@ pub(crate) fn allowed(name: &str) -> bool {
         })
 }
 
+fn public_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "auth.json"
+            | "credentials"
+            | "credentials.json"
+            | "login data"
+            | "cookies"
+            | "id_rsa"
+            | "id_ed25519"
+            | "secrets.json"
+            | "token.json"
+            | "tokens.json"
+    ) && ![".pem", ".key", ".pfx", ".p12", ".kdbx"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
 impl FileArea {
+    pub(crate) fn select_root(&mut self, slot: usize) -> Result<()> {
+        if self.slot != slot {
+            (self.root, self.dir) = open_root(&self.grant.roots, slot)?;
+            self.slot = slot;
+        }
+        Ok(())
+    }
+
     pub(crate) fn bind(
         &mut self,
         operation: &str,
@@ -235,9 +347,14 @@ impl FileArea {
         self.grant.prompts = prompts;
     }
 
-    pub(crate) fn file_specs() -> Value {
+    pub(crate) fn file_specs(full: bool) -> Value {
+        let path_hint = if full {
+            "Relative path with / or an absolute local path for external files the user requested. Use . for the project root."
+        } else {
+            "Relative path using / separators. Use . for the project root."
+        };
         let tool = |name: &str, description: &str, write: bool| {
-            let mut props = json!({"path":{"type":"string","description":"Relative path using / separators. Use . for the project root."}});
+            let mut props = json!({"path":{"type":"string","description":path_hint}});
             let mut required = vec!["path"];
             if write {
                 props["content"] =
@@ -248,11 +365,11 @@ impl FileArea {
                 "inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
         };
         json!([
-            tool("project_list","List files and directories in the linked project folder.",false),
-            tool("project_read","Read a UTF-8 project file. Read first before replacing an existing file.",false),
-            tool("project_mkdir","Create a single directory under an existing project directory.",false),
+            tool("project_list","List files and directories at an authorized path.",false),
+            tool("project_read","Read UTF-8 text up to 512 KiB. Read first before replacing an existing file. Not for video or binary files.",false),
+            tool("project_mkdir","Create a single directory under an existing authorized directory.",false),
             tool("project_delete","Delete one previously read text file or an empty directory on explicit request.",false),
-            tool("project_write","Create or replace a UTF-8 file in the project folder. Use only for requested edits. Read existing files first in this turn.",true)
+            tool("project_write","Create or replace a UTF-8 file at an authorized path. Use only for requested edits. Read existing files first in this turn.",true)
         ])
     }
 
@@ -293,6 +410,97 @@ impl FileArea {
         Ok(data)
     }
 
+    // Only the agent dispatcher can request an external path. Workbench and
+    // other webview callers keep using the relative, capability-scoped run().
+    pub(crate) fn external_dir(&self, path: &Path) -> Result<std::path::PathBuf> {
+        use std::path::Component;
+
+        if !path.is_absolute() || !self.full_access()? {
+            return Err(FILE);
+        }
+        let mut current = std::path::PathBuf::new();
+        let data = self
+            .grant
+            .store
+            .file
+            .parent()
+            .ok_or(FILE)?
+            .canonicalize()
+            .map_err(|_| FILE)?;
+        for part in path.components() {
+            match part {
+                #[cfg(windows)]
+                Component::Prefix(prefix)
+                    if matches!(prefix.kind(), std::path::Prefix::Disk(_)) => {}
+                Component::RootDir => (),
+                Component::Normal(name) if name.to_str().is_some_and(allowed) => (),
+                _ => return Err(FILE),
+            }
+            current.push(part.as_os_str());
+            if !matches!(part, Component::Normal(_)) {
+                continue;
+            }
+            let meta = current.symlink_metadata().map_err(|_| FILE)?;
+            if !meta.is_dir() {
+                return Err(FILE);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    return Err(FILE);
+                }
+            }
+        }
+        let canonical = path.canonicalize().map_err(|_| FILE)?;
+        if canonical.starts_with(&data) {
+            return Err(FILE);
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn run_external(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
+        self.change = None;
+        let target = Path::new(path);
+        let open = |path| {
+            Dir::open_ambient_dir(self.external_dir(path)?, ambient_authority()).map_err(|_| FILE)
+        };
+        if tool == "project_list" {
+            return Self::list(open(target)?);
+        }
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| allowed(n))
+            .ok_or(FILE)?;
+        let dir = open(target.parent().ok_or(FILE)?)?;
+        self.operate(dir, name.to_owned(), tool, path, args)
+    }
+
+    fn list(dir: Dir) -> Result<String> {
+        let mut names = vec![];
+        for entry in dir.entries().map_err(|_| FILE)?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if !allowed(&name) || !(kind.is_dir() || kind.is_file()) {
+                continue;
+            }
+            names.push(if kind.is_dir() {
+                format!("{name}/")
+            } else {
+                name
+            });
+            if names.len() == 300 {
+                names.push("… (limit 300)".into());
+                break;
+            }
+        }
+        names.sort();
+        Ok(json!(names).to_string())
+    }
+
     pub(crate) fn run(&mut self, tool: &str, path: &str, args: &Value) -> Result<String> {
         self.change = None;
         if tool == "project_list" {
@@ -305,33 +513,25 @@ impl FileArea {
                 }
                 parent.open_dir(name).map_err(|_| FILE)?
             };
-            let mut names = vec![];
-            for entry in dir.entries().map_err(|_| FILE)?.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                if !allowed(&name) || !(kind.is_dir() || kind.is_file()) {
-                    continue;
-                }
-                names.push(if kind.is_dir() {
-                    format!("{name}/")
-                } else {
-                    name
-                });
-                if names.len() == 300 {
-                    names.push("… (limit 300)".into());
-                    break;
-                }
-            }
-            names.sort();
-            return Ok(json!(names).to_string());
+            return Self::list(dir);
         }
         let (dir, name) = self.location(path)?;
+        self.operate(dir, name, tool, path, args)
+    }
+
+    fn operate(
+        &mut self,
+        dir: Dir,
+        name: String,
+        tool: &str,
+        path: &str,
+        args: &Value,
+    ) -> Result<String> {
+        let key = format!("{}:{path}", self.slot);
         match tool {
             "project_read" => {
                 let data = Self::read(&dir, &name)?;
-                self.seen.insert(path.to_owned(), digest(&data));
+                self.seen.insert(key, digest(&data));
                 Ok(data)
             }
             "project_mkdir" => {
@@ -344,11 +544,11 @@ impl FileArea {
                     dir.remove_dir(&name).map_err(|_| FILE)?;
                 } else if info.is_file() {
                     let before = Self::read(&dir, &name)?;
-                    if self.seen.get(path) != Some(&digest(&before)) {
+                    if self.seen.get(&key) != Some(&digest(&before)) {
                         return Err(CHANGED);
                     }
                     dir.remove_file(&name).map_err(|_| FILE)?;
-                    self.seen.remove(path);
+                    self.seen.remove(&key);
                     self.change = crate::changes::Change::capture(&before, "");
                 } else {
                     return Err(CHANGED);
@@ -376,13 +576,13 @@ impl FileArea {
                     drop(file);
                     if let Some(permissions) = exists {
                         before = Self::read(&dir, &name)?;
-                        if self.seen.get(path) != Some(&digest(&before)) {
+                        if self.seen.get(&key) != Some(&digest(&before)) {
                             return Err(CHANGED);
                         }
                         dir.set_permissions(&tmp, permissions).map_err(|_| FILE)?;
                         dir.rename(&tmp, &dir, &name).map_err(|_| FILE)?;
                     } else {
-                        if self.seen.contains_key(path) {
+                        if self.seen.contains_key(&key) {
                             return Err(CHANGED);
                         }
                         dir.hard_link(&tmp, &dir, &name).map_err(|_| FILE)?;
@@ -391,7 +591,7 @@ impl FileArea {
                 })();
                 let _ = dir.remove_file(&tmp);
                 result?;
-                self.seen.insert(path.to_owned(), digest(content));
+                self.seen.insert(key, digest(content));
                 self.change = crate::changes::Change::capture(&before, content);
                 Ok(format!("Saved {path} ({} bytes)", content.len()))
             }
@@ -416,7 +616,8 @@ mod tests {
             source: data.join("unused"),
         };
         let id = db.workspace().unwrap().projects[0].id.clone();
-        db.link_files(id.clone(), 0, &project).unwrap();
+        db.link_files(id.clone(), 0, std::slice::from_ref(&project), false)
+            .unwrap();
         (dir, db, project, id)
     }
 
@@ -427,7 +628,15 @@ mod tests {
         let folder = root.join("new");
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("keep.txt"), "original").unwrap();
-        let picked = pending.stage(&db, &folder).unwrap();
+        let other = root.join("docs");
+        std::fs::create_dir(&other).unwrap();
+        let picked = pending
+            .stage(&db, &[folder.clone(), other.clone(), folder.clone()])
+            .unwrap();
+        assert_eq!(
+            picked.paths,
+            [folder.to_str().unwrap(), other.to_str().unwrap()]
+        );
         assert!(pending
             .create(&db, 1, "New".into(), "not-selected".into())
             .is_err());
@@ -443,6 +652,8 @@ mod tests {
             .is_err());
         let p = created.projects.iter().find(|p| p.id != existing).unwrap();
         assert_eq!(p.files.as_deref(), folder.to_str());
+        assert_eq!(p.roots, picked.paths);
+        assert_eq!(db.file_area_at(&p.id, 2).unwrap().unwrap().root, other);
         assert!(created.chats.iter().any(|c| c.project == p.id));
         assert!(db.file_area(&p.id).unwrap().is_some());
         let deleted = db
@@ -455,6 +666,60 @@ mod tests {
             "original"
         );
         assert!(serde_json::from_value::<Change>(json!({"type":"createLinkedProject","name":"Unauthorised","root":"arbitrary","fingerprint":"x"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn linked_folders_keep_independent_reads_and_checked_slots() {
+        let (dir, db, root, id) = fixture();
+        let other = dir.path().join("assets");
+        std::fs::create_dir(&other).unwrap();
+        for folder in [&root, &other] {
+            std::fs::write(folder.join("shared.txt"), "same").unwrap();
+        }
+        let current = crate::permissions::effective(&db.open().unwrap(), &id).unwrap();
+        db.change_rules(1, Some(&id), Some(&current)).unwrap();
+        let linked = db
+            .link_files(id.clone(), 2, &[root.clone(), other.clone()], true)
+            .unwrap();
+        let project = &linked.projects[0];
+        assert_eq!(
+            project.roots,
+            [root.to_str().unwrap(), other.to_str().unwrap()]
+        );
+        let mut files = db.file_area(&id).unwrap().unwrap();
+        files.bind("op", "codex", Default::default());
+        let schema = files.specs().unwrap();
+        let folder = &schema[0]["inputSchema"]["properties"]["folder"];
+        assert_eq!(folder["maximum"], 2);
+        assert!(folder["description"].as_str().unwrap().contains("assets"));
+        let stream = tauri::ipc::Channel::new(|_| Ok(()));
+        let read = json!({"tool":"project_read","arguments":{"path":"shared.txt"}});
+        let read_other =
+            json!({"tool":"project_read","arguments":{"folder":2,"path":"shared.txt"}});
+        let write = json!({"tool":"project_write","arguments":{"folder":2,"path":"shared.txt","content":"new"}});
+        assert_eq!(files.call(&read, &stream).await.0["success"], true);
+        assert_eq!(files.call(&write, &stream).await.0["success"], false);
+        for slot in [json!(0), json!(3), json!(-1), json!("2"), Value::Null] {
+            let bad =
+                json!({"tool":"project_read","arguments":{"folder":slot,"path":"shared.txt"}});
+            assert_eq!(files.call(&bad, &stream).await.0["success"], false);
+        }
+        assert_eq!(files.call(&read_other, &stream).await.0["success"], true);
+        assert_eq!(files.call(&write, &stream).await.0["success"], true);
+        assert_eq!(
+            files.call(&read, &stream).await.0["contentItems"][0]["text"],
+            "same"
+        );
+        assert_eq!(
+            std::fs::read_to_string(other.join("shared.txt")).unwrap(),
+            "new"
+        );
+        assert_eq!(files.call(&json!({"tool":"project_read","arguments":{"folder":2,"path":"../project/shared.txt"}}),&stream).await.0["success"],false);
+        let detached = db.detach_folder(id.clone(), linked.revision, 1).unwrap();
+        assert_eq!(detached.projects[0].files.as_deref(), other.to_str());
+        assert_eq!(detached.projects[0].roots.len(), 1);
+        assert!(files.specs().is_err());
+        assert!(db.detach_folder(id, detached.revision, 1).is_err());
     }
 
     #[test]

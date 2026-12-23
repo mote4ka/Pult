@@ -353,7 +353,8 @@ async fn serve(mut start: Start) -> Result<()> {
     if ticket.cancelled()? {
         return Err(STOP);
     }
-    let turn = super::run_project(&db, &runtime, start.request, stream);
+    let session = db.submitted_cursor(&db.open()?, &start.request)?;
+    let turn = super::run_project(&db, &runtime, start.request, session, stream);
     tokio::pin!(turn);
     let mut replies = tokio::task::JoinSet::new();
     loop {

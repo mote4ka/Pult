@@ -19,6 +19,7 @@ type Addition = { after: number, text: string, attachments?: FilePreview[], pend
 export type Running = {
   background?: boolean
   queued?: boolean
+  model?: string | null
   permission?: Prompt | null
   started: number, preview?: string, accepted?: boolean, attachments?: FilePreview[], steps: Step[], tokens?: number,
   operation: string, text: string, answer: string, rows: Turn[], profile: string, identity: string,
@@ -206,7 +207,7 @@ export async function followAgent(task: { operation: string, chat: string, profi
       if (event.kind === 'identity') {
         if (bound || useStreams.getState().jobs[id]) return
         bound = true
-        const job: Running = { operation, profile, identity:event.value, text:last.text,
+        const job: Running = { operation, profile, identity:event.value, text:last.text, model:last.model,
           attachments:last.attachments, background:true, rows: rows.slice(0,-1), answer:'', steps:[], started:task.started }
         useStreams.setState(s => ({ jobs:{ ...s.jobs,[id]:job } }))
         return
@@ -246,7 +247,8 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   const operation = crypto.randomUUID()
   const attachments = previews(request.attachments)
   useStreams.setState(s => ({
-    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, background, queued: background, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
+    jobs: { ...s.jobs, [id]: { operation, rows, text, attachments, profile, model: request.generation.model,
+      background, queued: background, identity: request.identity, started: Date.now(), steps: [], answer: '' } },
     status: { ...s.status, [id]: 'running' },
     errors: { ...s.errors, [id]: '' },
   }))

@@ -147,7 +147,8 @@ async fn browse<T>(
     if cursor.as_ref().is_some_and(|s| s.len() > 4096) {
         return Err(UNAVAILABLE);
     }
-    let config = Config::local_history(state.file.parent().ok_or(UNAVAILABLE)?)?;
+    let config = Config::local_history(state.file.parent().ok_or(UNAVAILABLE)?)?
+        .with_proxy(crate::proxy::route(&state.open()?, "codex")?);
     tokio::time::timeout(Duration::from_secs(25), async {
         let mut pipe = initialize(&config, &[]).await?;
         let result = read(&mut pipe, cursor).await;
