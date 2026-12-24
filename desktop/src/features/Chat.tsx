@@ -20,7 +20,7 @@ import type { Routing } from '../state/routing'
 import { MessageQueue } from './MessageQueue'
 import { Consultations } from './Consultations'
 import { useConsultations } from '../state/consultations'
-import { Subagents, SubagentToggle } from './Subagents'
+import { Subagents, SubagentToggle, useDelegation } from './Subagents'
 import { AfterTasks } from './AfterTasks'
 import { sameRecipient, type Dependency } from '../state/messageQueue'
 import { Handoff } from './Handoff'
@@ -52,7 +52,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
-  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy, secondary ? 'side' : 'view')
+  const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
   const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
   const detached = service && !job
   const active = !!job || !!service
@@ -82,8 +82,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const consultScope = JSON.stringify([data?.draftScope,project.id,key])
   const consultations = useConsultations(s => s.jobs.filter(j => j.scope === consultScope).length)
   useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
-  const [delegate, setDelegate] = useState('')
-  const subagents = delegate === key
+  const { selected: subagents, toggle: toggleSubagents } = useDelegation(consultScope)
   const speed = useChatSpeed(key, selection.model)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
@@ -218,7 +217,6 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   function enqueue(after: Dependency[] = []) {
     if (!canQueue || useStreams.getState().jobs[chat.id]?.operation !== job?.operation
         || routing.drafts.get(key) !== draft || !queues.add(route, job?.operation ?? null, text, files, after, subagents)) return
-    setDelegate('')
     updateDraft({ text: '', files: [], issue: undefined })
     input.current?.focus()
   }
@@ -243,7 +241,6 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     if (!selection.model || useStreams.getState().jobs[chat.id]) return
     const delivered = routing.book.take(key)
     setUnsent(undefined)
-    setDelegate('')
     setError('')
     setBundle(noBundle)
     void transmit({
@@ -382,7 +379,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           </div>}
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
-        {subagents && <small className="subagent-tip">{tr('Subagents for the next task share this account and use extra quota. Follow-ups stay with the current agent.')}</small>}
+        {subagents && <small className="subagent-tip">{tr('Subagents are on for this chat and use extra quota from this account.')}</small>}
         <textarea ref={input} data-file-paste={composerId}
           onPaste={e => {
             if (!e.clipboardData.files?.length) return
@@ -413,7 +410,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
-          <SubagentToggle selected={subagents} toggle={() => setDelegate(subagents ? '' : key)} />
+          <SubagentToggle selected={subagents} toggle={toggleSubagents} disabled={!attachEnabled} />
           {attachEnabled && <button className="icon consult-open" type="button" aria-label={tr('Independent subagents')}
             title={tr('Independent subagents')} onClick={() => showPanel(consultScope)}>
             <UsersRound />{consultations > 0 && <span>{consultations}</span>}</button>}

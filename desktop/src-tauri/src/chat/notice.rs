@@ -18,7 +18,7 @@ pub(super) fn finished(ok: bool) {
     let _ = toast(text);
     #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("/usr/bin/notify-send")
-        .args(["Pult", text])
+        .args(["--hint=boolean:suppress-sound:true", "Pult", text])
         .status();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/osascript")
@@ -37,7 +37,7 @@ fn toast(text: &str) -> windows::core::Result<()> {
         UI::Notifications::{ToastNotification, ToastNotificationManager},
     };
     let xml = XmlDocument::new()?;
-    xml.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text>Pult</text><text>{text}</text></binding></visual></toast>"#)))?;
+    xml.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text>Pult</text><text>{text}</text></binding></visual><audio silent="true"/></toast>"#)))?;
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("app.pult.desktop"))?;
     notifier.Show(&ToastNotification::CreateToastNotification(&xml)?)

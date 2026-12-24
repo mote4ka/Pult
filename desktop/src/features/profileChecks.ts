@@ -37,6 +37,10 @@ export class ProfileChecks {
     this.pump()
   }
 
+  poll(id: string) {
+    if (!this.queued.has(id) && !this.active.has(id)) this.refresh(id)
+  }
+
   refresh(id?: string) {
     for (const key of id ? [id] : this.tickets.keys()) {
       if (!this.tickets.has(key)) continue

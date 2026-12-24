@@ -500,6 +500,7 @@ impl Grant {
             host: false,
             once: vec![],
         };
+        crate::chat::telegram::signal(&self.store, &self.project, "permission", &prompt.id);
         match self
             .prompts
             .ask(&self.operation, &self.project, prompt, stream)
@@ -545,6 +546,7 @@ impl Grant {
             host: right.host(),
             once: asked.collect(),
         };
+        crate::chat::telegram::signal(&self.store, &self.project, "permission", &prompt.id);
         let answer = self
             .prompts
             .ask(&self.operation, &self.project, prompt, stream)

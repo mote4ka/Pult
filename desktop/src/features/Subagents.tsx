@@ -1,12 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CircleAlert, Network, X } from 'lucide-react'
 import type { ToolAction } from '../ipc/workspace'
 import { tr } from '../i18n'
 import './subagents.css'
 
-export function SubagentToggle({ selected, toggle }: { selected: boolean, toggle: () => void }) {
-  return <button type="button" className="icon subagent-toggle" aria-pressed={selected}
-    aria-label={tr('Codex subagents')} title={tr('Use Codex subagents on the next request')} onClick={toggle}>
+// Keep the choice local to the same workspace, chat and signed-in recipient.
+export function useDelegation(scope: string) {
+  const key = 'pult.subagents:' + scope
+  const [change, setChange] = useState<{ key: string, value: boolean }>()
+  const selected = useMemo(() => {
+    if (change?.key === key) return change.value
+    try { return localStorage.getItem(key) === 'on' } catch { return false }
+  }, [key, change])
+  function toggle() {
+    setChange({ key, value: !selected })
+    try {
+      if (selected) localStorage.removeItem(key)
+      else localStorage.setItem(key, 'on')
+    } catch { /* The toggle still works in this view. */ }
+  }
+  return { selected, toggle }
+}
+
+export function SubagentToggle({ selected, toggle, disabled }: { selected: boolean, toggle: () => void, disabled: boolean }) {
+  return <button type="button" className="icon subagent-toggle" aria-pressed={selected} disabled={disabled}
+    aria-label={tr('Codex subagents')} title={selected ? tr('Disable subagents in this chat') : tr('Enable subagents in this chat')} onClick={toggle}>
     <Network />
   </button>
 }

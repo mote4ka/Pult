@@ -51,10 +51,9 @@ async fn workspace(state: State<'_, Store>) -> Result<Snapshot> {
 #[tauri::command]
 async fn usage_report(
     state: State<'_, Store>,
-    start: i64,
-    end: i64,
+    midnights: Vec<i64>,
 ) -> Result<Vec<analytics::UsageRow>> {
-    worker(state, move |db| db.usage_report(start, end)).await
+    worker(state, move |db| db.usage_report(&midnights)).await
 }
 
 #[tauri::command]
@@ -165,6 +164,16 @@ fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> taur
 }
 
 pub fn run() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-telegram")) {
+        chat::telegram::main();
+        return;
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-play-completion"))
+    {
+        chat::sound::play_worker_sound();
+        return;
+    }
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-update-watch")) {
         updates::watch::run();
@@ -197,10 +206,12 @@ pub fn run() {
                 Ok(app.path().local_data_dir()?.join("Pult"))
             })?;
             fs::create_dir_all(&dir)?;
-            app.manage(Store {
+            let store = Store {
                 file: dir.join("desktop.sqlite"),
                 source: legacy.join("chat.sqlite"),
-            });
+            };
+            chat::telegram::startup(store.clone());
+            app.manage(store);
             #[cfg(any(windows, target_os = "macos"))]
             let available = tray::install(app).is_ok();
             #[cfg(not(any(windows, target_os = "macos")))]
@@ -246,6 +257,9 @@ pub fn run() {
             changes::preview_change,
             providers::local::list_codex_threads,
             providers::local::read_codex_thread,
+            chat::telegram::telegram,
+            chat::sound::completion_sound,
+            chat::sound::preview_completion_sound,
             chat::send_codex_thread,
             chat::steer::steer_turn,
             inspect_profile,

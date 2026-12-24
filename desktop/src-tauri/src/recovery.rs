@@ -312,6 +312,7 @@ impl Store {
         if snapshot.projects.is_empty() || snapshot.profiles.is_empty() {
             return Err(INVALID);
         }
+        crate::chat::telegram::before_restore(self)?;
         tx.commit()?;
         Ok(())
     }

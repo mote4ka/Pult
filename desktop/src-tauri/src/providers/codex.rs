@@ -110,6 +110,37 @@ fn same_dir(actual: &Value, expected: &Path) -> bool {
     })
 }
 
+fn quota_windows(snapshot: &Value) -> Vec<Window> {
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|&key| {
+            let w = &snapshot[key];
+            let duration = w["windowDurationMins"].as_i64().filter(|m| *m > 0);
+            let label = match duration {
+                Some(10080) => "Неделя".into(),
+                Some(m) if m % 60 == 0 => format!("{} ч", m / 60),
+                Some(m) => format!("{m} мин"),
+                None => if key == "primary" {
+                    "Основной"
+                } else {
+                    "Второй"
+                }
+                .into(),
+            };
+            Window::new(label, &w["usedPercent"], w["resetsAt"].as_i64(), duration)
+        })
+        .collect()
+}
+
+fn live_quota(params: &Value) -> Option<Event> {
+    let snapshot = &params["rateLimits"];
+    if snapshot["limitId"].as_str().is_some_and(|id| id != "codex") {
+        return None;
+    }
+    let windows = quota_windows(snapshot);
+    (!windows.is_empty()).then(|| Event::Quota { at: now(), windows })
+}
+
 pub(super) fn account(auth: &Value, usage: &Value) -> Account {
     let user = &auth["account"];
     let tier = user["planType"].as_str().unwrap_or_default();
@@ -138,25 +169,7 @@ pub(super) fn account(auth: &Value, usage: &Value) -> Account {
         .get("codex")
         .filter(|v| v.is_object())
         .unwrap_or(&usage["rateLimits"]);
-    let windows = ["primary", "secondary"]
-        .iter()
-        .filter_map(|&key| {
-            let w = &snapshot[key];
-            let duration = w["windowDurationMins"].as_i64().filter(|m| *m > 0);
-            let label = match duration {
-                Some(10080) => "Неделя".into(),
-                Some(m) if m % 60 == 0 => format!("{} ч", m / 60),
-                Some(m) => format!("{m} мин"),
-                None => if key == "primary" {
-                    "Основной"
-                } else {
-                    "Второй"
-                }
-                .into(),
-            };
-            Window::new(label, &w["usedPercent"], w["resetsAt"].as_i64(), duration)
-        })
-        .collect();
+    let windows = quota_windows(snapshot);
     let mut status = Account {
         identity: digest(
             &json!([
@@ -593,7 +606,11 @@ pub(super) async fn chat(
     if config.subagents {
         let rules = params["developerInstructions"].as_str().unwrap_or_default();
         params["developerInstructions"] = json!(format!(
-            "{rules} Only the parent can call Pult project tools. Share only necessary material with subagents. Never send secrets. Wait for the results and summarize them."
+            "{rules} Only the parent can call Pult project tools. Share only necessary material with subagents. Never send secrets. \
+             On multi-step requests, reassess delegation as new evidence, changes and test results become available. \
+             Give a suitable idle agent a focused followup_task with the new context. Use spawn_agent for a distinct independent task when capacity permits. \
+             Keep working on independent steps while agents run. Collect relevant results before dependent decisions and summarize the findings. \
+             Avoid duplicate work, idle loops and unnecessary calls."
         ));
     }
     params["model"] = json!(generation.model);
@@ -632,7 +649,7 @@ pub(super) async fn chat(
     // the user input, including on resume, without changing model or effort.
     let delegated;
     let prompt = if config.subagents {
-        delegated = format!("{prompt}\n\n[Pult · user selection for this request only] Use Codex subagents for independent analysis or review. Reply in the language of my message.");
+        delegated = format!("{prompt}\n\n[Pult · user selection for this request only] Use Codex subagents throughout this request for independent work. Revisit delegation at later stages, including review of the actual changes and test results when useful. Reply in the language of my message.");
         &delegated
     } else {
         prompt
@@ -691,6 +708,14 @@ pub(super) async fn chat(
             }
             msg = pipe.incoming() => msg?,
         };
+        // Account updates belong to this pipe, not to an individual turn.
+        // They must not extend the idle deadline or enter chat history.
+        if msg["method"] == "account/rateLimits/updated" && msg.get("id").is_none() {
+            if let Some(quota) = live_quota(&msg["params"]) {
+                emit(progress, quota)?;
+            }
+            continue;
+        }
         let activity = turn_activity(&msg, thread, &turn);
         if pipe
             .reject_unsupported(
@@ -863,6 +888,22 @@ fn active_turn_survives_ten_minutes_but_unrelated_traffic_does_not_extend_it() {
     let noise = json!({"method":"account/rateLimits/updated","params":{"threadId":"a"}});
     assert!(!turn_activity(&noise, "a", &turn));
     assert_eq!(deadline, start + Duration::from_secs(38 * 60));
+}
+
+#[test]
+fn live_quota_reports_only_valid_codex_windows() {
+    let mut params = json!({"rateLimits":{"limitId":"codex",
+        "primary":{"usedPercent":38,"windowDurationMins":300},
+        "secondary":{"usedPercent":900}}});
+    let Some(Event::Quota { windows, .. }) = live_quota(&params) else {
+        panic!()
+    };
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].left, 62.);
+    assert_eq!(windows[0].label, "5 ч");
+    params["rateLimits"]["limitId"] = json!("other");
+    assert!(live_quota(&params).is_none());
+    assert!(live_quota(&Value::Null).is_none());
 }
 
 #[test]

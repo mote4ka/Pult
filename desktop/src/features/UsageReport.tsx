@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { locale, tr } from '../i18n'
 import type { Snapshot } from '../ipc/workspace'
-import { aggregate, period, type Group, type Totals, type UsageRow } from './report'
+import { ChartNoAxesCombined } from 'lucide-react'
+import { aggregate, midnights, period, type Group, type Totals, type DailyRow } from './report'
+import { TokenHeatmap } from './TokenHeatmap'
 import './analytics.css'
 
 const periods = [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']] as const
@@ -25,23 +27,41 @@ function metrics(row: Totals) {
   ]
 }
 
-function Report({ data, now }: { data: Snapshot, now: Date }) {
+function useUsage(start: number, end: number, revision: number) {
+  const [attempt, retry] = useState(0)
+  const [report, setReport] = useState<{ key: string, rows?: DailyRow[] }>()
+  const key = [start, end, revision, attempt].join(':')
+  useEffect(() => {
+    if (end <= start) return
+    let current = true
+    invoke<DailyRow[]>('usage_report', { midnights: midnights(start, end) }).then(rows => {
+      if (current) setReport({ key, rows: Array.isArray(rows) ? rows : [] })
+    }).catch(() => { if (current) setReport({ key }) })
+    return () => { current = false }
+  }, [key, start, end])
+  const ready = report?.key === key
+  return {
+    rows: ready ? report.rows : undefined,
+    pending: !ready ? <small role="status">{tr('Loading statistics…')}</small> :
+      !report.rows && <div role="alert">{tr('Could not load statistics.')} <button onClick={() => retry(n => n + 1)}>{tr('Retry')}</button></div>,
+  }
+}
+
+export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
   const [days, setDays] = useState(7)
   const [project, select] = useState('')
   const [group, by] = useState<Group>('profile')
-  const [rows, setRows] = useState<UsageRow[]>()
-  const [failed, fail] = useState(false)
-  const [attempt, retry] = useState(0)
+  const [picked, pick] = useState<number>()
+  const current = +new Date(now.getFullYear(), now.getMonth(), 1)
+  const month = Math.min(picked ?? current, current)
+  const next = new Date(month)
+  next.setMonth(next.getMonth() + 1)
   const { start, end } = period(now, days)
-  useEffect(() => {
-    let current = true
-    setRows(undefined)
-    fail(false)
-    invoke<UsageRow[]>('usage_report', { start, end }).then(result => {
-      if (current) setRows(result)
-    }).catch(() => { if (current) fail(true) })
-    return () => { current = false }
-  }, [start, end, data.revision, attempt])
+  // Reuse a single query for this month and all three rolling reporting periods.
+  const recent = useUsage(Math.min(current, period(now, 30).start), end, data.revision)
+  const past = useUsage(month, month === current ? month : +next, data.revision)
+  const heat = month === current ? recent : past
+  const rows = useMemo(() => recent.rows?.filter(r => r.day >= start && r.day < end), [recent.rows, start, end])
   const filter = data.projects.some(p => p.id === project) ? project : ''
   const { total, sorted } = useMemo(() => aggregate(rows ?? [], group, filter), [rows, group, filter])
   const names = useMemo(() => {
@@ -52,23 +72,26 @@ function Report({ data, now }: { data: Snapshot, now: Date }) {
   }, [data, group, filter])
   const headers = [tr('Requests'), tr('Tokens'), tr('Response time')]
   return <>
-    <div className="quota-tools">
-      <select aria-label={tr('Group by')} value={group} onChange={e => by(e.target.value as Group)}>
-        {Object.entries(groups).map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
-      </select>
-      <select aria-label={tr('Filter by project')} value={filter} onChange={e => select(e.target.value)}>
-        <option value="">{tr('All projects')}</option>
-        {data.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-      <div role="group" aria-label={tr('Reporting period')}>
-        {periods.map(([n, label]) => <button key={n} className="plain" aria-pressed={n === days}
-          onClick={() => setDays(n)}>{tr(label)}</button>)}
+    <TokenHeatmap month={month} current={current} today={period(now, 1).start} pick={pick}
+      pending={heat.pending} rows={heat.rows} profiles={data.profiles} />
+    <section className="quota-settings usage-report" aria-label={tr('Usage statistics')}>
+      <header className="analytics-heading"><ChartNoAxesCombined /><h2>{tr('Usage statistics')}</h2>
+        <small>{tr('Accounts, projects and chats')}</small></header>
+      <div className="quota-tools">
+        <select aria-label={tr('Group by')} value={group} onChange={e => by(e.target.value as Group)}>
+          {Object.entries(groups).map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
+        </select>
+        <select aria-label={tr('Filter by project')} value={filter} onChange={e => select(e.target.value)}>
+          <option value="">{tr('All projects')}</option>
+          {data.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <div role="group" aria-label={tr('Reporting period')}>
+          {periods.map(([n, label]) => <button key={n} className="plain" aria-pressed={n === days}
+            onClick={() => setDays(n)}>{tr(label)}</button>)}
+        </div>
       </div>
-    </div>
-    <small>{tr('Project chats in Pult, including stopped and failed requests. Time is summed across replies.')}</small>
-    {failed ? <div role="alert">{tr('Could not load statistics.')} <button onClick={() => retry(n => n + 1)}>{tr('Retry')}</button></div>
-      : !rows ? <small role="status">{tr('Loading statistics…')}</small>
-      : !sorted.length ? <small>{tr('No requests in this period.')}</small> : <>
+      <small>{tr('Project chats in Pult, including stopped and failed requests. Time is summed across replies.')}</small>
+      {recent.pending || (!sorted.length ? <small>{tr('No requests in this period.')}</small> : <>
         <div className="report-totals">{metrics(total).map((value, i) =>
           <div key={i}><small>{headers[i]}</small><strong>{value}</strong></div>)}</div>
         <div className="report-scroll">
@@ -83,14 +106,7 @@ function Report({ data, now }: { data: Snapshot, now: Date }) {
         {(total.measured < total.requests || total.timed < total.requests) && <small>
           {tr('* Partial data. Tokens recorded for {0} of {1} requests, time for {2}. A dash means no data.', total.measured, total.requests, total.timed)}
         </small>}
-      </>}
+      </>)}
+    </section>
   </>
-}
-
-export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
-  const [open, toggle] = useState(false)
-  return <details className="quota-settings usage-report" onToggle={e => toggle(e.currentTarget.open)}>
-    <summary>{tr('Usage statistics')}<small className="quota-caption">{tr('Accounts, projects and chats')}</small></summary>
-    {open && <Report data={data} now={now} />}
-  </details>
 }

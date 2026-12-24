@@ -93,6 +93,7 @@ fn apply(store: &Store, action: Action, now: i64) -> Result<Vec<Schedule>> {
     if matches!(action, Action::List) && !path.exists() {
         return Ok(vec![]);
     }
+    let claiming = matches!(&action, Action::Claim { .. });
     let mut db = Connection::open(path)?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     db.execute_batch(
@@ -202,7 +203,11 @@ fn apply(store: &Store, action: Action, now: i64) -> Result<Vec<Schedule>> {
         "INSERT OR REPLACE INTO plans VALUES(?1,?2)",
         params![row.id, serde_json::to_string(row).map_err(|_| INVALID)?],
     )?;
+    let scheduled = claiming.then(|| (row.input.project.clone(), row.version.clone()));
     tx.commit()?;
+    if let Some((project, key)) = scheduled {
+        crate::chat::telegram::signal(store, &project, "schedule", &key);
+    }
     Ok(rows)
 }
 

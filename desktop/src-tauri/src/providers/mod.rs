@@ -23,6 +23,7 @@ pub enum Event {
     Accepted,
     Permission(Option<crate::permissions::Prompt>),
     Tokens(i64),
+    Quota { at: i64, windows: Vec<Window> },
 }
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ impl Progress {
             | Event::Stage(_)
             | Event::ProxyPing(_)
             | Event::Heartbeat(_)
+            | Event::Quota { .. }
             | Event::Permission(_)
             | Event::Preview(_)
             | Event::Accepted => (),
@@ -115,10 +117,10 @@ fn valid_id(id: &str) -> bool {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
-    label: String,
-    left: f64,
-    reset: Option<i64>,
-    duration_mins: Option<i64>,
+    pub(crate) label: String,
+    pub(crate) left: f64,
+    pub(crate) reset: Option<i64>,
+    pub(crate) duration_mins: Option<i64>,
 }
 impl Window {
     fn new(

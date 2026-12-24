@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest'
 import { estimates, forecast, imminent } from './forecast'
 import { QuotaJournal } from './quotaJournal'
-import { aggregate, period } from './report'
+import { aggregate, midnights, monthUsage, period } from './report'
 import { monthlyTotals, parseFee, readFees } from './subscriptions'
 import type { Status } from './Usage'
 import type { Profile } from '../ipc/workspace'
@@ -75,4 +75,20 @@ it('keeps prices in minor units, separated by currency, excluding expired subscr
   expect(fees.size).toBe(4)
   expect(monthlyTotals(profiles, fees, new Date(2026, 2, 5))).toEqual([['RUB', 20000], ['USD', 3180]])
   expect(readFees('other').size).toBe(0)
+})
+
+it('groups measured tokens by local date and profile and keeps incomplete days distinct', () => {
+  const leap = +new Date(2024, 1, 29)
+  const march = +new Date(2024, 2, 1)
+  const days = midnights(+new Date(2024, 1, 1), march)
+  expect(days).toHaveLength(30)
+  expect(days.at(-2)).toBe(leap)
+  expect(midnights(+new Date(2024, 11, 1), +new Date(2025, 0, 1))).toHaveLength(32)
+  const a = { project:'p', profile:'a', chat:'a', day:leap, requests:1, measured:1, tokens:90, timed:0, elapsed:0 }
+  const rows = [a, { ...a, chat:'b', tokens:10 }, { ...a, profile:'b', measured:0, tokens:0 },
+    { ...a, day:march, tokens:3000 }]
+  const both = monthUsage(rows, days[0]!, march, '')
+  expect(both.peak).toBe(100)
+  expect(both.dates.get(leap)).toMatchObject({ requests:3, measured:2, tokens:100 })
+  expect(monthUsage(rows, days[0]!, march, 'b').total).toMatchObject({ requests:1, measured:0 })
 })

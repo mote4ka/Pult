@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { locale, statusText, tr } from '../i18n'
 import { describe } from '../ipc/workspace'
 import { localDraftKey, type DraftBook } from '../state/drafts'
-import { canSteer, steer, transmit, useStreams } from '../state/streams'
+import { canSteer, steer, transmit, useStreams, useVisibleChat } from '../state/streams'
 import type { Themes } from '../state/themes'
 import { Activity } from './Activity'
 import { DraftIndicator, DraftMark } from './Drafts'
@@ -216,10 +216,7 @@ export function LocalChat({ thread, library, account, refresh, themes, transfer,
   const canSend = !thread.archived && !!text.trim() && (job
     ? canSteer(job, 'codex', account?.identity)
     : status === 'ready' && !!head && account?.ready && selection.allowed)
-  useEffect(() => {
-    useStreams.setState(s => ({ view: { id, rows: [] }, status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined } }))
-    return () => useStreams.setState({ view: undefined })
-  }, [id])
+  useVisibleChat(id)
   useEffect(() => {
     if (account?.identity && !document.querySelector('dialog[open], .popup, .local-search input:focus')) {
       field.current?.focus({ preventScroll: true })

@@ -8,6 +8,10 @@
 }
 .prefs-language span { font-weight: 600; }
 .prefs-language select { width: auto; max-width: 100%; padding: 7px 10px; }
+.completion-sound { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.completion-sound select { flex: 1 1 160px; min-width: 0; margin: 0; padding: 8px 10px; }
+.completion-sound button { flex: none; }
+.completion-sound button:enabled svg { color: var(--mint); }
 dialog.preferences {
   width: min(846px, 100vw - 48px);
   height: min(718px, 100dvh - 48px);

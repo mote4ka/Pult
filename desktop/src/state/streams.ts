@@ -1,3 +1,4 @@
+import { publishQuota, type QuotaUpdate } from './liveQuota'
 import type { Prompt } from './agentPermissions'
 import { useEffect } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
@@ -15,7 +16,7 @@ interface Request {
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-export type Progress = { kind:'checkpointFailed', value:boolean } | { kind:'stage', value:string } | { kind:'proxyPing', value:number | null } | { kind:'heartbeat', value:number } | { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+export type Progress = { kind:'quota', value:QuotaUpdate } | { kind:'checkpointFailed', value:boolean } | { kind:'stage', value:string } | { kind:'proxyPing', value:number | null } | { kind:'heartbeat', value:number } | { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
 type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
 export type Running = {
   stage?: string
@@ -37,36 +38,45 @@ interface Streams {
   completed?: Record<string, { operation: string, success: boolean, turn?: number | null }>
   status: Record<string, Status | undefined>
   errors: Record<string, string>
-  view?: { id: string, rows: Turn[], invalidate?: string } | undefined
-  side?: { id: string, rows: Turn[], invalidate?: string } | undefined
+  views: Record<string, { rows: Turn[], invalidate?: string } | undefined>
 }
-export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {} }))
+export const useStreams = create<Streams>(() => ({ jobs: {}, status: {}, errors: {}, views: {} }))
 const empty: Turn[] = []
 
-// Only the visible conversation and in-flight requests retain a copy of the history.
-export function useConversation(chat: Conversation, files?: string | null, policy?: number, pane: 'view' | 'side' = 'view') {
-  const id = chat.id
-  const job = useStreams(s => s.jobs[id])
-  const error = useStreams(s => s.errors[id])
-  const rows = useStreams(s => s[pane]?.id === id ? s[pane].rows : empty)
-  const invalidate = useStreams(s => s[pane]?.id === id ? s[pane].invalidate : undefined)
+// The same chat can appear in at most one pane. Keep its history only while
+// visible. Background jobs keep their own rows independently of the layout.
+export function useVisibleChat(id: string, files?: string | null, policy?: number) {
   useEffect(() => {
     useStreams.setState(s => ({
-      [pane]: { id, rows: s.jobs[id]?.rows ?? [] },
+      views: { ...s.views, [id]: { rows: s.jobs[id]?.rows ?? [] } },
       status: { ...s.status, [id]: s.jobs[id] ? 'running' : undefined },
     }))
-    return () => useStreams.setState({ [pane]: undefined })
-  }, [id, files, policy, pane])
+    return () => useStreams.setState(s => {
+      const views = { ...s.views }
+      delete views[id]
+      return { views }
+    })
+  }, [id, files, policy])
+}
+
+export function useConversation(chat: Conversation, files?: string | null, policy?: number) {
+  const id = chat.id
+  useVisibleChat(id, files, policy)
+  const job = useStreams(s => s.jobs[id])
+  const error = useStreams(s => s.errors[id])
+  const rows = useStreams(s => s.views[id]?.rows ?? empty)
+  const invalidate = useStreams(s => s.views[id]?.invalidate)
   useEffect(() => {
     if (job || (!invalidate && rows.length === chat.turns)) return
     let cancelled = false
     void history(id).then(result => {
-      if (!cancelled) useStreams.setState({ [pane]: { id, rows: result } })
+      if (!cancelled) useStreams.setState(s => s.views[id] && !s.jobs[id] && s.views[id]?.invalidate === invalidate
+        ? { views: { ...s.views, [id]: { rows: result } } } : s)
     }).catch(e => {
       if (!cancelled) useStreams.setState(s => ({ errors: { ...s.errors, [id]: describe(e) } }))
     })
     return () => { cancelled = true }
-  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate, pane])
+  }, [id, chat.turns, !!job, rows.length, files, policy, invalidate])
   return { job, rows: job?.rows ?? rows, error }
 }
 
@@ -82,7 +92,7 @@ function reveal(id: string, operation: string) {
     const job = state.jobs[id]
     if (job?.operation !== operation) { done?.(); return }
     const effect = document.documentElement.dataset.effect
-    const instant = effect === 'none' || document.hidden || (state.view?.id !== id && state.side?.id !== id)
+    const instant = effect === 'none' || document.hidden || !state.views[id]
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
@@ -184,6 +194,11 @@ export function steer(id: string, job: Running, text: string, files: Upload[], c
 
 function progress(id: string, operation: string, event: Exclude<Progress, { kind:'answer' }>) {
   if (event.kind === 'text') return
+  if (event.kind === 'quota') {
+    const job = useStreams.getState().jobs[id]
+    if (job?.operation === operation) publishQuota(job.profile, job.identity, event.value)
+    return
+  }
   useStreams.setState(state => {
     const job = state.jobs[id]
     if (job?.operation !== operation) return state
@@ -250,9 +265,8 @@ export async function followAgent(task: { operation: string, chat: string, profi
       useStreams.setState(s => s.jobs[id]?.operation !== operation ? s : {
         jobs: { ...s.jobs, [id]:undefined },
         completed: { ...s.completed, [id]:{ operation, success:finished, turn:task.turn } },
-        status: { ...s.status, [id]:s.view?.id === id || s.side?.id === id ? undefined : 'unread' },
-        side: s.side?.id === id ? { id, rows:[], invalidate:operation } : s.side,
-        view: s.view?.id === id ? { id, rows:[], invalidate:operation } : s.view,
+        status: { ...s.status, [id]: s.views[id] ? undefined : 'unread' },
+        views: s.views[id] ? { ...s.views, [id]: { rows: [], invalidate: operation } } : s.views,
       })
     }
     following.delete(operation)
@@ -319,12 +333,11 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
   }
   await buffer.finish(result.length > rows.length ? result.at(-1)?.answer : final)
   useStreams.setState(s => {
-    const visible = s.view?.id === id || s.side?.id === id
+    const visible = !!s.views[id]
     return {
       jobs: { ...s.jobs, [id]: undefined },
       completed: { ...s.completed, [id]: { operation, turn: result.at(-1)?.id, success: !failure && result.length > rows.length && result.at(-1)?.state === 'done' } },
-      side: s.side?.id === id ? { id, rows:result } : s.side,
-      view: s.view?.id === id ? { id, rows: result } : s.view,
+      views: visible ? { ...s.views, [id]: { rows: result } } : s.views,
       errors: { ...s.errors, [id]: (result.length > rows.length ? '' : failure) || s.jobs[id]?.steerError || '' },
       status: { ...s.status, [id]: visible ? undefined : failure ? 'failed' : 'unread' },
     }

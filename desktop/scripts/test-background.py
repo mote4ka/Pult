@@ -71,6 +71,8 @@ def check(binary, fixture, root):
     for key in ("PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
         env[key] = str(root)
     file = root / "desktop.sqlite"
+    # Do not play desktop alerts for synthetic completions on a developer machine.
+    file.with_suffix(".sound").write_text('"off"', encoding="utf-8")
     db = sqlite3.connect(file, timeout=3)
     for sql in sorted((Path(__file__).resolve().parents[1] / "src-tauri" / "migrations").glob("*.sql")):
         db.executescript(sql.read_text(encoding="utf-8"))

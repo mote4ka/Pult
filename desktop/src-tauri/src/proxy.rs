@@ -87,7 +87,20 @@ fn parse(endpoint: &str) -> Result<Url> {
 }
 
 #[cfg(windows)]
-fn protect(profile: &str, endpoint: &str, mut data: Vec<u8>, encrypt: bool) -> Result<Vec<u8>> {
+fn protect(profile: &str, endpoint: &str, data: Vec<u8>, encrypt: bool) -> Result<Vec<u8>> {
+    protect_local(
+        format!("Pult proxy\0{profile}\0{endpoint}").into_bytes(),
+        data,
+        encrypt,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn protect_local(
+    mut binding: Vec<u8>,
+    mut data: Vec<u8>,
+    encrypt: bool,
+) -> Result<Vec<u8>> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -101,7 +114,6 @@ fn protect(profile: &str, endpoint: &str, mut data: Vec<u8>, encrypt: bool) -> R
             pbData: bytes.as_mut_ptr(),
         }
     }
-    let mut binding = format!("Pult proxy\0{profile}\0{endpoint}").into_bytes();
     let mut out = CRYPT_INTEGER_BLOB {
         cbData: 0,
         pbData: null_mut(),

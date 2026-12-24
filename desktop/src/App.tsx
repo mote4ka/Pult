@@ -1,5 +1,7 @@
 import { Schedules } from './features/Schedules'
-import { Columns2, FolderGit2, Globe, X as ClosePeer } from 'lucide-react'
+import { Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
+import { ChatPanes } from './features/ChatPanes'
+import { useChatTabs } from './state/chatTabs'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
@@ -19,7 +21,7 @@ import { useAgents } from './state/agents'
 import { ThemeWelcome } from './features/ThemeWelcome'
 import { ClassicPicker } from './features/ModelPicker'
 import { foreground, needsThemeChoice, useThemes } from './state/themes'
-import { Sidebar, titleOf } from './features/Sidebar'
+import { Sidebar } from './features/Sidebar'
 import { LocalChat, useLocalChats } from './features/LocalChats'
 import mark from '../mark.svg'
 import { Repository } from './features/Repository'
@@ -27,9 +29,8 @@ import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
 import { Setup, useCliInstall, useLogin } from './features/Setup'
 import { UsageReport } from './features/UsageReport'
-import { SubscriptionCalendar } from './features/SubscriptionCalendar'
 import { QuotaForecast, QuotaHistory, Usage, useAccounts } from './features/Usage'
-import { AccountSuggestion, ModelComparison } from './features/AccountTools'
+import { AccountSuggestion, AccountSuggestions, ModelComparison } from './features/AccountTools'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
 import { available, canUse, until, useWorkspace } from './state/workspace'
@@ -107,14 +108,14 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 
 export default function App() {
   useLanguage()
-  return <ContextMenus><Workspace /></ContextMenus>
+  return <ContextMenus><AccountSuggestions><Workspace /></AccountSuggestions></ContextMenus>
 }
 
 function Workspace() {
   const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
+  const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null)
   const [workbench, inspect] = useState(false)
-  const [peerId, pair] = useState<string>()
   const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
@@ -176,7 +177,7 @@ function Workspace() {
       guide((eligible.find(p => accounts[p.id]?.login) ?? eligible[0]!).id)
     } else setSetupId(null)
   }, [welcome, data, project, setupId, accounts, busy, dialog, preferences, draftsOpen, searching, local])
-  const [composer, resetComposer] = useState(0)
+  const [composers, resetComposer] = useState<Record<string, number>>({})
   async function create(id: string, group?: string) {
     const { status } = useStreams.getState()
     const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !status[c.id] && emptyChat(c, book))
@@ -186,7 +187,7 @@ function Workspace() {
       }
     }
     if (await save(blank ? { type: 'reuseChat', id: blank.id, project: id, group } : { type: 'createChat', project: id, group })) {
-      if (blank?.id === chatId) resetComposer(n => n + 1)
+      if (blank) resetComposer(prev => ({ ...prev, [blank.id]: (prev[blank.id] ?? 0) + 1 }))
       showSearch(false)
       setPool(false)
     }
@@ -212,7 +213,7 @@ function Workspace() {
         showSearch(false)
         setPool(e.code === 'Digit2')
         requestAnimationFrame(() => document.querySelector<HTMLElement>(
-          e.code === 'Digit2' ? '.account-actions button' : '.compose > textarea:enabled, .route select:enabled'
+          e.code === 'Digit2' ? '.account-actions button' : '.chat-pane[data-focused=true] .compose > textarea:enabled, .chat-pane[data-focused=true] .route select:enabled, .local-chat .compose textarea:enabled'
         )?.focus())
       }
       if (e.code === 'Comma') { e.preventDefault(); showPreferences('General') }
@@ -227,16 +228,19 @@ function Workspace() {
   })
   const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
   const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, book)) ?? list[0]
-  const peer = list.find(c => c.id === peerId && c.id !== chat?.id)
-  useEffect(() => { if (!peer || local || pool) pair(undefined) }, [peer,local,pool])
+  const tabs = useChatTabs(scope, project?.id ?? '', list.map(c => c.id), chat?.id ?? '', count => {
+    if (count * 365 + 300 > window.innerWidth) collapse(true)
+  })
+  const multiple = tabs.panes.length > 1
   useEffect(() => {
     if (project && chat && (chatId !== chat.id || project.id !== projectId)) {
       useWorkspace.getState().select(project.id, chat.id)
     }
   }, [chatId, chat?.id, projectId, project?.id])
   useEffect(() => {
-    if (review && ((review.chat !== chat?.id && review.chat !== peer?.id) || pool || !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
-  }, [review, chat?.id, peer?.id, pool, data, project])
+    if (review && (!tabs.panes.some(p => p.active === review.chat) || pool || local ||
+      !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
+  }, [review, tabs.panes, pool, local, data, project])
   function chooseRecipient(p?: Profile, recover?: number) {
     clearError()
     setReview(p && chat ? { chat: chat.id, id: p.id, recover } : undefined)
@@ -261,7 +265,7 @@ function Workspace() {
     showPool(false)
     showDrafts(false)
     showPreferences(null)
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.compose textarea:enabled')?.focus())
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-pane[data-focused=true] .compose textarea:enabled, .local-chat .compose textarea:enabled')?.focus())
     return true
   }
   async function prepareLocalTransfer(project: string, profile: string, text: string) {
@@ -293,6 +297,13 @@ function Workspace() {
   }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
+  const showTabs = !local && !pool && !!chat
+  const projectActions = [
+    ...!pool && chat ? [{ text: tr('Task card'), icon: ClipboardList, run: () => open({ kind: 'task', chat }) }] : [],
+    { text: tr('Project note'), icon: FileText, run: () => open({ kind: 'note' }) },
+    { text: tr('Access'), icon: ShieldCheck, run: () => open({ kind: 'access' }) },
+    { text: tr('Refresh list'), icon: RefreshCw, run: () => { void load(); refreshUsage() } },
+  ]
   const importReady = data.sourceAvailable && !data.imported
   return <div onContextMenu={e => {
     if (busy || (e.target as Element).closest('dialog, .popup')) return
@@ -329,20 +340,23 @@ function Workspace() {
           <button onContextMenu={e => projectMenu(e, project)} className="plain location" title={tr("Rename project")} aria-label={tr("Rename project")} onClick={() => open({ kind: 'renameProject' })}>
             <span className="truncate">{project.name}</span><Pencil />
           </button>
-          {!pool && chat && <><ChevronRight /><span onContextMenu={e => chatMenu(e, chat)} className="truncate chat-title">{titleOf(chat)}</span></>}
+          {showTabs && <div ref={setTabHost} className="pane-bars" />}
           <div className="ml-auto flex items-center gap-1">
             <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.roots?.join('\n') || project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
               <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
               {project.roots && project.roots.length > 1 && <small>+{project.roots.length - 1}</small>}
             </button>
             {project.files && <button className="icon" title={tr('Workspace')} aria-label={tr('Workspace')} onClick={() => inspect(true)}><FolderGit2 /></button>}
-            {!pool && chat && list.length > 1 && <button className="icon" aria-label={tr('Split view')} aria-pressed={!!peer} title={tr('Split view')}
-              onClick={() => { if (!peer && window.innerWidth < 1120) collapse(true); pair(peer ? undefined : list.find(c => c.id!==chat.id)?.id) }}><Columns2 /></button>}
+            {!pool && chat && (multiple || (tabs.panes[0]?.tabs.length ?? 0) > 1) &&
+              <button className="icon" aria-label={tr('Split view')} aria-pressed={multiple}
+                title={multiple ? tr('Merge panes') : tr('Split view')} onClick={() => multiple ? tabs.merge() : tabs.split(0)}>
+                <Columns2 />
+              </button>}
             {pool && <button className="plain" onClick={() => setPool(false)}><MessageSquare />{tr("Chat")}</button>}
-            {!pool && chat && <button className="icon" title={tr("Task card")} aria-label={tr("Task card")} onClick={() => open({ kind: 'task', chat })}><ClipboardList /></button>}
-            <button className="icon" title={tr("Project note")} aria-label={tr("Project note")} onClick={() => open({kind:'note'})}><FileText /></button>
-            <button className="icon" aria-label={tr("Access")} title={tr("Access")} onClick={() => open({ kind: 'access' })}><ShieldCheck /></button>
-            <button className="icon" aria-label={tr("Refresh list")} title={tr("Refresh list")} onClick={() => { void load(); refreshUsage() }}><RefreshCw /></button>
+            {projectActions.map(({ text, icon: Icon, run }) =>
+              <button key={text} className="icon project-tool" title={text} aria-label={text} onClick={run}><Icon /></button>)}
+            {showTabs && <button className="icon project-more" title={tr('Project actions')} aria-label={tr('Project actions')}
+              aria-haspopup="menu" onClick={e => menu(e, tr('Project actions'), projectActions)}><Ellipsis /></button>}
             {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
           </div>
         </>}
@@ -357,15 +371,20 @@ function Workspace() {
         {localUpdates && !pool && <button className="icon" title={tr('Local update')} aria-label={tr('Local update')}
           onClick={() => showPreferences('Updates')}><Download /></button>}
       </header>
-      <PendingUpdate updates={updates} ready={() => !login.pending && !book.unsaved && book.canRestart()} />
-      {updates.local && !updates.scheduled && !pool && <div className="reminder" role="status">
-        <strong>Pult {updates.local.version}</strong>
-        <button className="plain" onClick={() => showPreferences('Updates')}>{tr('Update and restart')}</button>
-        <button className="icon ml-auto" aria-label={tr('Cancel')} disabled={!!updates.progress} onClick={() => updates.setLocal(undefined)}>×</button>
-      </div>}
-      {reminder}
-      {book.error && !preferences && <p className="warning my-2" role="alert">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
-      {error && !dialog && <p className="warning my-4" role="alert">{error}</p>}
+      <div className="app-notifications">
+        <PendingUpdate updates={updates} ready={() => !login.pending && !book.unsaved && book.canRestart()} />
+        {updates.local && !updates.scheduled && !pool && <div className="reminder" role="status">
+          <strong>Pult {updates.local.version}</strong>
+          <button className="plain" onClick={() => showPreferences('Updates')}>{tr('Update and restart')}</button>
+          <button className="icon ml-auto" aria-label={tr('Cancel')} disabled={!!updates.progress} onClick={() => updates.setLocal(undefined)}>×</button>
+        </div>}
+        {reminder}
+        {book.error && !preferences && <p className="warning" role="alert">{tr('Draft storage failed. Keep Pult open and check Settings.')}</p>}
+        {error && !dialog && <div className="warning" role="alert">
+          <span>{error}</span>
+          <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
+        </div>}
+      </div>
       {local ? <LocalChat manageDrafts={manageDrafts} key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
         transfer={{ data, accounts, project: project.id, prepare: prepareLocalTransfer }} />
       : pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
@@ -406,12 +425,10 @@ function Workspace() {
           {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, chat, p, true)} />)}
         </section>
         <p className="hint">{tr("The subscription date is only for reminders. You can sign in without it. Pult checks the recipient and limits before sending.")}</p>
-        <QuotaForecast {...{ profiles, accounts, forecasts }} />
         <UsageReport data={data} now={now} />
-        <SubscriptionCalendar profiles={profiles} scope={scope} now={now}
-          edit={profile => open({ kind: 'subscription', profile })} />
-        <ModelComparison {...{ project, profiles, accounts, chat, checking }} pending={login.pending} refresh={refreshUsage} />
         <QuotaHistory journal={journal} profiles={profiles} accounts={accounts} now={now} />
+        <QuotaForecast {...{ profiles, accounts, forecasts }} />
+        <ModelComparison {...{ project, profiles, accounts, chat, checking }} pending={login.pending} refresh={refreshUsage} />
         <section className="note">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2"><FileText />{tr("Project note")}</h2>
@@ -420,18 +437,27 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <div className={peer ? 'panes paired' : 'panes'}>
-          <Chat background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === chat.id ? profiles.find(p => p.id === review.id) : undefined}
-        transfer={review?.chat === chat.id ? review.transfer : undefined} recover={review?.chat === chat.id ? review.recover : undefined} review={chooseRecipient} chat={chat} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={chat.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} />
-          {peer && <section className="chat-peer" aria-label={tr('Second chat')}>
-            <header><select aria-label={tr('Second chat')} value={peer.id} onChange={e => pair(e.currentTarget.value)}>
-              {list.filter(c => c.id!==chat.id).map(c => <option key={c.id} value={c.id}>{titleOf(c)}</option>)}
-            </select>
-            <button className="icon ml-auto" aria-label={tr('Close')} onClick={() => pair(undefined)}><ClosePeer /></button></header>
-            <Chat secondary background={settings.backgroundAgents} forecasts={forecasts} openPermissions={() => showPreferences('Agent permissions')} manageDrafts={manageDrafts} theme={themes.theme} glass={themes.glass && themes.theme === themes.active} effect={themes.effect} target={review?.chat === peer.id ? profiles.find(p => p.id === review.id) : undefined}
-        transfer={review?.chat === peer.id ? review.transfer : undefined} recover={review?.chat === peer.id ? review.recover : undefined} review={(p,recover) => setReview(p ? {chat:peer.id,id:p.id,recover}:undefined)} chat={peer} routing={routing} accounts={accounts} guide={guide} refresh={refreshUsage} key={peer.id + ':' + composer} project={project} profiles={profiles} openImport={importReady ? () => open({ kind: 'import' }) : undefined} />
-          </section>}
-        </div> :
+      </> : chat ? <ChatPanes tabHost={tabHost} tabs={tabs} chats={list} busy={busy} menu={chatMenu}
+          newTab={owner => {
+            tabs.select(owner.id)
+            void save({ type:'createChat', project:project.id, group:owner.group ?? undefined })
+          }}>
+        {(conversation, focused) => {
+          const pendingReview = review?.chat === conversation.id ? review : undefined
+          return <Chat key={conversation.id + ':' + (composers[conversation.id] ?? 0)} chat={conversation} secondary={!focused}
+            project={project} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
+            background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
+            glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
+            manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
+            openImport={importReady ? () => open({ kind: 'import' }) : undefined}
+            target={pendingReview && profiles.find(p => p.id === pendingReview.id)}
+            transfer={pendingReview?.transfer} recover={pendingReview?.recover}
+            review={(p, recover) => {
+              clearError()
+              setReview(p ? {chat:conversation.id, id:p.id, recover} : undefined)
+            }} />
+        }}
+      </ChatPanes> :
         <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
     </main>
     </ClassicPicker.Provider>

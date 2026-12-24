@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
 import { describe, workspace } from '../ipc/workspace'
-import { publish } from './workspace'
+import { publish, useWorkspace } from './workspace'
 import { followAgent, useStreams } from './streams'
 
 export type AgentTask = {
@@ -30,27 +30,28 @@ export async function stopAgent(operation: string) {
 }
 
 export async function refreshAgents() {
-  const tasks = await invoke<AgentTask[]>('agent_tasks')
+  const revision = useWorkspace.getState().data?.revision ?? null
+  const result = await invoke<AgentTask[] | { tasks: AgentTask[], revision: number }>('agent_tasks', { revision })
+  const tasks = Array.isArray(result) ? result : result.tasks
+  const changed = !Array.isArray(result) && result.revision > (revision ?? 0)
   const previous = useAgents.getState().tasks
   const ended = previous.filter(t => !tasks.some(n => n.operation === t.operation)
     && useStreams.getState().jobs[t.chat]?.operation !== t.operation)
   const submitted = tasks.some(t => t.turn && !previous.some(p => p.operation === t.operation && p.turn)
     && !useStreams.getState().jobs[t.chat])
-  if (ended.length || submitted) {
+  if (ended.length || submitted || changed) {
     // A worker can finish after the original WebView has gone. A placeholder
     // and its completed reply have the same row count, so invalidate the view.
     publish(await workspace())
     useStreams.setState(s => {
       const status = { ...s.status }
-      let view = s.view
-      let side = s.side
+      const views = { ...s.views }
       for (const t of ended) {
         if (s.jobs[t.chat] || tasks.some(n => n.chat === t.chat)) continue
-        if (view?.id === t.chat) view = { id: t.chat, rows: [], invalidate: t.operation }
-        else if (side?.id === t.chat) side = { id:t.chat, rows:[], invalidate:t.operation }
+        if (views[t.chat]) views[t.chat] = { rows: [], invalidate: t.operation }
         else status[t.chat] = 'unread'
       }
-      return { status, view, side }
+      return { status, views }
     })
   }
   if (JSON.stringify(tasks) !== JSON.stringify(previous) || useAgents.getState().error) {

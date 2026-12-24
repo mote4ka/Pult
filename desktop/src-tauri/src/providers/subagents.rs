@@ -102,7 +102,10 @@ impl Roster {
                         _ if matches!(item["status"].as_str(), Some("failed" | "interrupted")) => {
                             ""
                         }
-                        Some("spawnAgent" | "resumeAgent" | "followupTask") => "started",
+                        Some(
+                            "spawnAgent" | "resumeAgent" | "followupTask" | "followUpTask"
+                            | "sendInput",
+                        ) => "started",
                         Some("interruptAgent") if completed => "interrupted",
                         Some("closeAgent") if completed => "shutdown",
                         _ => "",
@@ -142,6 +145,36 @@ mod tests {
         assert_eq!(first.detail, "check · test");
         assert!(roster.observe(&item, "c", true).is_empty());
         assert!(roster.observe(&item, "root", true).is_empty());
+    }
+
+    #[test]
+    fn later_work_reuses_an_idle_agent_or_adds_a_distinct_child() {
+        let mut roster = Roster::default();
+        let activity = |kind: &str| {
+            json!({"type":"subAgentActivity","kind":kind,
+            "agentThreadId":"child","agentPath":"/root/reviewer"})
+        };
+        let first = roster.observe(&activity("started"), "root", true);
+        let done = roster.observe(&activity("completed"), "root", true);
+        assert_eq!(done[0].status, "done");
+        let call = |tool: &str, target: &str| {
+            json!({"type":"collabAgentToolCall",
+            "senderThreadId":"root","tool":tool,"receiverThreadIds":[target]})
+        };
+        for tool in ["followupTask", "followUpTask", "sendInput"] {
+            let again = roster.observe(&call(tool, "child"), "root", false);
+            assert_eq!(again[0].id, first[0].id);
+            assert_eq!(again[0].status, "running");
+            assert!(roster
+                .observe(&activity("started"), "root", true)
+                .is_empty());
+            assert_eq!(
+                roster.observe(&activity("completed"), "root", true)[0].status,
+                "done"
+            );
+        }
+        let other = roster.observe(&call("spawnAgent", "other"), "root", true);
+        assert_ne!(other[0].id, first[0].id);
     }
 
     #[test]

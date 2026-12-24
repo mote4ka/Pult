@@ -1,3 +1,4 @@
+import { publishQuota } from './liveQuota'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
 import { describe, type Revision } from '../ipc/workspace'
@@ -49,6 +50,7 @@ export async function consult(input: Input, refresh: (id:string) => void) {
     }
     const stream = new Channel<Progress>()
     stream.onmessage = event => {
+      if (event.kind === 'quota') publishQuota(profile, identity, event.value)
       if (event.kind === 'stage') update(operation,{stage:event.value})
       if (event.kind === 'accepted') update(operation,{stage:undefined})
       if (event.kind === 'tokens') update(operation,{tokens:event.value})

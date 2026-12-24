@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ArrowRightLeft, RefreshCw } from 'lucide-react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
+import { ArrowRightLeft, RefreshCw, X } from 'lucide-react'
 import { quotaText, tr } from '../i18n'
 import type { Forecasts } from './forecast'
 import type { Conversation, Profile, Project, Turn } from '../ipc/workspace'
@@ -12,14 +12,25 @@ import './account-tools.css'
 
 type Pool = { project: Project, profiles: Profile[], accounts: Accounts }
 
+const Suggestions = createContext<{ hidden: ReadonlySet<string>, dismiss: (key: string) => void } | null>(null)
+
+export function AccountSuggestions({ children }: { children: ReactNode }) {
+  const [hidden, setHidden] = useState(() => new Set<string>())
+  const dismiss = (key: string) => setHidden(previous => new Set(previous).add(key))
+  return <Suggestions.Provider value={{ hidden, dismiss }}>{children}</Suggestions.Provider>
+}
+
 export function AccountSuggestion({ project, profiles, accounts, chat, current, review, disabled, images, above = 0, forecasts = {}, rows, compare }: Pool & {
   forecasts?: Forecasts, rows?: Turn[], compare?: boolean,
   chat: Conversation, current: Target, review: (p: Profile) => void, disabled: boolean, images?: boolean, above?: number,
 }) {
+  const suggestions = useContext(Suggestions)!
   const best = nextAccount(project, chat, profiles, accounts, current, Math.floor(Date.now() / 1000), images, forecasts, rows, above)
   const active = accounts[current.id]
   if (!best || (compare && active && best.score <= projected(active, forecasts[current.id]))) return null
   const { profile, model, effort, left, label } = best
+  const key = JSON.stringify([project.id, chat.id, current.id, profile.id, active?.windows.map(w => w.reset)])
+  if (suggestions.hidden.has(key)) return null
   const remaining = left < 1 ? '<1' : Math.floor(left)
   return <div className="account-suggestion">
     <ArrowRightLeft aria-hidden="true" />
@@ -31,6 +42,8 @@ export function AccountSuggestion({ project, profiles, accounts, chat, current, 
     </div>
     <button className="plain" disabled={disabled} onClick={() => review(profile)}
       aria-label={tr('Review switch to {0}', profile.name)}>{tr('Review switch')}</button>
+    <button className="icon" aria-label={tr('Dismiss account suggestion')} title={tr('Dismiss account suggestion')}
+      onClick={() => suggestions.dismiss(key)}><X /></button>
   </div>
 }
 

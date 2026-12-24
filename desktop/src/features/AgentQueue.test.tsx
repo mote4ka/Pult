@@ -20,7 +20,7 @@ const task: AgentTask = {
 afterEach(() => {
   cleanup()
   useAgents.setState({ tasks: [], error: '' })
-  useStreams.setState({ jobs: {}, view: undefined, status: {}, errors: {} })
+  useStreams.setState({ jobs: {}, views: {}, status: {}, errors: {} })
   useWorkspace.setState({ data: undefined })
   vi.resetAllMocks()
 })
@@ -107,4 +107,13 @@ it('reconnects to the existing operation with live controls and usage', async ()
   await live
   expect(useStreams.getState().jobs.one).toBeUndefined()
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(['history','attach_agent','workspace'])
+})
+
+it('picks up a Telegram reply that finished between polls without resubmitting it', async () => {
+  useWorkspace.setState({ data })
+  const next = { ...data, revision: 3, chats: [{ ...data.chats[0]!, turns: 2 }] }
+  vi.mocked(invoke).mockResolvedValueOnce({ tasks: [], revision: 3 }).mockResolvedValueOnce(next)
+  await refreshAgents()
+  expect(useWorkspace.getState().data).toEqual(next)
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(['agent_tasks', 'workspace'])
 })

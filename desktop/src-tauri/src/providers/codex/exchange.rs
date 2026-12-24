@@ -389,6 +389,8 @@ async fn subagents_report_progress_without_stealing_the_parent_reply() {
         let start = server.receive("thread/start").await;
         let rules = start["params"]["developerInstructions"].as_str().unwrap();
         assert!(rules.contains("Only use Codex subagent collaboration tools"));
+        assert!(rules.contains("followup_task") && rules.contains("spawn_agent"));
+        assert!(rules.contains("Only the parent can call Pult project tools"));
         assert!(!rules.contains("Never use tools"));
         server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
             "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
@@ -396,7 +398,7 @@ async fn subagents_report_progress_without_stealing_the_parent_reply() {
         assert_eq!(turn["params"]["effort"], "medium");
         let text = turn["params"]["input"][0]["text"].as_str().unwrap();
         assert!(text.starts_with("hello\n\n"));
-        assert!(text.contains("Use Codex subagents"));
+        assert!(text.contains("Use Codex subagents throughout"));
         assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], false);
         server
             .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))

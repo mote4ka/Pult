@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.29.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.30.4 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 Project chats show connection progress and save partial replies locally. Independent Codex subagents can use separate accounts and models. Review text before passing a result or resuming an interrupted task with another account.
 
@@ -23,7 +23,9 @@ In **0.26.0**, connect a working folder and open **Workspace** to browse source 
 
 **Settings → Updates** includes release notes and an option to wait for active tasks. Keep the app open while waiting. Windows x64 supports trusted local builds without publisher verification and can offer to restore the previous EXE if startup fails.
 
-In 0.23.0, **Accounts** shows local quota forecasts, project chat statistics and a subscription calendar. Enter monthly prices manually. Totals are shown separately by currency.
+In **Accounts**, explore monthly token usage by day and account, then review usage statistics, quota history and forecasts. Expand model availability when needed.
+
+Drag a project chat tab to either side of a pane to open another column. Drop it into the center to move it to that pane. Pult remembers the layout per project.
 
 **Language** follows your operating system by default. In **Settings → General → Language**, choose English, Russian or Simplified Chinese, or restore **System default**. Unsupported system languages use English. The setting is saved on this device. Changing it keeps your chat, drafts and project names intact.
 
@@ -45,7 +47,7 @@ Open **Settings → Agent permissions** to choose Restricted, Normal or Full acc
 
 While Codex is working in a project chat, press **Enter** to send a follow-up now. Choose **Add to queue** or press **Ctrl+Enter** (**⌘+Enter** on macOS) to send a separate request after the current one succeeds. You can edit, reorder, pause or remove queued messages. Saved text queues reopen paused. Messages with files stay in memory only.
 
-**Run after tasks** waits for selected tasks in other chats in the project to succeed. Use **Scheduled tasks** for one-time, daily or weekly runs while Pult is open. Turn on **Codex subagents** for one request to follow each agent in a floating circle on the right. All subagents use the selected account and consume additional quota.
+**Run after tasks** waits for selected tasks in other chats in the project to succeed. Use **Scheduled tasks** for one-time, daily or weekly runs while Pult is open. The **Codex subagents** toggle remembers your choice for each chat and account. Follow agents in the floating circles on the right. All subagents use the selected account and consume additional quota.
 
 Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
 

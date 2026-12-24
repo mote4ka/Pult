@@ -91,6 +91,7 @@ pub(crate) async fn consult(
         } => result,
     };
     client.close(result.is_err()).await;
+    sound::foreground(&state.file, result.is_ok());
     result.map(|(answer, _)| answer)
 }
 

@@ -34,3 +34,47 @@
   .calendar-rows > li > :last-child, .estimate-row > span:last-child { grid-column: 1 / -1; }
   .quota-settings .quota-caption { display: block; margin-inline-start: 0; }
 }
+
+.pool-page section.quota-settings {
+  padding: clamp(14px, 2cqi, 24px);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 38%, var(--surface));
+}
+.analytics-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.analytics-heading > svg { color: var(--mint); width: 19px; height: 19px; }
+.analytics-heading > h2 { font-size: 16px; }
+.analytics-heading > small { font-size: 12px; }
+.analytics-heading .quota-tools { margin-left: auto; }
+.token-heatmap { font-variant-numeric: tabular-nums; }
+.token-heatmap .heat-month { display: flex; align-items: center; gap: 4px; font-size: 14px; }
+.heat-month strong { min-width: 9em; text-align: center; }
+.heat-month strong::first-letter { text-transform: uppercase; }
+.heat-content { display: grid; grid-template-columns: minmax(175px, 1fr) minmax(300px, 1.8fr); gap: 18px; align-items: center; }
+.heat-summary { display: grid; gap: 6px; justify-items: start; color: var(--dim); font-size: 13px; }
+.heat-summary > strong { color: var(--ink); font-size: clamp(22px, 3.5cqi, 36px); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.heat-summary b { color: var(--ink); font-weight: 600; }
+.heat-legend { display: flex; align-items: center; gap: 4px; margin-top: 16px; font-size: 11px; }
+.heat-legend i { width: 13px; height: 13px; border-radius: 4px; }
+.heat-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.heat-grid small { text-align: center; font-size: 11px; text-transform: uppercase; color: var(--quiet); }
+.heat-grid .heat-day { padding: 6px 0; border: 0; font-size: 12px; border-radius: 7px; }
+.token-heatmap [data-level], .token-heatmap .heat-day:enabled:hover { background: color-mix(in srgb, var(--accent) var(--heat,0%), var(--panel)); }
+.token-heatmap [data-level="1"] { --heat: 12%; }
+.token-heatmap [data-level="2"] { --heat: 26%; }
+.token-heatmap [data-level="3"] { --heat: 44%; }
+.token-heatmap [data-level="4"] { --heat: 70%; color: var(--on-accent); }
+.token-heatmap [data-level="5"] { --heat: 100%; color: var(--on-accent); }
+.token-heatmap .heat-day[data-missing], .token-heatmap .heat-day[data-missing]:enabled:hover {
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--edge) 4px 6px);
+}
+.heat-grid .heat-day:disabled { background: transparent; opacity: .35; }
+.heat-grid .heat-day[aria-current] { box-shadow: inset 0 0 0 1.5px currentColor; }
+.heat-grid .heat-day:enabled:hover { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.heat-calendar output { display: block; font-size: 12px; color: var(--dim); text-align: center; margin-top: 10px; }
+.quota-forecast .estimate-row { padding-block: 12px; }
+@container (max-width: 580px) {
+  .heat-content { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .heat-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .heat-legend { margin-top: 0; }
+  .analytics-heading .quota-tools { margin-left: 0; }
+}

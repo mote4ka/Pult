@@ -1,0 +1,26 @@
+.tg-settings { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+.tg-settings .tg-card, .tg-settings form { display: grid; gap: 10px; min-width: 0; }
+.tg-settings .tg-card, .tg-settings section { padding: 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--edge); }
+.tg-settings .tg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.tg-row > strong { flex: 1 1 auto; }
+.tg-row > svg, .tg-row .tg-online { color: var(--mint); }
+.tg-row > span { font-size: 13px; color: var(--quiet); }
+.tg-settings .tg-row input { flex: 1 1 160px; min-width: 0; margin: 0; }
+.tg-settings h4 { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+.tg-settings section { min-width: 0; }
+.tg-settings section > small { display: block; margin-bottom: 6px; }
+.tg-settings .check input { flex: none; }
+.tg-settings code { flex: 1 1 210px; user-select: all; padding: 8px; background: var(--panel); border-radius: 6px; font-size: 13px; }
+.tg-settings [role=alert] { position: sticky; top: 0; background: var(--surface); padding: 6px 0; }
+
+.tg-settings .tg-options { display: grid; gap: 6px; border-top: 1px solid var(--edge); padding-top: 12px; }
+.tg-settings .tg-options select { margin: 0 0 0 auto; max-width: 100%; width: auto; padding: 6px 12px; }
+.tg-settings h4 { display: flex; align-items: center; gap: 8px; }
+.tg-settings h4 svg { color: var(--mint); }
+.tg-settings h4 span { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--dim); }
+.tg-settings .tg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 4px; }
+.tg-settings .check { display: flex; gap: 9px; align-items: center; padding: 8px; margin: 0; border-radius: 8px; font-size: 13px; }
+.tg-settings .check:has(:checked) { background: color-mix(in srgb, var(--mint) 7%, transparent); }
+.tg-settings .check:hover { background: var(--hover); }
+.tg-settings .check input { margin: 0; accent-color: var(--accent); }
+.tg-settings .tg-online { background: color-mix(in srgb, var(--mint) 10%, transparent); padding: 4px 9px; border-radius: 18px; }

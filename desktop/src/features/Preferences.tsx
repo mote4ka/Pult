@@ -3,10 +3,12 @@ import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
 import { PermissionsPanel } from './AgentPermissions'
 import { Backups } from './Backups'
+import { CompletionSound } from './CompletionSound'
+import { Telegram } from './Telegram'
 import type { DraftBook } from '../state/drafts'
 import { useStreams } from '../state/streams'
 import { UpdatePanel, type Updates } from './Updates'
-import { ArrowDownToLine, Bell, Database, Palette, Settings2, ShieldCheck, X } from 'lucide-react'
+import { ArrowDownToLine, Bell, Database, Palette, Send, Settings2, ShieldCheck, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
@@ -43,6 +45,7 @@ const sections = [
   { title: "Customization", icon: Palette },
   { title: "Agent permissions", icon: ShieldCheck },
   { title: "Notifications", icon: Bell },
+  { title: "Telegram", icon: Send },
   { title: "Updates", icon: ArrowDownToLine },
   { title: "Backups", icon: Database },
 ] as const
@@ -169,7 +172,9 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
           {section === "Agent permissions" && <PermissionsPanel dirty={setPolicyDirty} pending={pending} working={setPending} />}
           {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}
+          {section === "Telegram" && <Telegram />}
           {section === "Notifications" && <>
+            <CompletionSound />
             <h4>{tr("Account limits")}</h4>
             {option('forecast', tr('Quota may run out within an hour'))}
             {option('warning',tr("20% remaining"))}

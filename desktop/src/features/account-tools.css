@@ -15,6 +15,10 @@
 .account-suggestion strong, .account-suggestion small { overflow-wrap: anywhere; }
 .account-suggestion small { font-size: 12px; align-self: center; }
 .account-suggestion button { flex: none; }
+.account-suggestion button.icon { width: 26px; height: 26px; }
+.paired .account-suggestion { flex-wrap: wrap; gap: 6px; margin-inline: 10px; }
+.paired .account-suggestion > div { flex-basis: 65%; }
+.paired .account-suggestion .icon { margin-left: auto; }
 .quota-caption { margin-inline-start: 12px; font-size: 12px; font-weight: 400; }
 .quota-tools, .quota-tools label { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .quota-tools label { min-width: 0; }

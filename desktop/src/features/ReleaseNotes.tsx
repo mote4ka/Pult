@@ -6,6 +6,13 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.30.4', 'Chat tabs now share the project toolbar. Quotas refresh during tasks, and you can choose the Telegram bot language.'],
+  ['0.30.3', 'Drag chat tabs to split the workspace. Subagent settings stay on for each chat and account.'],
+  ['0.30.3', 'See monthly token usage, statistics, quota history and forecasts in Accounts.'],
+  ['0.30.2', 'The Telegram bridge keeps running when the Pult window closes. Manage it in Settings → Telegram.'],
+  ['0.30.1', 'Choose a project and chat, send requests and stop background tasks from your private bot.'],
+  ['0.30.0', 'Telegram alerts for project tasks, quota changes and subscription dates.'],
+  ['0.29.1', 'Choose, preview or mute the task completion sound in Settings → Notifications.'],
   ['0.29.0', "Recover partial replies and review interrupted tasks with another account."],
   ['0.28.2', "Run independent Codex subagents with their own account, model and reasoning effort."],
   ['0.28.1', "See connection stages, proxy latency and periods without Codex activity."],

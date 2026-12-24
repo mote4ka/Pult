@@ -40,6 +40,8 @@ struct Start {
     language: String,
     #[serde(default)]
     notify: bool,
+    #[serde(default)]
+    remote: Option<super::telegram::Permit>,
     request: Request,
     review: Option<Review>,
 }
@@ -135,6 +137,7 @@ pub(crate) async fn start_agent(
     let _link = Link(&runtime.workers, op);
     let start = Start {
         notify: notify.unwrap_or(false),
+        remote: None,
         file: state.file.clone(),
         source: state.source.clone(),
         language: crate::language::label("en", "ru", "zh-CN").into(),
@@ -279,6 +282,62 @@ fn receive(attached: Arc<AtomicBool>, lease: String) -> Result<mpsc::Receiver<(u
     Ok(receiver)
 }
 
+// The same isolated worker as a local background request. Close the parent
+// pipe after submission so only the desktop can attach and grant permissions.
+pub(super) async fn submit_remote(
+    store: &Store,
+    request: Request,
+    permit: super::telegram::Permit,
+) -> Result<()> {
+    request.prompt()?;
+    store.cursor(&request)?;
+    permit.check(store, &request)?;
+    let op = request.operation.clone();
+    let start = Start {
+        file: store.file.clone(),
+        source: store.source.clone(),
+        language: "ru".into(),
+        notify: false,
+        remote: Some(permit),
+        request,
+        review: None,
+    };
+    let mut cmd = Command::new(crate::companion::prepare(store)?);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd
+        .arg("--pult-agent")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(false)
+        .spawn()
+        .map_err(|_| LOST)?;
+    let mut input = child.stdin.take().ok_or(LOST)?;
+    send_line(&mut input, &start).await?;
+    drop(input);
+    let waiter = tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    for _ in 0..50 {
+        if queue::endpoint(store, &op).is_ok() {
+            return Ok(());
+        }
+        if waiter.is_finished() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if store
+        .open()?
+        .prepare("SELECT 1 FROM operations WHERE id=?1")?
+        .exists([op])?
+    {
+        return Ok(());
+    }
+    Err(LOST)
+}
+
 async fn serve(mut start: Start) -> Result<()> {
     crate::language::set_language(&start.language, "en");
     let db = Store {
@@ -303,6 +362,9 @@ async fn serve(mut start: Start) -> Result<()> {
             return Err(STALE);
         }
         request.review = Some(review);
+    }
+    if let Some(permit) = &start.remote {
+        permit.check(&db, request)?
     }
     let mut ticket = queue::Ticket::join(&db, request)?;
     let attached = Arc::new(AtomicBool::new(true));
@@ -356,6 +418,9 @@ async fn serve(mut start: Start) -> Result<()> {
         .insert(request.profile.clone(), status);
     if ticket.cancelled()? {
         return Err(STOP);
+    }
+    if let Some(permit) = &start.remote {
+        permit.check(&db, &start.request)?
     }
     let session = db.submitted_cursor(&db.open()?, &start.request)?;
     let turn = super::run_project(&db, &runtime, start.request, session, stream, Some(config));
@@ -413,7 +478,24 @@ pub(crate) fn main() {
     };
     drop(line);
     let notify = start.notify;
+    let database = start.file.clone();
+    let remote = start.remote.as_ref().map(|_| {
+        (
+            Store {
+                file: database.clone(),
+                source: start.source.clone(),
+            },
+            start.request.operation.clone(),
+            start.request.project.clone(),
+        )
+    });
     let result = tauri::async_runtime::block_on(serve(start));
+    if result.is_err() {
+        if let Some((store, op, project)) = remote {
+            super::telegram::early_failure(&store, &project, &op);
+        }
+    }
+    super::sound::background(&database, result.is_ok());
     if notify && !matches!(&result, Err(error) if error.0 == STOP.0) {
         super::notice::finished(result.is_ok());
     }

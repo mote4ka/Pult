@@ -31,3 +31,31 @@ export function aggregate(rows: UsageRow[], group: Group, project: string) {
   const sorted = [...items].sort((a, b) => b[1].tokens - a[1].tokens || b[1].requests - a[1].requests)
   return { total, sorted }
 }
+
+export type DailyRow = UsageRow & { day: number }
+
+// Inclusive start, exclusive end. Always advance by local calendar day.
+export function midnights(start: number, end: number) {
+  const days = []
+  const cursor = new Date(start)
+  while (+cursor < end) {
+    days.push(+cursor)
+    cursor.setDate(cursor.getDate() + 1)
+    cursor.setHours(0, 0, 0, 0)
+  }
+  return [...days, end]
+}
+
+export function monthUsage(rows: DailyRow[], start: number, end: number, profile: string) {
+  const total = blank()
+  const dates = new Map<number, Totals>()
+  for (const row of rows) {
+    if (row.day < start || row.day >= end || (profile && row.profile !== profile)) continue
+    const day = dates.get(row.day) ?? blank()
+    add(day, row)
+    dates.set(row.day, day)
+    add(total, row)
+  }
+  const peak = Math.max(0, ...Array.from(dates.values(), day => day.tokens))
+  return { dates, total, peak }
+}

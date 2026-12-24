@@ -75,14 +75,14 @@ pub(crate) fn chat_guard(store: &Store, id: &str) -> Result<File> {
 
 #[derive(Serialize, Debug)]
 pub(crate) struct Task {
-    operation: String,
-    chat: String,
-    profile: String,
-    project: String,
-    running: bool,
-    cancelled: bool,
-    started: i64,
-    turn: Option<i64>,
+    pub(super) operation: String,
+    pub(super) chat: String,
+    pub(super) profile: String,
+    pub(super) project: String,
+    pub(super) running: bool,
+    pub(super) cancelled: bool,
+    pub(super) started: i64,
+    pub(super) turn: Option<i64>,
 }
 
 fn path(store: &Store) -> PathBuf {
@@ -216,7 +216,7 @@ impl Ticket {
     }
 }
 
-fn list(store: &Store) -> Result<Vec<Task>> {
+pub(super) fn list(store: &Store) -> Result<Vec<Task>> {
     if !path(store).exists() {
         return Ok(vec![]);
     }
@@ -242,9 +242,34 @@ fn list(store: &Store) -> Result<Vec<Task>> {
     Ok(rows)
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Observed {
+    Tasks(Vec<Task>),
+    Changed { tasks: Vec<Task>, revision: i64 },
+}
 #[tauri::command]
-pub(crate) async fn agent_tasks(state: State<'_, Store>) -> Result<Vec<Task>> {
-    crate::worker(state, |db| list(&db)).await
+pub(crate) async fn agent_tasks(
+    state: State<'_, Store>,
+    revision: Option<i64>,
+) -> Result<Observed> {
+    crate::worker(state, move |db| {
+        let tasks = list(&db)?;
+        // A short Telegram turn or a model change can fall entirely between polls.
+        if let Some(previous) = revision.filter(|_| db.file.with_extension("telegram").exists()) {
+            let workspace =
+                Connection::open_with_flags(&db.file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let revision: i64 =
+                workspace.query_row("SELECT revision FROM workspace WHERE id=1", [], |row| {
+                    row.get(0)
+                })?;
+            if revision > previous {
+                return Ok(Observed::Changed { tasks, revision });
+            }
+        }
+        Ok(Observed::Tasks(tasks))
+    })
+    .await
 }
 
 pub(super) fn cancel(store: &Store, operation: &str) -> Result<()> {

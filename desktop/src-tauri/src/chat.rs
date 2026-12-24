@@ -4,7 +4,9 @@ pub(crate) mod consultation;
 mod notice;
 pub(crate) mod queue;
 mod reconnect;
+pub(crate) mod sound;
 pub(crate) mod steer;
+pub(crate) mod telegram;
 
 use crate::{
     context::{Approvals, Review},
@@ -434,6 +436,7 @@ impl Store {
             [id],
         )?;
         tx.commit()?;
+        telegram::finished(self, id, state);
         Ok(())
     }
 }
@@ -710,6 +713,7 @@ pub async fn send_codex_thread(
         res = client.chat(&cfg, Some(id), &prompt, &request.generation, &mut progress, &stream) => res,
     };
     client.close(result.is_err()).await;
+    sound::foreground(&state.file, result.is_ok());
     result.map(|(answer, _)| answer)
 }
 
@@ -727,7 +731,9 @@ pub async fn send_message(
     let mut request = request;
     request.authorize_context(&approvals)?;
     let session = state.cursor(&request)?;
-    run_project(&state, &runtime, request, session, stream, None).await
+    let result = run_project(&state, &runtime, request, session, stream, None).await;
+    sound::foreground(&state.file, result.is_ok());
+    result
 }
 
 async fn run_project(

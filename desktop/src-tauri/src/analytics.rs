@@ -1,9 +1,13 @@
-use crate::{domain::Result, storage::Store};
+use crate::{
+    domain::{Failure, Result},
+    storage::Store,
+};
 use serde::Serialize;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UsageRow {
+    day: i64,
     project: String,
     chat: String,
     profile: String,
@@ -17,29 +21,46 @@ pub(crate) struct UsageRow {
 impl Store {
     // Bounds are local calendar midnights converted to Unix milliseconds by the UI.
     // Count each recorded request once, even if it ended early or lacks metrics.
-    pub(crate) fn usage_report(&self, start: i64, end: i64) -> Result<Vec<UsageRow>> {
+    pub(crate) fn usage_report(&self, midnights: &[i64]) -> Result<Vec<UsageRow>> {
+        if !(2..=32).contains(&midnights.len()) || midnights.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(Failure("Invalid reporting period."));
+        }
         let db = self.open()?;
         let mut query = db.prepare(
-            "SELECT t.project, t.chat, t.profile, COUNT(*),
-                    COUNT(d.elapsed), COALESCE(SUM(d.elapsed), 0),
-                    COUNT(d.tokens), COALESCE(SUM(d.tokens), 0)
+            "SELECT t.created, t.project, t.chat, t.profile, d.elapsed, d.tokens
              FROM turns t LEFT JOIN turn_details d ON d.turn=t.id
-             WHERE t.created >= ?1 AND t.created < ?2 AND t.chat IS NOT NULL
-             GROUP BY t.project, t.chat, t.profile",
+             WHERE t.created >= ?1 AND t.created < ?2 AND t.chat IS NOT NULL",
         )?;
-        let rows = query.query_map([start, end], |row| {
-            Ok(UsageRow {
-                project: row.get(0)?,
-                chat: row.get(1)?,
-                profile: row.get(2)?,
-                requests: row.get(3)?,
-                timed: row.get(4)?,
-                elapsed: row.get(5)?,
-                measured: row.get(6)?,
-                tokens: row.get(7)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut rows = query.query([midnights[0], midnights[midnights.len() - 1]])?;
+        let mut totals = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let time: i64 = row.get(0)?;
+            // Calendar days can span 23 or 25 hours. Use the same boundaries as the UI.
+            let day = midnights[midnights.partition_point(|&start| start <= time) - 1];
+            let key = (
+                day,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            );
+            let entry = totals.entry(key).or_insert_with_key(|k| UsageRow {
+                day,
+                project: k.1.clone(),
+                chat: k.2.clone(),
+                profile: k.3.clone(),
+                ..Default::default()
+            });
+            entry.requests += 1;
+            if let Some(ms) = row.get::<_, Option<i64>>(4)? {
+                entry.timed += 1;
+                entry.elapsed += ms;
+            }
+            if let Some(count) = row.get::<_, Option<i64>>(5)? {
+                entry.measured += 1;
+                entry.tokens += count;
+            }
+        }
+        Ok(totals.into_values().collect())
     }
 }
 
@@ -68,13 +89,20 @@ mod tests {
              INSERT INTO turn_details(turn,elapsed,tokens,steps) VALUES
              (2,1200,56,'[]'),(3,300,NULL,'[]'),(5,400,0,'[]');",
         ).unwrap();
-        let rows = store.usage_report(10, 15).unwrap();
+        let rows = store.usage_report(&[10, 15]).unwrap();
         assert_eq!(rows.len(), 3);
         let row = rows.iter().find(|r| r.requests == 3).unwrap();
         assert_eq!((row.timed, row.elapsed), (2, 1500));
         assert_eq!((row.measured, row.tokens), (1, 56));
         assert!(rows.iter().any(|r| r.profile == "plus" && r.measured == 1));
         assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
-        assert!(store.usage_report(16, 20).unwrap().is_empty());
+        let daily = store.usage_report(&[10, 11, 13, 15]).unwrap();
+        assert_eq!(daily.len(), 4);
+        assert_eq!((daily[0].day, daily[0].tokens), (10, 56));
+        assert_eq!((daily[1].day, daily[1].measured), (11, 0));
+        assert_eq!(daily.iter().map(|r| r.requests).sum::<i64>(), 5);
+        assert!(store.usage_report(&[16, 20]).unwrap().is_empty());
+        assert!(store.usage_report(&[11, 10]).is_err());
+        assert!(store.usage_report(&[]).is_err());
     }
 }

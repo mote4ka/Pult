@@ -31,12 +31,6 @@ dialog.workbench[open] { display: flex; flex-direction: column; }
 .work-code .ins { background:rgba(34,180,102,.18); }
 .work-code .del { background:rgba(222,68,85,.18); }
 .work-code .hunk { color:var(--mint); background:var(--hover); }
-.chat-page > .panes { max-width:none; flex:1; min-height:0; display:grid; grid-template-columns: minmax(0,1fr); }
-.panes > .chat, .chat-peer, .chat-peer > .chat { display:flex; flex-direction:column; min-height:0; flex:1; min-width:0; max-width:none; }
-.panes.paired { grid-template-columns: repeat(2,minmax(0,1fr)); overflow-x:auto; }
-.chat-peer { border-left:1px solid var(--edge); }
-.chat-peer > header { display:flex; align-items:center; padding:0 10px 6px; gap:8px; }
-.chat-peer > header select { margin:0; min-width:0; font-size:13px; padding:5px 8px; }
 .paired .route { padding:4px 10px; gap:6px; flex-wrap:wrap; max-height:115px; overflow:auto; }
 .paired .archive { padding:0 10px; scrollbar-gutter:auto; }
 .paired .chat .compose { padding:8px; }
@@ -44,7 +38,6 @@ dialog.workbench[open] { display: flex; flex-direction: column; }
 .paired .welcome h1 { font-size:22px; }
 .topline .icon[aria-pressed=true] { background:var(--chosen); color:var(--mint); }
 @media (max-width:1150px) {
-  .panes.paired { grid-template-columns:repeat(2,minmax(365px,1fr)); }
   .topline .project-files span { display:none; }
   .topline { gap:2px; padding-inline:6px; overflow-x:auto; }
   .topline .icon { width:27px; padding:5px; }

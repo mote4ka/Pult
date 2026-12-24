@@ -81,7 +81,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
       if (locked || busy || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
         reset()
-        if (searching) document.querySelector<HTMLTextAreaElement>('.compose > textarea')?.focus()
+        if (searching) document.querySelector<HTMLTextAreaElement>('.chat-pane[data-focused=true] .compose > textarea, .local-chat .compose > textarea')?.focus()
       }
     }
     document.addEventListener('keydown', keys)

@@ -145,11 +145,13 @@ input[type=radio], input[type=checkbox] { margin: 0; padding: 0; width: 16px; he
 .usage details { margin-top: 4px; font-size: 13px; }
 .usage code { display: block; font-size: 12px; padding: 8px; background: #101113; user-select: all; }
 .quota { display: grid; align-items: center; grid-template-columns: minmax(45px, .7fr) 1fr 36px minmax(112px, 1.45fr); gap: 5px; margin-top: 3px; font-size: 12px; }
-.quota strong { color: var(--mint); text-align: right; }
+.quota strong { color: var(--mint); text-align: right; min-width: 4ch; }
 .quota small { font-size: 11px; text-align: right; }
-meter { width: 100%; height: 8px; border: 0; background: none; }
-meter::-webkit-meter-bar { background: #34383a; border: 0; height: 4px; }
-meter::-webkit-meter-optimum-value { background: var(--mint); border-radius: 2px; }
+.quota-meter { height: 4px; background: color-mix(in srgb, var(--ink) 15%, transparent); border-radius: 2px; overflow: hidden; }
+.quota-meter > span { display: block; height: 100%; background: var(--mint); transform-origin: left center; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=on] .quota-meter > span { transition: transform 420ms ease-out; }
+}
 main.chat-page { display: flex; flex-direction: column; padding: 0; overflow: hidden; min-height: 0; }
 .chat-page > * { width: 100%; flex: none; }
 .chat-page > .chat { flex: 1; display: flex; flex-direction: column; }
@@ -279,7 +281,6 @@ aside :is(button, input):focus-visible { outline-offset: -2px; }
 .topline .location:hover svg { opacity: 1; }
 .chat-title { font-size: 13px; }
 .chat-page > .chat { max-width: none; min-height: 0; }
-.chat-page > .warning { width: auto; max-width: 90%; }
 .route { min-height: 43px; padding: 0 21px 8px; gap: 12px; border: none; }
 .route select { border: 0; padding: 5px 7px; width: auto; max-width: 28%; color: var(--dim); background: var(--hover); font-size: 12px; }
 .route .usage { gap: 2px 12px; }
@@ -439,17 +440,38 @@ button.send { border: 0; border-radius: 50%; width: 35px; height: 35px; color: v
   .topline .icon { width: 29px; }
 }
 
-.reminder {
-  display: flex; align-items: center; gap: 10px; padding: 3px 8px 3px 14px;
-  margin-bottom: 8px; background: var(--panel); border: 1px solid var(--edge);
-  border-radius: 10px; font-size: 13px;
+main > .app-notifications {
+  position: fixed;
+  inset: 62px 14px auto auto;
+  z-index: 15;
+  width: min(390px, calc(100vw - 28px));
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+  max-height: 45dvh;
+  overflow-y: auto;
+  pointer-events: none;
 }
-.chat-page > .reminder { width: calc(100% - 32px); }
+.app-notifications > * {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: 0 3px 8px #0002;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.app-notifications .warning { border-left: 3px solid var(--warning); }
 .reminder > svg { color: var(--accent); }
 .reminder > div { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; }
 .reminder strong { max-width: min(250px, 30vw); }
 .reminder small { overflow-wrap: anywhere; }
-.reminder button { width: 28px; height: 28px; }
+.reminder button.icon { width: 28px; height: 28px; }
+.reminder button:not(.icon) { white-space: normal; }
 .tree h3 { overflow-wrap: anywhere; }
 
 .quota-settings { margin-top: 16px; border: 1px solid var(--edge); border-radius: 12px; padding: 14px 18px; }
