@@ -16,6 +16,11 @@
   const result = { samples: 30 }
   try {
     await wait('two profiles', () => route()?.querySelectorAll('option:enabled').length === 2 && find('.route .recipient'))
+    // Tray navigation is deliberately ignored while a modal is open.
+    // Complete onboarding on a clean profile or dismiss the notes after an upgrade.
+    find('.theme-welcome[open] .welcome-confirm .primary')?.click()
+    find('.release-notes[open] .primary')?.click()
+    await wait('startup dialogs', () => !find('dialog[open]') && route())
     await action('accounts')
     await wait('tray accounts', () => find('.account-actions button'))
     key('1', 'Digit1', true)
