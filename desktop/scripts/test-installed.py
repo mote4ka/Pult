@@ -24,7 +24,15 @@ def verify(database, previous):
     with sqlite3.connect(database, timeout=1) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] != 9:
             return False
+        # Old v9 fixtures already report 9 before the app has even started.
+        # Wait for the transaction that adds the device-local tables to commit.
+        if db.execute("""
+            SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+            AND name IN ('project_extra_roots', 'profile_proxies')
+        """).fetchone() != (2,):
+            return False
         assert db.execute("SELECT COUNT(*) FROM project_extra_roots").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM profile_proxies").fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM agent_defaults").fetchone() == (0,)
         expected = 1 if previous == 9 else 0
         assert db.execute("SELECT COUNT(*) FROM agent_projects").fetchone() == (expected,)
@@ -76,6 +84,7 @@ def launch(binary, directory, previous):
                 db.execute("INSERT INTO turn_context_info VALUES(2,?,?)", (SESSION, json.dumps(RECEIPT)))
             assert db.execute("PRAGMA user_version").fetchone() == (previous,)
         db.close()
+        assert not verify(database, previous), "Pre-upgrade fixture already considered ready"
 
     # Never point the test app at the developer's conversations or CLI profile.
     env = dict(os.environ, PULT_DESKTOP_DATA_DIR=str(directory),
@@ -109,7 +118,11 @@ def launch(binary, directory, previous):
 
 if __name__ == "__main__":
     executable, root = map(lambda value: Path(value).resolve(), sys.argv[1:])
-    launch(executable, root / "clean", 0)
-    launch(executable, root / "upgrade", 2)
-    launch(executable, root / "upgrade-v8", 8)
-    launch(executable, root / "upgrade-v9", 9)
+    for folder, version in (("clean", 0), ("upgrade", 2), ("upgrade-v8", 8), ("upgrade-v9", 9)):
+        try:
+            launch(executable, root / folder, version)
+        except Exception as error:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print("::error file=desktop/scripts/test-installed.py::"
+                      f"Packaged startup failed in {folder} ({type(error).__name__})", flush=True)
+            raise
