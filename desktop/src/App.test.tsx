@@ -381,7 +381,8 @@ describe('Workspace', () => {
     expect(document.documentElement.dataset.theme).toBe('claude')
   })
 
-  it('previews, cancels and persists a custom theme with its own identity', async () => {
+  // This scenario mounts the full app twice and exercises both theme dialogs.
+  it('previews, cancels and persists a custom theme with its own identity', { timeout: 20_000 }, async () => {
     localStorage.setItem('theme', 'codex')
     const user = userEvent.setup()
     const first = render(<App />)

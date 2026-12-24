@@ -677,6 +677,13 @@ mod tests {
             .prefix("pult-other-")
             .tempdir()
             .unwrap();
+        // macOS may put TMPDIR under /var, a symlink to /private/var.
+        // Test a real directory here. The agent must still reject symlink components.
+        #[cfg(unix)]
+        let resolved = other.path().canonicalize().unwrap();
+        #[cfg(unix)]
+        let folder = resolved.as_path();
+        #[cfg(not(unix))]
         let folder = other.path();
         let file = folder.join("notes with spaces.txt");
         std::fs::write(&file, "before").unwrap();
@@ -706,6 +713,13 @@ mod tests {
             .to_string()
             .contains("absolute local"));
         assert_eq!(files.call(&list, &stream).await.0["success"], true);
+        #[cfg(unix)]
+        {
+            let alias = folder.join("alias");
+            std::os::unix::fs::symlink(folder, &alias).unwrap();
+            let via_link = serde_json::json!({"tool":"project_list","arguments":{"path":alias}});
+            assert_eq!(files.call(&via_link, &stream).await.0["success"], false);
+        }
         // Full access does not relax the workbench, or skip the read-before-replace check.
         assert!(files
             .run("project_read", file.to_str().unwrap(), &read)
