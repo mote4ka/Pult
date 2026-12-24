@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { history, type Snapshot } from '../ipc/workspace'
 import { useAgents } from '../state/agents'
@@ -24,6 +25,9 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
   const agent = useAgents(s => s.tasks.find(t => t.chat === q.chat))
   const selection = chat && generation(chat, account?.models ?? [])
   const { tier } = useChatSpeed(draftKey(q.chat, q.profile, q.identity), selection?.model)
+  const after = q.items[0]?.after
+  const waiting = useStreams(s => after?.some(([id, op]) => s.jobs[id]?.operation === op))
+  const detached = useAgents(s => after?.some(([, op]) => s.tasks.some(t => t.operation === op)))
   const busy = useWorkspace(s => s.busy)
   const recipientMatches = !!chat && !chat.archived && chat.project === q.project && !!route?.profile
     && !route.changed && route.current.id === q.profile && route.current.identity === q.identity
@@ -53,11 +57,19 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
       return
     }
 
+    if (waiting || detached) return
     let current = true
-    void history(q.chat).then(rows => {
+    const verified = after?.length
+      ? invoke<boolean>('tasks_succeeded', { project: q.project, tasks: after })
+      : true
+    void Promise.all([history(q.chat), verified]).then(([rows, done]) => {
       if (!current || queues.chats.get(q.chat) !== q || useWorkspace.getState().busy
           || useWorkspace.getState().data?.revision !== data.revision || useStreams.getState().jobs[q.chat]
           || useAgents.getState().tasks.some(t => t.chat === q.chat)) return
+      if (!done) {
+        queues.pause(q.chat, 'dependency')
+        return
+      }
       const last = rows.at(-1)
       if (rows.length !== chat.turns || (q.waitingFor &&
         (!last || last.id !== completed?.turn || last.state !== 'done' || last.profile !== q.profile))) {
@@ -72,6 +84,7 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
         chat: q.chat, project: q.project, profile: q.profile, identity: q.identity, revision: data.revision,
         generation: { model: model.id, effort: selection.effort, serviceTier: tier },
         version: account.version, text: item.text, context: '', fresh: false, approval: null,
+        ...(item.subagents ? {subagents:true} : {}),
         ...(item.files.length ? { attachments: item.files } : {}),
       }, rows, () => refresh(q.profile), restore, undefined, delivered, background, operation)
         .finally(restore)
@@ -79,7 +92,7 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
       if (current && queues.chats.get(q.chat) === q) queues.pause(q.chat, 'interrupted')
     })
     return () => { current = false }
-  }, [q, queues, recipientMatches, job, agent, busy, reviewing, checking, completed,
+  }, [q, queues, after, waiting, detached, recipientMatches, job, agent, busy, reviewing, checking, completed,
     account, selection?.allowed, selection?.model, selection?.effort, tier, chat?.turns, data.revision, background])
   return null
 }

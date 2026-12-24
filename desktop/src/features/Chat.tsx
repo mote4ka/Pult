@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, UsersRound, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -18,7 +18,11 @@ import { available, useWorkspace } from '../state/workspace'
 import { draftKey } from '../state/routing'
 import type { Routing } from '../state/routing'
 import { MessageQueue } from './MessageQueue'
-import { sameRecipient } from '../state/messageQueue'
+import { Consultations } from './Consultations'
+import { useConsultations } from '../state/consultations'
+import { Subagents, SubagentToggle } from './Subagents'
+import { AfterTasks } from './AfterTasks'
+import { sameRecipient, type Dependency } from '../state/messageQueue'
 import { Handoff } from './Handoff'
 import { imminent, type Forecasts } from './forecast'
 import { stopAgent, useAgents } from '../state/agents'
@@ -67,8 +71,19 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const seen = lastSeen(rows, current.id, current.identity)
   const lastReply = seen ? rows.find(t => t.id === seen) : undefined
   const last = rows.at(-1)
-  const interrupted = last && last.state !== 'done' && (last.text.trim() || last.answer.trim()) ? last : undefined
+  const interrupted = last && last.state !== 'done' &&
+    (last.text.trim() || last.answer.trim() || last.steps?.length || last.context || last.attachments?.length) ? last : undefined
+  const recoveryChoices = choices.filter(p => p.id !== current.id && !project.blocked.includes(p.id) &&
+    accounts[p.id]?.ready && accounts[p.id]?.identity && accounts[p.id]?.identity !== current.identity)
   const key = draftKey(chat.id, current.id, current.identity)
+  const [panel, showPanel] = useState('')
+  const [unsent, setUnsent] = useState<{key:string,text:string,context:string}>()
+  const [extra, setExtra] = useState<{key:string,text:string}>()
+  const consultScope = JSON.stringify([data?.draftScope,project.id,key])
+  const consultations = useConsultations(s => s.jobs.filter(j => j.scope === consultScope).length)
+  useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
+  const [delegate, setDelegate] = useState('')
+  const subagents = delegate === key
   const speed = useChatSpeed(key, selection.model)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
@@ -102,8 +117,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const route = { chat: chat.id, project: project.id, profile: current.id, identity: current.identity }
   const same = !!profile && !changed && !!account?.identity && account.identity === current.identity &&
     (!queue || sameRecipient(queue, route))
-  const canQueue = !queues.loadingFailed && !!job && !job.ending && !job.steering && !preparing && hasInput && same &&
-    job.profile === current.id && job.identity === current.identity && !(hasImages && selection.model?.images === false)
+  const canQueue = !queues.loadingFailed && !preparing && hasInput && same && !detached && !fresh && !attachment &&
+    (!job || (!job.ending && !job.steering && job.profile === current.id && job.identity === current.identity)) &&
+    !(hasImages && selection.model?.images === false)
   const loading = chat.turns !== rows.length && !error
 
   useEffect(() => {
@@ -199,9 +215,10 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     review()
   }
 
-  function enqueue() {
-    if (!job || !canQueue || useStreams.getState().jobs[chat.id]?.operation !== job.operation
-        || routing.drafts.get(key) !== draft || !queues.add(route, job.operation, text, files)) return
+  function enqueue(after: Dependency[] = []) {
+    if (!canQueue || useStreams.getState().jobs[chat.id]?.operation !== job?.operation
+        || routing.drafts.get(key) !== draft || !queues.add(route, job?.operation ?? null, text, files, after, subagents)) return
+    setDelegate('')
     updateDraft({ text: '', files: [], issue: undefined })
     input.current?.focus()
   }
@@ -225,16 +242,22 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     }
     if (!selection.model || useStreams.getState().jobs[chat.id]) return
     const delivered = routing.book.take(key)
+    setUnsent(undefined)
+    setDelegate('')
     setError('')
     setBundle(noBundle)
     void transmit({
+      ...(subagents ? {subagents:true} : {}),
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier },
       revision: data.revision, profile: profile.id, project: project.id, version: account.version,
       ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
-      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id))
+      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id)) {
         updateDraft({ text, files })
+        // A preflight failure consumes the one-time grant. Offer the text for a new review.
+        setUnsent({key:scope,text,context:attachment})
+      }
     }, undefined, delivered, background)
   }
 
@@ -281,10 +304,11 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       ? tr('An agent is working in a separate process. The saved reply will appear here when it finishes.')
       : tr('This chat is queued in a separate process.')}</div>}
     {!active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
-      <AccountSuggestion {...{ project, profiles, accounts, chat, current, review, forecasts, rows }}
+      <AccountSuggestion {...{ project, profiles, accounts, chat, current, forecasts, rows }}
+        review={p => review(p, attachment ? undefined : interrupted?.id)}
         disabled={busy || loading || !!preparing} images={hasImages} compare={!unavailable}
         above={unavailable || runningLow ? 0 : remaining} />}
-    {chat.turns > 0 || pending ? <section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
+    {chat.turns > 0 || pending ? <div className="conversation-body"><section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {
       const area = e.currentTarget
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72
     }}>
@@ -294,17 +318,28 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
           <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
         </Fragment>)}
-        {interrupted && !active && !attachment && profile && !changed && !project.blocked.includes(profile.id) &&
+        {interrupted && !active && !attachment &&
           <div className="resume-request">
             <RotateCcw aria-hidden="true" />
             <div>
-              <strong>{tr('Reply interrupted')}</strong>
+              <strong>{tr('Reply interrupted')} · {accountName(interrupted.profile)}</strong>
               <small>{tr('Check any file changes before continuing.')}</small>
             </div>
+            {profile && !changed && !project.blocked.includes(profile.id) &&
             <button type="button" className="plain" disabled={busy || loading || !account?.ready}
               onClick={() => review(profile, interrupted.id)}>
               {tr('Review interrupted request for {0}', profile.name)}
-            </button>
+            </button>}
+            {recoveryChoices.length > 0 && <select aria-label={tr('Continue with another account')}
+              disabled={busy || loading || !!preparing} value="" onChange={e => {
+                const alternate = recoveryChoices.find(p => p.id === e.target.value)
+                if (alternate) review(alternate,interrupted.id)
+              }}>
+              <option value="" disabled>{tr('Continue with another account')}</option>
+              {recoveryChoices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>}
+            {!recoveryChoices.length && (!profile || changed || !account?.ready || project.blocked.includes(profile.id)) &&
+              <small>{tr('No eligible account. Check sign-in, limits and project access.')}</small>}
           </div>}
         {switches.filter(s => s.after === (rows.at(-1)?.id ?? 0)).map((s, i) =>
           <AccountChange key={i} from={accountName(s.from)} to={accountName(s.to)} />)}
@@ -317,7 +352,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           </div>
         </article>}
       </div>
-    </section> : <div className="greeting">
+    </section>
+      {job?.subagents?.length ? <Subagents key={job.operation} agents={job.subagents} profile={accountName(job.profile)} /> : null}
+    </div> : <div className="greeting">
       <h1>{tr("How can I help?")}</h1>
       {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
     </div>}
@@ -345,6 +382,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           </div>}
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
+        {subagents && <small className="subagent-tip">{tr('Subagents for the next task share this account and use extra quota. Follow-ups stay with the current agent.')}</small>}
         <textarea ref={input} data-file-paste={composerId}
           onPaste={e => {
             if (!e.clipboardData.files?.length) return
@@ -375,7 +413,12 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
-          {job && <button type="button" className="plain enqueue" disabled={!canQueue} onClick={enqueue}
+          <SubagentToggle selected={subagents} toggle={() => setDelegate(subagents ? '' : key)} />
+          {attachEnabled && <button className="icon consult-open" type="button" aria-label={tr('Independent subagents')}
+            title={tr('Independent subagents')} onClick={() => showPanel(consultScope)}>
+            <UsersRound />{consultations > 0 && <span>{consultations}</span>}</button>}
+          <AfterTasks key={'after:' + key} chat={chat.id} project={project.id} disabled={!canQueue} enqueue={enqueue} />
+          {job && <button type="button" className="plain enqueue" disabled={!canQueue} onClick={() => enqueue()}
             title={tr('Send after this reply · Ctrl+Enter')} aria-keyshortcuts="Control+Enter Meta+Enter">
             <ListPlus />{tr('Add to queue')}</button>}
           {active && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
@@ -386,8 +429,19 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {target && targetStatus && !active && !loading && <Handoff chat={chat} profiles={choices} accounts={accounts} recover={recover} localText={transfer} initial={target.id === profile?.id ? attachment : ''}
-      initialSources={target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
+    {panel === consultScope && profile && data && !changed && <Consultations key={consultScope}
+      chat={chat.id} scope={consultScope} project={project} revision={data.revision} profiles={choices} accounts={accounts}
+      draft={text} parent={profile} ready={!active && !busy && !loading && !!account?.ready}
+      refresh={refresh} close={() => showPanel('')} share={text => {
+        showPanel('')
+        setExtra({key:consultScope,text})
+        review(profile)
+      }} />}
+    {target && targetStatus && !active && !loading && <Handoff chat={chat}
+      unsent={unsent?.key === scope && unsent.text === text && !changed && !!profile && !attachment && failure
+        ? {text:target.id !== profile.id ? text : '',context:unsent.context} : undefined}
+      profiles={choices} accounts={accounts} recover={recover} localText={transfer} initial={target.id === profile?.id ? [attachment,extra?.key === consultScope && extra.text].filter(Boolean).join('\n\n') : ''}
+      initialSources={!extra && target.id === profile?.id && attachment ? bundle.sources : undefined} target={target} status={targetStatus} project={project}
       switching={target.id !== profile?.id || !!changed} rows={rows} startFresh={target.id === profile?.id && fresh}
       close={() => review()} accept={accept} />}
   </div>

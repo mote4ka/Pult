@@ -4,7 +4,9 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.27.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.29.0 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+
+Project chats show connection progress and save partial replies locally. Independent Codex subagents can use separate accounts and models. Review text before passing a result or resuming an interrupted task with another account.
 
 ![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
 
@@ -42,6 +44,8 @@ Open **Settings → Agent permissions** to choose Restricted, Normal or Full acc
 ## Chats and models
 
 While Codex is working in a project chat, press **Enter** to send a follow-up now. Choose **Add to queue** or press **Ctrl+Enter** (**⌘+Enter** on macOS) to send a separate request after the current one succeeds. You can edit, reorder, pause or remove queued messages. Saved text queues reopen paused. Messages with files stay in memory only.
+
+**Run after tasks** waits for selected tasks in other chats in the project to succeed. Use **Scheduled tasks** for one-time, daily or weekly runs while Pult is open. Turn on **Codex subagents** for one request to follow each agent in a floating circle on the right. All subagents use the selected account and consume additional quota.
 
 Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
 

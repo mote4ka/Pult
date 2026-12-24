@@ -1,3 +1,4 @@
+import { Schedules } from './features/Schedules'
 import { Columns2, FolderGit2, Globe, X as ClosePeer } from 'lucide-react'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
@@ -345,6 +346,8 @@ function Workspace() {
             {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
           </div>
         </>}
+        <Schedules data={data} project={project} chat={local ? undefined : chat} accounts={accounts} routing={routing}
+          checking={checking} reviewing={review?.chat} background={settings.backgroundAgents} refresh={refreshUsage} />
         <AgentQueue data={data} enabled={settings.backgroundAgents} settings={() => showPreferences('General')}
           show={(projectId, chatId) => {
             setPool(false)

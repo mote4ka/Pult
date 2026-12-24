@@ -48,6 +48,7 @@ dialog.draft-manager > .warning { padding: 0 24px; }
 .resume-request > div { flex: 1 1 180px; }
 .resume-request strong { font-size: 13px; font-weight: 600; }
 .resume-request small { display: block; color: var(--dim); font-size: 12px; }
+.resume-request select { max-width:100%; min-width:0; font-size:13px; text-overflow:ellipsis }
 .resume-request button.plain { color: var(--ink); white-space: normal; font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .draft-top { flex-wrap: wrap; }

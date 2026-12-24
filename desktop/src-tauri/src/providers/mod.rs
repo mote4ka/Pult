@@ -1,4 +1,5 @@
 mod activity;
+mod subagents;
 pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
@@ -10,6 +11,10 @@ pub use codex::sign_in;
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum Event {
+    Stage(&'static str),
+    ProxyPing(Option<u64>),
+    Heartbeat(i64),
+    CheckpointFailed(bool),
     Text(String),
     Action(Action),
     Preview(String),
@@ -22,6 +27,7 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Progress {
+    pub(crate) checkpoint: Option<crate::chat::checkpoint::Checkpoint>,
     pub context_info: crate::context_log::Info,
     pub partial: String,
     pub steps: Vec<Step>,
@@ -34,8 +40,17 @@ pub struct Progress {
 
 impl Progress {
     pub fn record(&mut self, event: &Event) {
+        if let Some(log) = &mut self.checkpoint {
+            log.changed(event);
+        }
         match event {
-            Event::Permission(_) | Event::Preview(_) | Event::Accepted => (),
+            Event::CheckpointFailed(_)
+            | Event::Stage(_)
+            | Event::ProxyPing(_)
+            | Event::Heartbeat(_)
+            | Event::Permission(_)
+            | Event::Preview(_)
+            | Event::Accepted => (),
             Event::Text(text) => self.partial.push_str(text),
             Event::Answer => self.partial.clear(),
             Event::Commentary(text) => self

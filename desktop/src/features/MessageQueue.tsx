@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GripVertical, ListOrdered, Paperclip, Pause, Pencil, Play, X } from 'lucide-react'
+import { Network, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GripVertical, ListOrdered, Paperclip, Pause, Pencil, Play, X } from 'lucide-react'
+import { useWorkspace } from '../state/workspace'
 import { tr } from '../i18n'
 import type { ChatQueue, MessageQueues } from '../state/messageQueue'
 import './message-queue.css'
 
 const reasons = {
+  dependency: 'A required task did not succeed. Review it before continuing.',
   manual: 'Queue paused',
   interrupted: 'The last request did not finish. Check the chat before resuming.',
   unavailable: 'Check the account, quota and model before resuming.',
@@ -20,6 +22,7 @@ export function MessageQueue({ queues, q, recipient, same, operation, ready, sav
   const [editing, edit] = useState<{ id: string, text: string }>()
   const [drag, dragging] = useState<string>()
   const [over, indicate] = useState<string>()
+  const chats = useWorkspace(s => s.data?.chats)
   const items = q.items.filter(i => i.id !== q.sending)
   const title = tr('Message queue ({0})', items.length)
   function endDrag() { dragging(undefined); indicate(undefined) }
@@ -82,6 +85,11 @@ export function MessageQueue({ queues, q, recipient, same, operation, ready, sav
               <span className="queue-preview" title={[item.text, ...item.files.map(f => f.name)].join('\n')}>
                 {item.text || item.files[0]?.name}
               </span>
+              {item.subagents && <Network aria-label={tr('Codex subagents')} />}
+              {!!item.after?.length && <button className="plain unlink-after" disabled={!!editing}
+                title={tr('Remove dependencies and pause') + ' · ' + item.after.map(([id,op]) =>
+                  (chats?.find(c => c.id === id)?.title || tr('New chat')) + ' #' + op.slice(0,8)).join(', ')}
+                onClick={() => queues.unlink(q.chat,item.id)}>{tr('After {0}', item.after.length)} <X /></button>}
               {!!item.files.length && <span className="queue-files"><Paperclip />{item.files.length}</span>}
               <button type="button" className="icon" disabled={!!editing || index === 0} title={tr('Move message {0} up', label)}
                 aria-label={tr('Move message {0} up', label)} onClick={() => queues.move(q.chat, item.id, items[index - 1]!.id)}><ArrowUp /></button>

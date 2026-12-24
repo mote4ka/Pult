@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, CircleAlert, Network, X } from 'lucide-react'
+import type { ToolAction } from '../ipc/workspace'
+import { tr } from '../i18n'
+import './subagents.css'
+
+export function SubagentToggle({ selected, toggle }: { selected: boolean, toggle: () => void }) {
+  return <button type="button" className="icon subagent-toggle" aria-pressed={selected}
+    aria-label={tr('Codex subagents')} title={tr('Use Codex subagents on the next request')} onClick={toggle}>
+    <Network />
+  </button>
+}
+
+const state = { running:'Running', done:'Completed', failed:'Failed' } as const
+function nameOf(item: ToolAction) {
+  const name = item.detail.split(' · ')[0]!
+  return name.startsWith('#') ? tr('Subagent {0}', name) : name
+}
+
+// A circle represents a real child thread. Never infer one from a generic tool call.
+export function Subagents({ agents, profile }: { agents: ToolAction[], profile: string }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [picked, select] = useState('')
+  const [hover, preview] = useState('')
+  const visible = hover || picked
+  const active = agents.find(a => a.id === visible)
+  function close() { select(''); preview('') }
+  useEffect(() => {
+    if (!visible) return
+    const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) close() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', key)
+    }
+  }, [visible])
+  if (!agents.length) return null
+  return <div ref={root} className="subagent-orbit" role="group" aria-label={tr('Codex subagents')}>
+    <div className="subagent-circles">
+      {agents.map((a, index) => {
+        const name = nameOf(a)
+        return <button type="button" key={a.id} className="subagent-circle" data-state={a.status}
+          aria-label={name + ' · ' + tr(state[a.status])} aria-expanded={active === a}
+          onClick={() => { select(picked === a.id ? '' : a.id); preview('') }}
+          onPointerEnter={e => { if (e.pointerType !== 'touch') preview(a.id) }}
+          onPointerLeave={() => preview('')}>
+          <span className="agent-core" aria-hidden="true">
+            {a.status === 'done' ? <Check /> : a.status === 'failed' ? <CircleAlert /> :
+              <span className="agent-wave">{[0,1,2,3,4].map(i =>
+                <i key={i} style={{animationDelay: '-' + (i*117 + index*235) + 'ms'}} />)}</span>}
+          </span>
+          <span className="agent-index" aria-hidden="true">{index+1}</span>
+        </button>
+      })}
+    </div>
+    {active && <div className="subagent-info" role="status">
+      <small>{tr('Codex subagents')} · {profile}</small>
+      <strong>{nameOf(active)}</strong>
+      {active.detail.includes(' · ') && <span>{active.detail.split(' · ')[1]}</span>}
+      <span className="child-state" data-state={active.status}>{tr(state[active.status])}</span>
+      <button type="button" className="icon" aria-label={tr('Close')} onClick={close}><X /></button>
+    </div>}
+  </div>
+}

@@ -327,9 +327,13 @@ async fn serve(mut start: Start) -> Result<()> {
         }
     }
     let _ = output(&Packet::Event(json!({"kind":"running"})));
-    let config = db.login_config(&request.project, &request.profile)?;
+    let mut config = db.login_config(&request.project, &request.profile)?;
+    config.diagnostics = Some(stream.clone());
     let mut status = {
-        let inspect = super::inspect(&config);
+        let inspect = async {
+            config.check_proxy().await;
+            super::inspect(&config).await
+        };
         tokio::pin!(inspect);
         loop {
             tokio::select! {
@@ -354,7 +358,7 @@ async fn serve(mut start: Start) -> Result<()> {
         return Err(STOP);
     }
     let session = db.submitted_cursor(&db.open()?, &start.request)?;
-    let turn = super::run_project(&db, &runtime, start.request, session, stream);
+    let turn = super::run_project(&db, &runtime, start.request, session, stream, Some(config));
     tokio::pin!(turn);
     let mut replies = tokio::task::JoinSet::new();
     loop {

@@ -330,7 +330,7 @@ async fn probe(url: Url, endpoint: &str) -> Result<Location> {
 
 // Measure a TCP handshake to the proxy, excluding DNS, TLS and the IP service.
 // A failed location lookup can still show that the proxy port was reachable.
-async fn tcp_ping(url: &Url) -> Option<u64> {
+pub(crate) async fn tcp_ping(url: &Url) -> Option<u64> {
     let host = url.host_str()?.trim_matches(['[', ']']);
     let port = url.port_or_known_default()?;
     tokio::time::timeout(Duration::from_secs(4), async {

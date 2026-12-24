@@ -14,12 +14,21 @@ type Props = {
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
   initialSources?: SharedSource[], profiles: Profile[], accounts: Accounts,
-  localText?: string, recover?: number,
+  localText?: string, recover?: number, unsent?: {text:string,context:string},
   accept: (context: string, fresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) => Promise<void>,
 }
 
 export const pair = (row: Exchange) => tr("You: {0}\nReply: {1}", row.text, row.answer)
 const interruptedPair = (row: Exchange) => tr('Interrupted request: {0}\nPartial reply: {1}', row.text, row.answer)
+export function progressText(row?: Turn) {
+  const steps = row?.steps?.map(step => {
+    if (typeof step === 'string') return step
+    const status = step.status === 'running' ? tr('Interrupted') : step.status === 'done' ? tr('Completed') : tr('Failed')
+    const counts = step.change ? ' (+' + step.change.added + ' −' + step.change.removed + ')' : ''
+    return [status,step.kind,step.detail].filter(Boolean).join(' · ') + counts
+  }) ?? []
+  return steps.length ? tr('Recorded steps · verify changes before repeating any action') + '\n' + steps.join('\n') : ''
+}
 const max = MAX_SHARED_CHARS
 
 function sessionMemory(cursor?: Turn) {
@@ -57,7 +66,7 @@ function SessionHistory({ completed, profiles, accounts, target }: {
   </details>
 }
 
-export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, unsent, project, target, status, rows, switching, startFresh, close, accept }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
@@ -69,6 +78,12 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
   const [problem, setProblem] = useState('')
   const [verify, retry] = useState(0)
   const [includeGit, setGitIncluded] = useState(false)
+  const interrupted = recover === undefined ? undefined : rows.find(t => t.id === recover && t.state !== 'done')
+  const log = useMemo(() => progressText(interrupted),[interrupted])
+  const [includeDraft, setDraft] = useState(false)
+  const [includePending, setPending] = useState(false)
+  const [includeLog, setLog] = useState(false)
+  const [includeOriginal, setOriginal] = useState(false)
   const [includeTask, setTask] = useState(false)
   const allowed = !project.blocked.includes(target.id)
   const busy = saving || confirming
@@ -134,7 +149,7 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
     edit(null)
   }
 
-  const prefix = [note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', includeLocal ? localText : ''].filter(Boolean).join('\n\n')
+  const prefix = [includeDraft ? unsent?.text : '', includePending ? unsent?.context : '', includeOriginal ? interrupted?.context : '', includeLog ? log : '', note ? project.note : '', includeTask ? task : '', includeGit ? gitText : '', includeLocal ? localText : ''].filter(Boolean).join('\n\n')
   const plan = useMemo(() => planContext(shareable.filter(t => selected.has(t.id)), row =>
     completedIds.has(row.id) ? pair(row) : interruptedPair(row),
     COMPACT_CHARS - prefix.length - (prefix ? 2 : 0), shorten), [shareable, completedIds, selected, prefix, shorten])
@@ -174,13 +189,30 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
           : <span className={problem ? 'warning' : ''}>{problem || tr("Checking working tree…")}</span>}
         {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
-      {(localText || project.note || task || git || shareable.length > 0) && <>
+      {!!interrupted?.attachments?.length && <p className="warning">{tr('Files from the interrupted request must be attached again.')}</p>}
+      {(unsent?.text || unsent?.context || log || interrupted?.context || localText || project.note || task || git || shareable.length > 0) && <>
         <div className="flex flex-wrap items-center">
           <strong className="mr-auto">{tr("What to share")}</strong>
           <button className="plain" onClick={selectAll} title={tr('Skip items already in this session')}>{tr('Select everything')}</button>
-          <button className="plain" onClick={() => { select(new Set()); setNote(false); setLocal(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
+          <button className="plain" onClick={() => { select(new Set()); setDraft(false); setPending(false); setLog(false); setOriginal(false); setNote(false); setLocal(false); setTask(false); setGitIncluded(false); edit(null) }}>{tr("Clear selection")}</button>
         </div>
         <div className="checklist">
+          {unsent?.text && <label className="check">
+            <input type="checkbox" checked={includeDraft} onChange={e => { setDraft(e.target.checked); edit(null) }} />
+            {tr('Include draft text')}
+          </label>}
+          {unsent?.context && <label className="check">
+            <input type="checkbox" checked={includePending} onChange={e => { setPending(e.target.checked); edit(null) }} />
+            {tr('Include context from the unsent request')}
+          </label>}
+          {log && <label className="check">
+            <input type="checkbox" checked={includeLog} onChange={e => { setLog(e.target.checked); edit(null) }} />
+            {tr('Include saved steps and file names')}
+          </label>}
+          {interrupted?.context && <label className="check">
+            <input type="checkbox" checked={includeOriginal} onChange={e => { setOriginal(e.target.checked); edit(null) }} />
+            {tr('Include previously shared context')}
+          </label>}
           {localText && <label className="check">
             <input type="checkbox" checked={includeLocal} onChange={e => { setLocal(e.target.checked); edit(null) }} />{tr('Loaded Codex messages')}
           </label>}

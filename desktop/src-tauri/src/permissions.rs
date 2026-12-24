@@ -324,6 +324,8 @@ async fn confirm_programs(target: &str) -> Result<()> {
 
 #[derive(Clone, Serialize)]
 pub struct Prompt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict: Option<String>,
     id: String,
     right: Right,
     detail: String,
@@ -483,6 +485,31 @@ impl Grant {
         effective(db, &self.project)
     }
 
+    pub(crate) async fn confirm_wait(
+        &self,
+        right: Right,
+        detail: String,
+        other: String,
+        stream: &Channel<Event>,
+    ) -> Result<()> {
+        let prompt = Prompt {
+            conflict: Some(other),
+            id: uuid::Uuid::new_v4().to_string(),
+            right,
+            detail,
+            host: false,
+            once: vec![],
+        };
+        match self
+            .prompts
+            .ask(&self.operation, &self.project, prompt, stream)
+            .await?
+        {
+            Answer::Once => Ok(()),
+            _ => Err(CLOSED),
+        }
+    }
+
     pub(crate) async fn authorize(
         &self,
         right: Right,
@@ -511,6 +538,7 @@ impl Grant {
             .filter(|key| rules[key] == Ask);
         let category = asked.next().ok_or(CLOSED)?;
         let prompt = Prompt {
+            conflict: None,
             id: uuid::Uuid::new_v4().to_string(),
             right: category,
             detail: detail.to_owned(),
@@ -732,6 +760,7 @@ mod tests {
         let prompts = Prompts::default();
         let stream = Channel::new(|_| Ok(()));
         let prompt = Prompt {
+            conflict: None,
             id: "one".into(),
             right: Terminal,
             detail: "test".into(),
@@ -842,6 +871,47 @@ mod tests {
         );
         revoked.unwrap();
         assert!(db.workspace().unwrap().permissions.projects.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_conflicting_write_can_be_declined_and_waiting_does_not_allow_stale_edits() {
+        let (_dir, db) = fixture();
+        let prompts = Arc::new(Prompts::default());
+        let stream = Channel::new(|_| Ok(()));
+        let mut one = db.file_area("first").unwrap().unwrap();
+        let mut two = db.file_area("first").unwrap().unwrap();
+        one.bind("first-op", "codex", prompts.clone());
+        two.bind("second-op", "codex", prompts.clone());
+        let path = one.root.join("shared.txt");
+        std::fs::write(&path, "original").unwrap();
+        let read = serde_json::json!({"tool":"project_read","arguments":{"path":"shared.txt"}});
+        let write = |text| {
+            serde_json::json!({"tool":"project_write",
+            "arguments":{"path":"shared.txt","content":text}})
+        };
+        assert_eq!(one.call(&read, &stream).await.0["success"], true);
+        assert_eq!(two.call(&read, &stream).await.0["success"], true);
+        assert_eq!(one.call(&write("first"), &stream).await.0["success"], true);
+        let pending = write("second");
+        let decide = async |answer| {
+            tokio::task::yield_now().await;
+            let id = prompts.0.lock().unwrap().keys().next().unwrap().clone();
+            assert!(prompts.target(&id, "first-op").is_err());
+            prompts.answer(&id, "second-op", answer).unwrap();
+        };
+        let (denied, ()) = tokio::join!(two.call(&pending, &stream), decide(Answer::Deny));
+        assert_eq!(denied.0["success"], false);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        let (stale, ()) = tokio::join!(two.call(&pending, &stream), async {
+            decide(Answer::Once).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            drop(one);
+        });
+        assert_eq!(stale.0["success"], false);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        assert_eq!(two.call(&read, &stream).await.0["success"], true);
+        assert_eq!(two.call(&pending, &stream).await.0["success"], true);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
     }
 
     #[tokio::test]

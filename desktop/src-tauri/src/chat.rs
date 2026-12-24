@@ -1,4 +1,6 @@
 pub(crate) mod background;
+pub(crate) mod checkpoint;
+pub(crate) mod consultation;
 mod notice;
 pub(crate) mod queue;
 mod reconnect;
@@ -145,6 +147,8 @@ impl Runtime {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[serde(default)]
+    subagents: bool,
     chat: String,
     generation: Generation,
     project: String,
@@ -411,25 +415,17 @@ impl Store {
                 e.0,
             ),
         };
-        if progress.step_offset > 0 {
-            tx.execute(
-                "UPDATE turn_context_info SET info=json_set(info,'$.stepOffset',?2)
-                 WHERE turn=?1 AND json_type(info,'$.followUps')='array'",
-                params![id, progress.step_offset],
-            )?;
-        }
+        checkpoint::details(
+            &tx,
+            id,
+            elapsed,
+            progress.tokens,
+            &progress.steps,
+            progress.step_offset,
+        )?;
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
             params![id, state, answer, error],
-        )?;
-        tx.execute(
-            "INSERT INTO turn_details(turn,elapsed,tokens,steps) VALUES(?1,?2,?3,?4)",
-            params![
-                id,
-                elapsed,
-                progress.tokens,
-                serde_json::json!(&progress.steps).to_string()
-            ],
         )?;
         tx.execute("UPDATE workspace SET revision=revision+1 WHERE id=1", [])?;
         tx.execute(
@@ -634,6 +630,9 @@ async fn connect_for_send(
     if cached.version != request.version {
         return Err(VERSION);
     }
+    if !cfg.checked_proxy {
+        cfg.check_proxy().await;
+    }
     if cfg.version().await? != request.version {
         return Err(VERSION);
     }
@@ -681,6 +680,7 @@ pub async fn send_codex_thread(
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let mut cfg = state.config("codex")?;
+    cfg.diagnostics = Some(stream.clone());
     if cfg.dir != Config::local_history(state.file.parent().ok_or(STALE)?)?.dir {
         return Err(Failure("Для отправки нужен стандартный каталог Codex."));
     }
@@ -727,7 +727,7 @@ pub async fn send_message(
     let mut request = request;
     request.authorize_context(&approvals)?;
     let session = state.cursor(&request)?;
-    run_project(&state, &runtime, request, session, stream).await
+    run_project(&state, &runtime, request, session, stream, None).await
 }
 
 async fn run_project(
@@ -736,12 +736,18 @@ async fn run_project(
     mut request: Request,
     session: Option<String>,
     stream: Channel<Event>,
+    checked: Option<Config>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
-    let cfg = state.config(&request.profile)?;
+    let mut cfg = state.config(&request.profile)?;
+    cfg.checked_proxy = checked
+        .as_ref()
+        .is_some_and(|earlier| earlier.same_proxy(&cfg));
+    cfg.subagents = request.subagents;
+    cfg.diagnostics = Some(stream.clone());
     let mut client = tokio::select! {
         biased;
         _=&mut stop=>return Err(STOP),
@@ -768,6 +774,12 @@ async fn run_project(
         );
     }
     let id = state.begin(&request)?;
+    progress.checkpoint = Some(checkpoint::Checkpoint::new(
+        state.clone(),
+        id,
+        request.operation.clone(),
+        started,
+    ));
     progress.inbox = Some(runtime.listen(&request, &client.status, Some(id))?);
     if let Some(review) = request.review {
         progress.context_info.shared = review.shared;
@@ -789,6 +801,7 @@ mod tests {
     use super::*;
     pub(super) fn request() -> Request {
         Request {
+            subagents: false,
             chat: "first".into(),
             generation: Generation {
                 service_tier: None,

@@ -8,15 +8,21 @@ import type { Conversation, Turn, Step, ToolAction } from '../ipc/workspace'
 import { publish } from './workspace'
 
 interface Request {
+  subagents?: boolean
   attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
   generation: { model: string, effort: string | null, serviceTier?: string }
   text: string, context: string, fresh: boolean, approval: string | null
 }
 
-type Progress = { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
+export type Progress = { kind:'checkpointFailed', value:boolean } | { kind:'stage', value:string } | { kind:'proxyPing', value:number | null } | { kind:'heartbeat', value:number } | { kind: 'running' } | { kind: 'permission', value: Prompt | null } | { kind: 'text' | 'step' | 'commentary' | 'preview', value: string } | { kind: 'action', value: ToolAction } | { kind: 'accepted' } | { kind: 'answer' } | { kind: 'tokens', value: number }
 type Addition = { after: number, text: string, attachments?: FilePreview[], pending?: boolean }
 export type Running = {
+  stage?: string
+  lastActivity?: number
+  checkpointFailed?:boolean
+  proxyPing?: number | null
+  subagents?: ToolAction[]
   background?: boolean
   queued?: boolean
   model?: string | null
@@ -80,7 +86,7 @@ function reveal(id: string, operation: string) {
     const remaining = text.length - shown
     shown += instant ? remaining : Math.min(remaining, Math.max(3, Math.ceil(remaining / (done ? 3 : 5))))
     if (shown < text.length && /[\uD800-\uDBFF]/.test(text[shown - 1]!)) shown++
-    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown), preview: '' } } })
+    useStreams.setState({ jobs: { ...state.jobs, [id]: { ...job, answer: text.slice(0, shown), preview: '', lastActivity: Date.now() } } })
     if (shown < text.length) timer = setTimeout(tick, text.length > 4096 ? 65 : 28)
     else done?.()
   }
@@ -181,13 +187,22 @@ function progress(id: string, operation: string, event: Exclude<Progress, { kind
   useStreams.setState(state => {
     const job = state.jobs[id]
     if (job?.operation !== operation) return state
-    const update = event.kind === 'running' ? { queued: false }
+    const update = event.kind === 'stage' ? { stage:event.value }
+      : event.kind === 'checkpointFailed' ? { checkpointFailed:event.value }
+      : event.kind === 'proxyPing' ? { proxyPing:event.value }
+      : event.kind === 'heartbeat' ? { lastActivity:event.value }
+      : event.kind === 'running' ? { queued: false }
       : event.kind === 'accepted' ? { accepted: true, queued: false }
       : event.kind === 'permission' ? { permission: event.value }
       : event.kind === 'tokens' ? { tokens: event.value }
       : event.kind === 'preview' ? { preview: ((job.preview ?? '') + event.value).slice(0, 4000) }
       : stepUpdate(job, event.value)
-    return { jobs: { ...state.jobs, [id]: { ...job, ...update } } }
+    const child = event.kind === 'action' && event.value.kind === 'subagent' ? event.value : undefined
+    const subagents = child
+      ? [...(job.subagents ?? []).filter(a => a.id !== child.id), child].sort((a,b) =>
+        a.id.localeCompare(b.id,'en',{numeric:true})).slice(0,32)
+      : job.subagents
+    return { jobs: { ...state.jobs, [id]: { ...job, lastActivity:Date.now(), ...update, subagents } } }
   })
 }
 
@@ -244,7 +259,7 @@ export async function followAgent(task: { operation: string, chat: string, profi
   }
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation = crypto.randomUUID()) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation: string = crypto.randomUUID()) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   background = background && localHead === undefined

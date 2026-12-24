@@ -1,0 +1,19 @@
+.schedule-toggle { position: relative; }
+.schedule-toggle[data-active=true]::after, .schedule-toggle[data-error=true]::after {
+  content: ''; position: absolute; right: 3px; top: 3px; width: 7px; height: 7px;
+  background: var(--accent); border-radius: 50%; box-shadow: 0 0 0 2px var(--surface);
+}
+.schedule-toggle[data-error=true]::after { background: var(--warning); }
+dialog.schedules { width: min(520px, 94vw); max-height: 85vh; overflow-y: auto; overflow-wrap: anywhere; }
+.schedules > p, .schedules small { font-size: 13px; color: var(--dim); margin: 5px 0; display: block; }
+.schedules form { background: var(--chosen); padding: 14px; border-radius: 14px; margin: 14px 0; }
+.schedules textarea { min-height: 72px; max-height: 26vh; }
+.schedule-fields, .schedule-item { display: flex; align-items: center; gap: 8px; }
+.schedule-fields { flex-wrap: wrap; }
+.schedule-fields input { flex: 2 1 200px; min-width: 0; }
+.schedule-fields select { flex: 1 1 130px; }
+.schedules .check { font-size: 13px; margin: 12px 0; }
+.schedule-item { padding: 12px 0; border-top: 1px solid var(--edge); }
+.schedule-item > div { flex: 1; min-width: 0; }
+.schedule-item p { max-height: 6em; overflow-y: auto; white-space: pre-wrap; }
+.schedules .warning { color: var(--warning); }

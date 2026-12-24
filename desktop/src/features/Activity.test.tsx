@@ -52,3 +52,17 @@ it('preserves real job states and only shows reported token counts', () => {
   rerender(<Activity job={{ ...job, answer: 'ok' }} />)
   expect(screen.getByText('Пишу ответ…')).toBeDefined()
 })
+it('reports actual connection progress, warns after silence and respects permission waits', () => {
+  vi.useFakeTimers()
+  const job = { ...task(), stage:'quota', proxyPing:0 }
+  const { rerender } = render(<Activity job={job} />)
+  expect(screen.getByText('Проверяю лимиты подписки…')).toBeDefined()
+  expect(screen.getByText('Прокси TCP · 0 мс')).toBeDefined()
+  act(() => vi.advanceTimersByTime(30000))
+  expect(screen.getByText(/Нет событий Codex уже 00:30/)).toBeDefined()
+  rerender(<Activity job={{ ...job, accepted:true, lastActivity:Date.now(), proxyPing:null }} />)
+  expect(screen.queryByText(/Нет событий Codex/)).toBeNull()
+  expect(screen.getByText('Порт прокси не ответил')).toBeDefined()
+  rerender(<Activity job={{ ...job, permission:{id:'test', right:'read', detail:'', host:false, once:[]} }} />)
+  expect(screen.queryByText(/Нет событий Codex/)).toBeNull()
+})

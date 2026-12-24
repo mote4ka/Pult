@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { useConsultations } from './state/consultations'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
 import { PermissionCard } from './features/AgentPermissions'
@@ -37,6 +38,7 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.setItem('theme', 'standard')
   localStorage.setItem('pult.release.seen', import.meta.env.VITE_PULT_VERSION)
+  useConsultations.setState({jobs:[]})
   useStreams.setState({ jobs: {}, status: {}, errors: {}, view: undefined })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -1005,6 +1007,119 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1)
   expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation })
   expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('reviews the exact text for an independent profile and never injects the result automatically', async () => {
+  const state = seed()
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models:[{id:args.profile,label:'Model ' + args.profile,default:true,efforts:['low','high'],preferred:'low'}],
+      ready:true,identity:'login-' + args.profile,version:'1',user:'test',plan:'Pro',windows:[],
+    }
+    if (cmd === 'approve_consultation') return 'separate-grant'
+    if (cmd === 'consult') return 'Independent finding'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model a')
+  fireEvent.change(screen.getByLabelText('Сообщение'), {target:{value:'private draft'}})
+  fireEvent.click(await screen.findByLabelText('Независимые субагенты'))
+  const panel = within(screen.getByRole('dialog',{name:'Независимые субагенты'}))
+  fireEvent.change(panel.getAllByRole('combobox')[0]!, {target:{value:'b'}})
+  fireEvent.change(panel.getByLabelText('Уровень рассуждения'), {target:{value:'high'}})
+  fireEvent.change(panel.getByLabelText('Задача субагента'), {target:{value:'Review'}})
+  fireEvent.change(panel.getByLabelText('Предпросмотр контекста'), {target:{value:'Only this'}})
+  fireEvent.click(panel.getByText('Проверить задачу'))
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'consult')).toBe(false)
+  fireEvent.click(panel.getByText('Отправить в «Личный»'))
+  await panel.findByText('Independent finding')
+  expect(invoke).toHaveBeenCalledWith('consult', expect.objectContaining({request:expect.objectContaining({
+    text:'Review',context:'Only this',profile:'b',identity:'login-b',approval:'separate-grant',
+    generation:{model:'b',effort:'high'},fresh:true,
+  })}))
+  fireEvent.click(panel.getByText('Проверить для «Студия»'))
+  expect((screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toContain('Independent finding')
+  expect(screen.getByDisplayValue('private draft')).toBeDefined()
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message','approve_context','choose_profile'].includes(cmd))).toBe(false)
+})
+
+it('keeps unsent text and previous approval separate after a failed connection check', async () => {
+  const state = seed()
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return {
+      models:[{id:'m',label:'Model',default:true,efforts:[],preferred:null}],
+      ready:true,identity:'login-' + args.profile,version:'1',user:'test',plan:'Pro',windows:[],
+    }
+    if (cmd === 'approve_context') return 'grant-for-a'
+    if (cmd === 'send_message') throw 'Preflight rejected'
+  }) as typeof invoke)
+  render(<App />)
+  await screen.findByText('Model')
+  const field = screen.getByLabelText('Сообщение')
+  fireEvent.change(field, {target:{value:'my unsent text'}})
+  fireEvent.click(screen.getByLabelText('Контекст'))
+  fireEvent.change(screen.getByLabelText('Предпросмотр контекста'),{target:{value:'reviewed earlier'}})
+  fireEvent.click(screen.getByText('Применить'))
+  await screen.findByText('Переданный контекст')
+  fireEvent.click(screen.getByRole('button',{name:'Отправить'}))
+  await screen.findByText('Preflight rejected')
+  expect((field as HTMLTextAreaElement).value).toBe('my unsent text')
+  fireEvent.change(screen.getByLabelText('Получатель'), {target:{value:'b'}})
+  const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toBe('')
+  fireEvent.click(screen.getByLabelText('Добавить текст черновика'))
+  expect(preview.value).toBe('my unsent text')
+  fireEvent.click(screen.getByLabelText('Добавить контекст неотправленного запроса'))
+  expect(preview.value).toContain('reviewed earlier')
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'approve_context')).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(1)
+})
+
+it('offers a reviewed recovery to a second account when the first is exhausted, without moving the queue', async () => {
+  const state = seed()
+  state.draftScope = 'alternate'
+  const chat = state.chats[0]!
+  chat.recipient = { id:'a', identity:'login-a' }
+  chat.turns = 1
+  chat.interrupted = true
+  const queueKey = 'pult.queue.v1:alternate'
+  const queue = JSON.stringify([{chat:chat.id,project:chat.project,profile:'a',identity:'login-a',items:['next task']}])
+  localStorage.setItem(queueKey,queue)
+  const status = (id:string) => ({
+    models:[{id:'m',label:'Model',default:true,efforts:[],preferred:null}],
+    ready:id === 'b',version:'1',identity:'login-' + id,user:'test',plan:'Pro',windows:[],
+  })
+  vi.mocked(isTauri).mockReturnValue(true)
+  vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+    if (cmd === 'workspace') return state
+    if (cmd === 'inspect_profile') return status(args.profile)
+    if (cmd === 'choose_profile') return [state,status(args.choice.profile)]
+    if (cmd === 'history') return [{
+      id:8,profile:'a',text:'Task A',context:'earlier material',answer:'partial',error:'The connection to Codex was interrupted.',state:'failed',
+      steps:[{id:'write',kind:'write',status:'done',detail:'changed.ts',change:{id:'temp',added:3,removed:1}}],
+    }]
+    if (cmd === 'approve_context') return 'approved'
+  }) as typeof invoke)
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Продолжить с другим аккаунтом'), {target:{value:'b'}})
+  const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+  expect(preview.value).toContain('Task A')
+  expect(preview.value).toContain('partial')
+  expect(preview.value).not.toContain('changed.ts')
+  expect(preview.value).not.toContain('earlier material')
+  fireEvent.click(screen.getByLabelText('Добавить сохранённые шаги и имена файлов'))
+  expect(preview.value).toContain('changed.ts (+3 −1)')
+  expect(preview.value).not.toContain('earlier material')
+  const expected = preview.value
+  fireEvent.click(screen.getByText('Перейти с контекстом'))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('approve_context', {review:expect.objectContaining({
+    context:expected,profile:'b',identity:'login-b',fresh:true,shared:[],
+  })}))
+  expect(localStorage.getItem(queueKey)).toBe(queue)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message','start_agent'].includes(cmd))).toBe(false)
 })
 
 it('recovers the last interrupted request alone, keeping the next message and requiring approval', async () => {
@@ -2226,8 +2341,13 @@ it('keeps histories and drafts isolated when working in two chats', async () => 
 })
 
 describe('Project message queue', () => {
-  async function runningChat() {
+  async function runningChat(delegating = false, dependency?: boolean) {
     let state: Snapshot = { ...seed(), draftScope: 'queue-tests' }
+    if (dependency !== undefined) {
+      state.chats[0]!.title = 'Primary'
+      state.chats.push({ ...state.chats[0]!, id:'sibling', title:'Build' })
+    }
+    let report!: (id: string, status: 'running' | 'done' | 'failed') => void
     let identity = 'first'
     let checking: Promise<void> | undefined
     const rows: any[] = []
@@ -2238,6 +2358,7 @@ describe('Project message queue', () => {
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
       if (cmd === 'workspace') return state
       if (cmd === 'agent_tasks') return []
+      if (cmd === 'tasks_succeeded') return dependency
       if (cmd === 'inspect_profile' && args.profile === 'a' && checking) await checking
       if (cmd === 'inspect_profile') return { models: [{ id:'m', label:'Test model', default:true, efforts:[], preferred:null }],
         ready:true, version:'1', identity:args.profile === 'a' ? identity : 'second', user:'user', plan:'Pro', windows:[] }
@@ -2245,6 +2366,9 @@ describe('Project message queue', () => {
       if (cmd === 'send_message') {
         requests.push(args.request)
         if (rejectNext) { rejectNext = false; throw 'Rejected before startup' }
+        report = (id, status) => args.stream.onmessage({ kind: 'action', value: {
+          id: 'subagent:' + id, kind: 'subagent', status, detail: 'Agent ' + id + ' · m',
+        } })
         args.stream.onmessage({kind:'accepted'})
         return new Promise<void>((resolve, reject) => {
           finish = (result = 'done') => {
@@ -2264,9 +2388,11 @@ describe('Project message queue', () => {
     const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
     const type = (value:string) => fireEvent.change(field, {target:{value}})
     type('First')
+    if (delegating) fireEvent.click(screen.getByRole('button', { name: 'Субагенты Codex' }))
     fireEvent.keyDown(field, {key:'Enter'})
     await screen.findByLabelText('Остановить')
     return {
+      report: (id: string, status: 'running' | 'done' | 'failed') => act(() => report(id, status)),
       field, type, requests, queue(value:string) {
         type(value)
         fireEvent.click(screen.getByText('В очередь'))
@@ -2282,6 +2408,70 @@ describe('Project message queue', () => {
       changeLogin: () => { identity = 'different' },
     }
   }
+
+  it.each([true, false])('waits for the selected operation and checks its outcome (%s)', async ok => {
+    const run = await runningChat(false, ok)
+    act(() => useStreams.setState(s => ({ jobs:{ ...s.jobs, sibling:{
+      ...s.jobs.atlas!, operation:'peer-operation', text:'Private peer task',
+    } } })))
+    run.type('After build')
+    fireEvent.click(screen.getByRole('button', {name:'Запустить после задач'}))
+    const dialog = within(screen.getByRole('dialog', { name:'Запустить после задач' }))
+    fireEvent.click(dialog.getByRole('checkbox', {name:/Build/}))
+    fireEvent.click(dialog.getByText('В очередь'))
+    await run.finish()
+    await screen.findByText('Reply 1')
+    expect(run.requests).toHaveLength(1)
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'tasks_succeeded')).toBe(false)
+    act(() => useStreams.setState(s => ({jobs:{ ...s.jobs, sibling:undefined }})))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('tasks_succeeded',
+      { project:'atlas', tasks:[['sibling','peer-operation']] }))
+    if (ok) {
+      await waitFor(() => expect(run.requests).toHaveLength(2))
+      expect(run.requests[1]).toMatchObject({text:'After build',context:'',profile:'a',chat:'atlas'})
+      await run.finish()
+      await screen.findByText('Reply 2')
+    } else {
+      await screen.findByText('Продолжить очередь')
+      expect(run.requests).toHaveLength(1)
+      expect(screen.getByText('After build')).toBeDefined()
+    }
+  })
+
+  it('shows only reported children, updates each circle in place and scopes delegation to one request', async () => {
+    const run = await runningChat(true)
+    const group = { name: 'Субагенты Codex' }
+    expect(run.requests[0].subagents).toBe(true)
+    expect(screen.getByRole('button', group).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('group', group)).toBeNull()
+    run.report('1','running')
+    run.report('2','running')
+    const orbit = within(screen.getByRole('group', group))
+    const first = orbit.getByRole('button', { name: /Agent 1/ })
+    expect(first.querySelectorAll('.agent-wave i')).toHaveLength(5)
+    fireEvent.click(first)
+    expect(orbit.getByRole('status').textContent).toContain('Студия')
+    run.report('1','done')
+    run.report('2','failed')
+    expect(first.getAttribute('data-state')).toBe('done')
+    expect(first.querySelector('.agent-wave')).toBeNull()
+    expect(orbit.getByRole('button', { name: /Agent 2/ }).getAttribute('data-state')).toBe('failed')
+    fireEvent.keyDown(document, { key:'Escape' })
+    expect(orbit.queryByRole('status')).toBeNull()
+    expect(orbit.getAllByRole('button')).toHaveLength(2)
+    run.queue('Ordinary')
+    await run.finish()
+    await waitFor(() => expect(run.requests).toHaveLength(2))
+    expect(run.requests[1].subagents).toBeUndefined()
+    expect(screen.queryByRole('group', group)).toBeNull()
+    fireEvent.click(screen.getByRole('button', group))
+    run.queue('Delegate this one')
+    await run.finish()
+    await waitFor(() => expect(run.requests).toHaveLength(3))
+    expect(run.requests[2].subagents).toBe(true)
+    await run.finish()
+    await screen.findByText('Reply 3')
+  })
 
   it('edits, deletes, reorders and dispatches once per success even in another project', async () => {
     const run = await runningChat()

@@ -136,6 +136,7 @@ impl Server {
         .await;
         let turn = self.receive("turn/start").await;
         assert_eq!(turn["params"]["threadId"], THREAD);
+        assert_eq!(turn["params"]["input"][0]["text"], "hello");
         assert_eq!(turn["params"]["serviceTier"], "fast");
         assert_eq!(turn["params"]["model"], "test");
         assert_eq!(turn["params"]["effort"], "ultra");
@@ -157,6 +158,14 @@ impl Server {
 }
 
 async fn run(pipe: &mut Pipe, progress: &mut Progress) -> Result<String> {
+    run_with_agents(pipe, progress, false).await
+}
+
+async fn run_with_agents(
+    pipe: &mut Pipe,
+    progress: &mut Progress,
+    enabled: bool,
+) -> Result<String> {
     let data = tempfile::tempdir().unwrap();
     let profile = crate::domain::Profile {
         id: uuid::Uuid::new_v4().to_string(),
@@ -166,11 +175,12 @@ async fn run(pipe: &mut Pipe, progress: &mut Progress) -> Result<String> {
         event_kind: None,
         event_date: None,
     };
-    let config = Config::new(&profile, data.path())?;
+    let mut config = Config::new(&profile, data.path())?;
+    config.subagents = enabled;
     let generation = Generation {
         service_tier: Some("fast".into()),
         model: "test".into(),
-        effort: Some("ultra".into()),
+        effort: Some(if enabled { "medium" } else { "ultra" }.into()),
     };
     let stream = tauri::ipc::Channel::new(|_| Ok(()));
     chat(
@@ -334,4 +344,167 @@ async fn a_stalled_rpc_identifies_the_stage() {
         assert!(start.elapsed() >= limit && start.elapsed() < limit + Duration::from_secs(1));
         assert!(result.unwrap_err().0.contains("timed out"));
     }
+}
+
+#[tokio::test]
+#[ignore = "Requires Codex CLI on PATH. Only reads configuration in a fresh temporary profile."]
+async fn local_subagent_configuration() {
+    let data = tempfile::tempdir().unwrap();
+    let profile = crate::domain::Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        provider: "codex".into(),
+        name: "test".into(),
+        enabled: true,
+        event_kind: None,
+        event_date: None,
+    };
+    let mut config = Config::new(&profile, data.path()).unwrap();
+    for enabled in [true, false] {
+        config.subagents = enabled;
+        let mut pipe = initialize(&config, &[]).await.unwrap();
+        let reply = rpc(
+            &mut pipe,
+            2,
+            "config/read",
+            json!({"includeLayers":false}),
+            PROTOCOL,
+        )
+        .await
+        .unwrap();
+        let cfg = &reply["config"];
+        assert_eq!(cfg["features"]["multi_agent_v2"], enabled);
+        assert_eq!(cfg["features"]["multi_agent_v2_dynamic_tools"], false);
+        assert_eq!(cfg["features"]["shell_tool"], false);
+        assert_eq!(subagents_enabled(&mut pipe).await.unwrap(), enabled);
+        pipe.finish().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn subagents_report_progress_without_stealing_the_parent_reply() {
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let mut progress = Progress::default();
+    let (reply, ()) = tokio::join!(run_with_agents(&mut pipe, &mut progress, true), async {
+        let start = server.receive("thread/start").await;
+        let rules = start["params"]["developerInstructions"].as_str().unwrap();
+        assert!(rules.contains("Only use Codex subagent collaboration tools"));
+        assert!(!rules.contains("Never use tools"));
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+            "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
+        let turn = server.receive("turn/start").await;
+        assert_eq!(turn["params"]["effort"], "medium");
+        let text = turn["params"]["input"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("hello\n\n"));
+        assert!(text.contains("Use Codex subagents"));
+        assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], false);
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        server.send(json!({"method":"item/tool/call","id":97,"params":{"threadId":"child","turnId":"current",
+            "tool":"project_read","arguments":{"path":"file"}}})).await;
+        let mut line = String::new();
+        server.0.read_line(&mut line).await.unwrap();
+        let denied: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(denied["id"], 97);
+        assert_eq!(denied["error"]["code"], -32601);
+        for kind in ["started", "completed"] {
+            server.send(json!({"method":"item/completed","params":{"threadId":THREAD,"turnId":"current",
+                "item":{"type":"subAgentActivity","id":kind,"kind":kind,"agentThreadId":"child","agentPath":"/root/check"}}})).await;
+            server.send(json!({"method":"item/agentMessage/delta","params":{"threadId":"child","turnId":"current","delta":"private"}})).await;
+        }
+        server.delta("current", "parent").await;
+        server.end().await;
+    });
+    assert_eq!(reply.unwrap(), "parent");
+    assert_eq!(progress.steps.len(), 1);
+    assert!(
+        matches!(&progress.steps[0],Step::Action(a) if a.kind=="subagent" && a.detail=="check" && a.status=="done")
+    );
+}
+#[tokio::test(start_paused = true)]
+async fn quota_and_transport_failures_keep_the_partial_reply_without_raw_errors() {
+    for (info, reason) in [
+        (json!("usageLimitExceeded"), LIMIT),
+        (
+            json!({"responseStreamDisconnected":{"httpStatusCode":502}}),
+            "The connection to Codex was interrupted.",
+        ),
+        (json!("unknown"), INCOMPLETE.0),
+    ] {
+        let (mut pipe, remote) = Pipe::simulated();
+        let mut server = Server(BufReader::new(remote));
+        let mut progress = Progress::default();
+        let (reply, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+            server.start().await;
+            server.delta("current", "partial").await;
+            server.send(json!({"method":"turn/completed","params":{"threadId":THREAD,
+                "turn":{"id":"current","status":"failed","error":{"codexErrorInfo":info,"message":"private"}}}})).await;
+        });
+        assert_eq!(reply.unwrap_err().0, reason);
+        assert_eq!(progress.partial, "partial");
+    }
+}
+#[tokio::test(start_paused = true)]
+async fn independent_consultation_uses_a_temporary_thread_without_project_tools() {
+    let data = tempfile::tempdir().unwrap();
+    let mut cfg = Config::new(
+        &crate::domain::Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            provider: "codex".into(),
+            name: "review".into(),
+            enabled: true,
+            event_kind: None,
+            event_date: None,
+        },
+        data.path(),
+    )
+    .unwrap();
+    cfg.ephemeral = true;
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let mut progress = Progress::default();
+    let generation = Generation {
+        model: "separate".into(),
+        effort: Some("high".into()),
+        service_tier: None,
+    };
+    let stream = tauri::ipc::Channel::new(|_| Ok(()));
+    let mut interrupt = None;
+    let (reply, ()) = tokio::join!(
+        chat(
+            &mut pipe,
+            &cfg,
+            None,
+            "review only",
+            &generation,
+            &mut interrupt,
+            &mut progress,
+            &stream
+        ),
+        async {
+            let req = server.receive("thread/start").await;
+            let params = &req["params"];
+            assert_eq!(params["ephemeral"], true);
+            assert_eq!(params["sandbox"], "read-only");
+            assert!(params.get("dynamicTools").is_none());
+            assert!(params.get("threadId").is_none());
+            server
+                .send(
+                    json!({"id":5,"result":{"thread":{"id":THREAD},"model":"separate",
+                "modelProvider":"openai","sandbox":{"type":"readOnly"},"cwd":params["cwd"]}}),
+                )
+                .await;
+            let turn = server.receive("turn/start").await;
+            assert_eq!(turn["params"]["input"][0]["text"], "review only");
+            assert_eq!(turn["params"]["model"], "separate");
+            assert_eq!(turn["params"]["effort"], "high");
+            server
+                .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+                .await;
+            server.delta("current", "result").await;
+            server.end().await;
+        }
+    );
+    assert_eq!(reply.unwrap().0, "result");
 }

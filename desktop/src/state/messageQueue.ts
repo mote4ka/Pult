@@ -1,8 +1,9 @@
 import type { Upload } from './attachments'
 
-export type QueuedMessage = { id: string, text: string, files: Upload[] }
+export type Dependency = [chat: string, operation: string]
+export type QueuedMessage = { id: string, text: string, files: Upload[], subagents?: boolean, after?: Dependency[] }
 export type Recipient = { chat: string, project: string, profile: string, identity: string }
-type Pause = 'manual' | 'interrupted' | 'unavailable' | 'recipient' | 'restored'
+type Pause = 'dependency' | 'manual' | 'interrupted' | 'unavailable' | 'recipient' | 'restored'
 export type ChatQueue = Recipient & {
   items: QueuedMessage[]
   waitingFor: string | null
@@ -42,9 +43,13 @@ export class MessageQueues {
         if (![chat, project, profile, identity].every(v => typeof v === 'string' && v)
             || !Array.isArray(row.items)) continue
         const items: QueuedMessage[] = []
-        for (const text of row.items) {
-          if (typeof text === 'string' && text.trim() && text.length <= 32000)
-            items.push({ id: crypto.randomUUID(), text, files: [] })
+        for (const saved of row.items) {
+          const text = typeof saved === 'string' ? saved : saved?.text
+          const after = saved?.after
+          if (typeof text !== 'string' || !text.trim() || text.length > 32000) continue
+          if (after !== undefined && (!Array.isArray(after) || after.length > 16 ||
+              !after.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string' && s)))) continue
+          items.push({ id: crypto.randomUUID(), text, files: [], ...(saved?.subagents === true ? {subagents:true} : {}), ...(after?.length ? { after } : {}) })
         }
         // Never arm a queue based on data from disk, even after a clean exit.
         if (items.length) this.chats.set(chat, { chat, project, profile, identity, items, waitingFor: null, paused: 'restored' })
@@ -79,7 +84,7 @@ export class MessageQueues {
   private serialized() {
     const rows = []
     for (const { chat, project, profile, identity, items } of this.chats.values()) {
-      const texts = items.filter(i => !i.files.length).map(i => i.text)
+      const texts = items.filter(i => !i.files.length).map(i => i.after?.length || i.subagents ? { text: i.text, after: i.after, subagents:i.subagents } : i.text)
       if (texts.length) rows.push({ chat, project, profile, identity, items: texts })
     }
     return rows.length ? JSON.stringify(rows) : null
@@ -120,11 +125,12 @@ export class MessageQueues {
     this.persist()
   }
 
-  add(route: Recipient, operation: string, text: string, files: Upload[]) {
+  add(route: Recipient, operation: string | null, text: string, files: Upload[], after: Dependency[] = [], subagents = false) {
     const q = this.chats.get(route.chat)
-    if (this.loadingFailed || (!text.trim() && !files.length) || text.length > 32000 || !route.identity || !operation
+    if (this.loadingFailed || (!text.trim() && !files.length) || text.length > 32000 || !route.identity || (!operation && !after.length)
+        || after.length > 16 || after.some(([chat, op]) => chat === route.chat || !op)
         || (q && !sameRecipient(q, route))) return false
-    const item = { id: crypto.randomUUID(), text, files }
+    const item = { id: crypto.randomUUID(), text, files, ...(subagents ? {subagents} : {}), ...(after.length ? { after } : {}) }
     this.put(q ? { ...q, items: [...q.items, item] } : { ...route, waitingFor: operation, items: [item] })
     return true
   }
@@ -155,6 +161,12 @@ export class MessageQueues {
     if (from < 0 || to < 0) return
     items.splice(to, 0, items.splice(from, 1)[0]!)
     this.put({ ...q, items })
+  }
+
+  unlink(chat: string, id: string) {
+    const q = this.chats.get(chat)
+    if (!q || q.sending === id) return
+    this.put({ ...q, paused: 'manual', items: q.items.map(i => i.id === id ? { ...i, after: [] } : i) })
   }
 
   remove(chat: string, id: string) {

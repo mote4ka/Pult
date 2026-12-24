@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { ArrowDownToLine, RefreshCw } from 'lucide-react'
 import { useAgents } from '../state/agents'
+import { useConsultations } from '../state/consultations'
 import { useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import { ReleaseNotes } from './ReleaseNotes'
@@ -119,7 +120,8 @@ function stageName(progress: Progress) {
 
 export function PendingUpdate({ updates, ready }: { updates: Updates, ready: () => boolean }) {
   const tasks = useAgents(s => s.tasks.length)
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting
   const busy = useWorkspace(s => s.busy)
   useEffect(() => {
     if (!updates.scheduled || tasks || running || busy || updates.checking || updates.progress) return
@@ -144,7 +146,8 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
   const [notes, show] = useState(false)
   const { available, checked, checking, progress, error, locationError, check, install, local, localAction } = updates
   const background = useAgents(s => s.tasks.length > 0)
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || background
+  const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting || background
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
     drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''

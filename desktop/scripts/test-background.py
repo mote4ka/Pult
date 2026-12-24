@@ -109,6 +109,8 @@ def check(binary, fixture, root):
     try:
         first = start("first")
         until(lambda: len(rows()) == 2)
+        until(lambda: db.execute("SELECT COUNT(*) FROM turns t JOIN turn_details d ON d.turn=t.id "
+                                 "WHERE t.state='stopped' AND t.answer='offline '").fetchone()[0] == 2)
         queue = sqlite3.connect(root / "desktop.agents", timeout=3)
         third = start("c")
         until(lambda: queue.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 3)
@@ -132,6 +134,9 @@ def check(binary, fixture, root):
         packets = [json.loads(line) for line in first.stdout]
         assert {"Reply": [1, None]} in packets, packets
         assert "End" in packets[-1]
+        stages = {p["Event"]["value"] for p in packets if p.get("Event", {}).get("kind") == "stage"}
+        assert {"version", "startup", "config", "account", "quota", "models", "thread", "confirm"} <= stages, stages
+        assert db.execute("SELECT answer FROM turns WHERE chat='first'").fetchone()[0] == "offline "
         until(lambda: "c" in rows())
         (root / "chat-workdir" / "finish").touch()
         assert third.wait(timeout=10) == 0
@@ -140,7 +145,7 @@ def check(binary, fixture, root):
         assert db.execute("SELECT COUNT(*) FROM turns WHERE answer='offline result'").fetchone()[0] == 2
         assert queue.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
         queue.close()
-        print("Verified two parallel workers, queue, cancellation, follow-up, replay and steering after parent exit and cleanup")
+        print("Verified connection stages, checkpoints, two parallel workers, queue, cancellation, follow-up, replay and steering after parent exit and cleanup")
     finally:
         close.set()
         if (root / "chat-workdir").is_dir():

@@ -165,6 +165,13 @@ export function PermissionCard({ prompt, operation, project, profile }: {
 }) {
   const [working, setWorking] = useState(false)
   const [error, fail] = useState('')
+  const jobs = useStreams(s => s.jobs)
+  const tasks = useAgents(s => s.tasks)
+  const chats = useWorkspace(s => s.data?.chats)
+  function taskName(id: string) {
+    const chat = tasks.find(t => t.operation === id)?.chat ?? Object.keys(jobs).find(k => jobs[k]?.operation === id)
+    return [chats?.find(c => c.id === chat)?.title, id.slice(0, 8)].filter(Boolean).join(' · ')
+  }
   async function answer(decision: 'once' | 'always' | 'deny') {
     if (working) return
     fail('')
@@ -177,19 +184,21 @@ export function PermissionCard({ prompt, operation, project, profile }: {
     }
   }
   return <section className="permission-card" aria-label={tr('Permission requested')}>
-    <header><Shield size={18} /><strong>{tr(permissionLabels[prompt.right])}</strong></header>
+    <header><Shield size={18} /><strong>{prompt.conflict ? tr('File in use by another task') : tr(permissionLabels[prompt.right])}</strong></header>
     <small>{project} · {profile} · {tr('Expires in 3 minutes')}</small>
     <pre dir="ltr" tabIndex={0}>{prompt.detail}</pre>
     {prompt.host && <p className="warning">{tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
-    <small>{tr('Always allow saves this category for all profiles in this project.')}</small>
+    {prompt.conflict ? <p className="warning">{tr('Writing now: {0}', taskName(prompt.conflict))}<br />
+      {tr('Waiting: {0}', taskName(operation))}<br />{tr('Wait up to a minute. Changed files must be read again.')}</p>
+      : <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}
     {prompt.once.length > 0 && <div className="permission-extra">
       {tr('Additional permissions for this run only')} · {prompt.once.map(key => tr(permissionLabels[key])).join(' · ')}
     </div>}
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="permission-buttons">
       <button disabled={working} onClick={() => answer('deny')}>{tr('Decline')}</button>
-      <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>
-      <button className="primary" disabled={working} onClick={() => answer('once')}>{tr('Allow once')}</button>
+      {!prompt.conflict && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>}
+      <button className="primary" disabled={working} onClick={() => answer('once')}>{prompt.conflict ? tr('Wait for file') : tr('Allow once')}</button>
     </div>
   </section>
 }

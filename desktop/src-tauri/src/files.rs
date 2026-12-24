@@ -258,6 +258,7 @@ impl Store {
                 operation: String::new(),
                 prompts: Default::default(),
             },
+            writer: None,
             seen: HashMap::new(),
             change: None,
         }))
@@ -283,6 +284,7 @@ pub struct FileArea {
     pub(crate) policy: i64,
     pub(crate) root: std::path::PathBuf,
     pub(crate) grant: Grant,
+    pub(crate) writer: Option<crate::writers::Writer>,
     seen: HashMap<String, String>,
     pub(crate) change: Option<crate::changes::Change>,
 }
@@ -371,6 +373,26 @@ impl FileArea {
             tool("project_delete","Delete one previously read text file or an empty directory on explicit request.",false),
             tool("project_write","Create or replace a UTF-8 file at an authorized path. Use only for requested edits. Read existing files first in this turn.",true)
         ])
+    }
+
+    pub(crate) fn write_path(&self, path: &str) -> Result<PathBuf> {
+        let target = Path::new(path);
+        if target.is_absolute() {
+            let name = target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| allowed(n))
+                .ok_or(FILE)?;
+            return Ok(self.external_dir(target.parent().ok_or(FILE)?)?.join(name));
+        }
+        let (_, name) = self.location(path)?;
+        let absolute = self.root.join(path);
+        Ok(absolute
+            .parent()
+            .ok_or(FILE)?
+            .canonicalize()
+            .map_err(|_| FILE)?
+            .join(name))
     }
 
     fn location(&self, path: &str) -> Result<(Dir, String)> {

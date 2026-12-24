@@ -101,3 +101,16 @@ it('keeps a restored queue reachable when the first request left no history', ()
   restored.clear()
   expect(emptyChat(chat, restored)).toBe(true)
 })
+
+it('binds a queued request to specific turns in other chats, including on restore', () => {
+  const q = new MessageQueues('scope', true, vi.fn())
+  expect(q.add(route, null, 'build', [])).toBe(false)
+  expect(q.add(route, null, 'build', [], [[route.chat,'op']])).toBe(false)
+  expect(q.add(route, null, 'build', [], [['a','first'], ['b','second']])).toBe(true)
+  const restored = new MessageQueues('scope', true, vi.fn())
+  const pending = restored.chats.get('chat')!
+  expect(pending.paused).toBe('restored')
+  expect(pending.items[0]?.after).toEqual([['a','first'], ['b','second']])
+  restored.unlink('chat', pending.items[0]!.id)
+  expect(restored.chats.get('chat')).toMatchObject({paused:'manual', items:[{text:'build',after:[]}]})
+})

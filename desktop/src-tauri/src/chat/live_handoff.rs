@@ -125,6 +125,7 @@ async fn two_profile_handoff() {
             _=>("Use the original test labels from our first exchange and the Receipt from the quoted background. Reply only with the values of Shared|Private|Receipt separated by pipes, no spaces.".into(),format!("Вы: {}\nОтвет: {}",history[1].text,history[1].answer),format!("{shared}|{private}|{receipt}")),
         };
         let mut r = Request {
+            subagents: false,
             project: "first".into(),
             chat: "first".into(),
             generation: generation.clone(),

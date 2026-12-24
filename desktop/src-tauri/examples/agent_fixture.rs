@@ -40,6 +40,9 @@ fn main() {
         };
         emit(json!({"id":data["id"],"result":result}));
         if method == "turn/start" {
+            emit(json!({"method":"item/agentMessage/delta","params":{
+                "threadId":thread,"turnId":"fixture-turn","delta":"offline "
+            }}));
             let id = thread.clone();
             std::thread::spawn(move || {
                 // A file barrier lets the test deliberately fill both slots.
@@ -50,7 +53,7 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 emit(json!({"method":"item/agentMessage/delta","params":{
-                    "threadId":id,"turnId":"fixture-turn","delta":"offline result"
+                    "threadId":id,"turnId":"fixture-turn","delta":"result"
                 }}));
                 emit(json!({"method":"turn/completed","params":{"threadId":id,
                     "turn":{"id":"fixture-turn","status":"completed"}

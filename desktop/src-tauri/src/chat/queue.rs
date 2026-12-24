@@ -69,7 +69,7 @@ pub(super) fn profile_guard(store: &Store, id: &str, login: bool) -> Result<File
     lock(store, "profile", id, login).map_err(|_| LOGIN_BUSY)
 }
 
-pub(super) fn chat_guard(store: &Store, id: &str) -> Result<File> {
+pub(crate) fn chat_guard(store: &Store, id: &str) -> Result<File> {
     lock(store, "chat", id, true)
 }
 

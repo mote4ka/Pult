@@ -14,6 +14,7 @@ mod providers;
 mod proxy;
 mod recovery;
 mod repository;
+mod schedules;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ mod transfer;
 mod tray;
 mod updates;
 mod workbench;
+mod writers;
 
 use chat::{cancel_turn, choose_profile, inspect_profile, login_profile, send_message, Runtime};
 use context::{approve_context, Approvals};
@@ -109,6 +111,38 @@ async fn apply_change(
 }
 
 #[tauri::command]
+async fn tasks_succeeded(
+    state: State<'_, Store>,
+    project: String,
+    tasks: Vec<(String, String)>,
+) -> Result<bool> {
+    worker(state, move |store| {
+        completed_tasks(&store, &project, &tasks)
+    })
+    .await
+}
+
+fn completed_tasks(store: &Store, project: &str, tasks: &[(String, String)]) -> Result<bool> {
+    if tasks.is_empty() || tasks.len() > 16 {
+        return Ok(false);
+    }
+    let mut db = store.open()?;
+    let tx = db.transaction()?;
+    let mut done = tx.prepare(
+        "SELECT EXISTS(SELECT 1 FROM operations o JOIN turns t ON t.id=o.turn_id
+        WHERE o.id=?1 AND t.chat=?2 AND t.project=?3 AND t.state='done')",
+    )?;
+    for (chat, op) in tasks {
+        if !done.query_row(rusqlite::params![op, chat, project], |row| {
+            row.get::<_, bool>(0)
+        })? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[tauri::command]
 async fn history(state: State<'_, Store>, chat: String) -> Result<Vec<Turn>> {
     worker(state, move |db| db.history(&chat)).await
 }
@@ -156,6 +190,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(files::PendingFolder::default()))
         .manage(Runtime::default())
         .manage(Approvals::default())
+        .manage(chat::consultation::Consent::default())
         .setup(|app| {
             let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
             let legacy = data_dir("PULT_DATA_DIR", || {
@@ -204,6 +239,8 @@ pub fn run() {
             approve_context,
             apply_change,
             history,
+            tasks_succeeded,
+            schedules::schedules,
             usage_report,
             attachments::preview_image,
             changes::preview_change,
@@ -221,8 +258,29 @@ pub fn run() {
             chat::queue::agent_tasks,
             chat::queue::cancel_agent,
             send_message,
+            chat::consultation::approve_consultation,
+            chat::consultation::consult,
             cancel_turn
         ])
         .run(tauri::generate_context!())
         .expect("Pult failed to start");
+}
+
+#[test]
+fn task_dependencies_require_the_exact_successful_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("test.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    store.workspace().unwrap();
+    store.open().unwrap().execute_batch("INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+      VALUES(1,'first','codex','test','q','','a','done','',1,'first'),
+            (2,'first','codex','test','q','','','stopped','',2,'first');
+      INSERT INTO operations VALUES('one',1),('two',2);").unwrap();
+    let a = ("first".to_owned(), "one".to_owned());
+    let b = ("first".to_owned(), "two".to_owned());
+    assert!(completed_tasks(&store, "first", std::slice::from_ref(&a)).unwrap());
+    assert!(!completed_tasks(&store, "other", std::slice::from_ref(&a)).unwrap());
+    assert!(!completed_tasks(&store, "first", &[a, b]).unwrap());
 }

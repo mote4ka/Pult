@@ -197,6 +197,45 @@ impl FileArea {
             }
             self.grant.authorize(right, &[], &detail, stream).await?;
             self.verify_root()?;
+            if matches!(tool, "project_write" | "project_delete" | "project_mkdir") {
+                let target = self.write_path(path)?;
+                if self.writer.is_none() {
+                    self.writer = Some(crate::writers::Writer::new(&self.grant.store)?);
+                }
+                let claim = || {
+                    self.writer.as_ref().ok_or(FAILED)?.claim(
+                        &self.grant.store,
+                        &self.grant.operation,
+                        &target,
+                    )
+                };
+                if let Some(other) = claim()? {
+                    self.grant
+                        .confirm_wait(
+                            right,
+                            format!("{location}{tool} · {path}"),
+                            other.clone(),
+                            stream,
+                        )
+                        .await?;
+                    // Wait without holding a SQLite transaction. Never steal the other
+                    // writer's path or extend consent to a different owner.
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+                    while let Some(owner) = claim()? {
+                        if owner != other || tokio::time::Instant::now() >= deadline {
+                            return Err(Failure(
+                                "The file is still busy. Read it again before retrying.",
+                            ));
+                        }
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                    }
+                    self.grant.authorize(right, &[], &detail, stream).await?;
+                    self.verify_root()?;
+                    if self.write_path(path)? != target {
+                        return Err(MOVED);
+                    }
+                }
+            }
             let result = if external {
                 self.run_external(tool, path, args)
             } else {

@@ -6,6 +6,12 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.29.0', "Recover partial replies and review interrupted tasks with another account."],
+  ['0.28.2', "Run independent Codex subagents with their own account, model and reasoning effort."],
+  ['0.28.1', "See connection stages, proxy latency and periods without Codex activity."],
+  ['0.28.0', 'Delegate work to Codex subagents and follow their activity on the right.'],
+  ['0.27.2', 'Schedule one-time, daily or weekly tasks with your approval.'],
+  ['0.27.1', 'Link tasks and check for conflicting file edits across agents.'],
   ['0.27.0', 'Queue messages while Codex works. Edit, reorder or pause them before they are sent.'],
   ['0.26.11', 'Codex uses the profile proxy before the system proxy. SOCKS5 connections are checked before sending.'],
   ['0.26.10', 'Paste a proxy line, review the login and password, and measure TCP latency to the proxy.'],

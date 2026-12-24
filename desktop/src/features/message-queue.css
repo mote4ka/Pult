@@ -69,3 +69,10 @@
   font-variant-numeric: tabular-nums;
 }
 .thread-queue[data-paused=true] { background: color-mix(in srgb, var(--warning) 18%, transparent); }
+
+.task-links { width: min(440px, 94vw); overflow-wrap: anywhere; }
+.task-links p { margin: 12px 0; color: var(--dim); }
+.task-links label { margin-block: 10px; }
+.task-links .primary { margin-top: 12px; }
+.message-queue .unlink-after { font-size: 11px; flex: none; padding: 3px 6px; background: var(--chosen); }
+.editor-actions:has(.task-links) { flex-wrap: wrap; }

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { locale, stepText, tr } from '../i18n'
 import { thinkingMessages } from '../messages'
 import { useEffect, useMemo, useState } from 'react'
-import { Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
+import { Network, Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
 import type { Step, ToolAction } from '../ipc/workspace'
 import { Files } from './Attachments'
 import type { Running } from '../state/streams'
@@ -23,6 +23,7 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
     write: [FilePenLine, tr('Write file')], edit: [FilePenLine, tr('File changes')],
     file: [FileSearch, tr('File operation')], command: [Terminal, tr('Command')],
     search: [Globe, tr('Web search')], view: [Images, tr('View image')], compact: [Minimize2, tr('Context compaction')],
+    subagent: [Network, tr('Codex subagents')],
     tool: [Wrench, tr('Tool call')], plan: [ListChecks, tr('Task plan')],
   } as const
   const [Icon, title] = Object.hasOwn(labels, item.kind) ? labels[item.kind] : labels.tool
@@ -124,6 +125,17 @@ function thinkingOrder(operation: string) {
   return keys
 }
 
+const connectionStages = {
+  version:'Checking the CLI version', proxy:'Checking the profile proxy', startup:'Starting Codex CLI',
+  config:'Checking CLI settings', account:'Verifying sign-in', quota:'Checking subscription limits',
+  models:'Loading available models', thread:'Opening a session', resume:'Resuming the Codex session',
+  confirm:'Waiting for Codex to accept the request',
+} as const
+
+export function stageLabel(stage?: string) {
+  return stage && Object.hasOwn(connectionStages,stage) ? tr(connectionStages[stage as keyof typeof connectionStages]) : undefined
+}
+
 function WorkLine({ job }: { job: Running }) {
   const stages = useMemo(() => thinkingOrder(job.operation), [job.operation])
   const [now, tick] = useState(Date.now)
@@ -133,15 +145,25 @@ function WorkLine({ job }: { job: Running }) {
   }, [])
   const elapsed = Math.max(0, now - job.started)
   const state = job.queued ? tr('Queued') : job.permission ? tr('Waiting for permission')
-    : job.answer ? tr('Writing a reply') : undefined
+    : job.answer ? tr('Writing a reply') : job.accepted ? undefined : stageLabel(job.stage)
+  const idle = now - (job.lastActivity ?? job.started)
+  const quiet = idle >= 30000 && !job.permission && !job.queued && !job.ending &&
+    !job.steps.some(s => typeof s !== 'string' && s.status === 'running' && s.id.startsWith('project:'))
   const label = state ?? tr(stages[Math.floor(elapsed / 5000) % stages.length]!)
-  return <div className="work-line">
+  return <><div className="work-line">
     <Asterisk aria-hidden="true" />
     <span role="status" aria-label={state ?? tr('Thinking')}>
       <span aria-hidden="true">{label}…</span>
     </span>
     <span className="work-stats">(<time>{duration(elapsed)}</time>{!!job.tokens && ' · ' + tokenCount(job.tokens)})</span>
   </div>
+    {job.proxyPing !== undefined && <small className={job.proxyPing === null ? 'warning' : 'work-stats'}>
+      {job.proxyPing === null ? tr('Proxy port did not respond') : tr('Proxy TCP · {0} ms', job.proxyPing)}
+    </small>}
+    {quiet && <div role="status" className="warning">{job.proxyPing === undefined
+      ? tr('No Codex events for {0}.', duration(idle))
+      : tr('No Codex events for {0}. Check the connection and profile proxy.', duration(idle))}</div>}
+  </>
 }
 
 export function Activity({ job }: { job: Running }) {
@@ -155,6 +177,7 @@ export function Activity({ job }: { job: Running }) {
     </details> : null}
     <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
     <FileChanges steps={job.steps} />
+    {job.checkpointFailed && <small className="warning" role="alert">{tr('Could not save progress. Retrying locally.')}</small>}
     <WorkLine job={job} />
   </div>
 }

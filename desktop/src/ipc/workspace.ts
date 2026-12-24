@@ -65,7 +65,7 @@ export interface Snapshot {
 }
 export interface ToolAction {
   id: string
-  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan'
+  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan' | 'subagent'
   status: 'running' | 'done' | 'failed'
   detail: string
   durationMs?: number | null

@@ -29,6 +29,7 @@ export interface AgentPermissions {
   presets: Record<Preset, Rules>
 }
 export interface Prompt {
+  conflict?: string
   id: string
   right: Right
   detail: string
