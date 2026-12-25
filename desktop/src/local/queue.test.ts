@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { forReview, prepare, prompt, Queue, restore, type Plan } from './agents'
+import { forReview, prepare, prompt, Queue, restore, type Plan } from './queue'
 
 const fast = { name: 'qwen2.5:1.5b', digest: 'abc' }
 const coder = { name: 'qwen2.5-coder:7b', digest: 'def' }

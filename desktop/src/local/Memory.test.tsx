@@ -8,7 +8,7 @@ import { transmit } from '../state/streams'
 import { MemoryPanel, MemoryPicker, MemoryProvider } from './Memory'
 import { Agents } from './AgentQueue'
 import { CodexReview } from './CodexReview'
-import { task } from './agents'
+import { task } from './queue'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true, Channel: class {} }))
 vi.mock('../state/streams', async importOriginal => ({
