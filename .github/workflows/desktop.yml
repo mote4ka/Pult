@@ -89,7 +89,7 @@ jobs:
           done
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
       - name: Verify Codex Web in the main window without signing in
-        if: github.event_name == 'workflow_dispatch' && inputs.build == 'Test all platforms'
+        if: github.event_name == 'workflow_dispatch' && (inputs.build == 'Test all platforms' || inputs.build == 'Apple Silicon')
         run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example inline_web
       - name: Build Windows executable and per-user installer
         if: runner.os == 'Windows'
@@ -146,6 +146,9 @@ jobs:
           extracted="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
           python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
+      - name: Test macOS updates with the packaged application in a disposable directory
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon'
+        run: /bin/bash scripts/test-update-macos.sh "$PWD/Pult-macOS.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:

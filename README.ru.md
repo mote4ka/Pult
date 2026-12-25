@@ -4,7 +4,7 @@
 
 Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
 
-**Desktop 0.30.5 · В разработке** · [Скачать для Windows, Apple Silicon и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
+**Desktop 0.31.1 · Бета для Apple Silicon** · [Как скачать или обновить Pult на Mac](desktop/README.md#обновление-на-mac) · [Скачать для Windows, Apple Silicon и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
 
 В чатах проектов видны этапы подключения, частичные ответы сохраняются локально. Для независимых субагентов можно выбрать отдельные аккаунты и модели. Перед передачей результата или продолжением задачи с другого аккаунта проверьте текст в предпросмотре.
 

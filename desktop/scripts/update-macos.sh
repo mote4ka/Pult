@@ -3,55 +3,69 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-die() { printf 'Пульт: %s\n' "$*" >&2; exit 1; }
+die() { printf 'Pult: %s\n' "$*" >&2; exit 1; }
 
-version=0.9.7
+here=$(cd "$(dirname "$0")" && pwd)
 app=/Applications/Pult.app
 data=${PULT_DESKTOP_DATA_DIR:-"$HOME/Library/Application Support/app.pult.desktop"}
 [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64) == 1 ]] || die 'Нужен Mac с Apple Silicon.'
-latest=false
-if [[ $# == 1 && ( $1 == --latest || $1 == --check ) ]]; then
-  here=$(cd "$(dirname "$0")" && pwd)
-  [[ -f "$here/MacRelease.swift" ]] || die 'Запустите проверку из репозитория Пульта.'
-  via_git=false
+actions=false
+if [[ ${1:-} == --actions ]]; then
+  [[ $# == 1 || $# == 2 ]] || die 'Укажите --actions и при необходимости путь к архиву GitHub Actions.'
+  # The only trusted inputs are this checkout and GitHub metadata for an
+  # approved workflow, branch and exact commit. Never run files from the ZIP.
+  gh_bin=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v gh) || die 'Установите GitHub CLI и выполните gh auth login.'
+  api() { "$gh_bin" api --hostname github.com "repos/mote4ka/Pult/$1" "${@:2}"; }
+  head=$(git -C "$here" rev-parse --verify HEAD) || die 'Запустите команду из репозитория Pult.'
+  [[ $head =~ ^[0-9a-f]{40}$ ]] || die 'Не удалось проверить коммит.'
+  version=$(plutil -extract version raw -o - "$here/../package.json")
+  [[ $version =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || die 'Не удалось проверить версию.'
+  run=$(api "actions/workflows/desktop.yml/runs?branch=integration%2Fpult-031&head_sha=$head&event=workflow_dispatch&status=success&per_page=10" \
+    --jq '[.workflow_runs[] | select(.head_repository.full_name=="mote4ka/Pult" and .head_branch=="integration/pult-031" and .conclusion=="success")] | first | .id // empty') || die 'Проверьте доступ к GitHub через gh auth status.'
+  [[ $run =~ ^[0-9]+$ ]] || die 'Для этого коммита ещё нет успешной тестовой сборки. Проверьте GitHub Actions.'
+  info=$(api "actions/runs/$run/artifacts" --jq \
+    '[.artifacts[] | select(.name=="Pult-macOS" and .expired==false)] | if length==1 then .[0] | [.id,.digest,.workflow_run.head_sha] | @tsv else empty end') || die 'Не удалось получить данные архива.'
+  read -r artifact digest commit extra <<< "$info"
+  [[ $artifact =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ && $commit == "$head" && -z $extra ]] || die 'Нет проверяемого архива Pult-macOS для этого коммита.'
+  actions=true
+  printf 'Pult %s · GitHub Actions %s · %.12s\n' "$version" "$run" "$head"
+elif [[ $# == 1 && ( $1 == --latest || $1 == --check ) ]]; then
+  [[ -f "$here/MacRelease.swift" ]] || die 'Запустите проверку из репозитория Pult.'
+  via_feed=false
   if releases=$(curl -q -fsL --proto '=https' --proto-redir '=https' --max-time 30 \
     -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/mote4ka/Pult/releases?per_page=100'); then
     # A successful response with invalid metadata must still fail closed.
     info=$(xcrun swift "$here/MacRelease.swift" <<< "$releases") || die 'Ошибка проверки выпуска. Установка отменена.'
     read -r tag expected extra <<< "$info"
   else
-    # Public tags and published SHA256SUMS also work without REST API quota.
-    # Query the fixed upstream without changing the user's checkout or tags.
-    echo 'Список выпусков GitHub недоступен. Проверяем теги через Git.' >&2
-    tag=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.followRedirects=false \
-      -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --refs --tags --sort=-version:refname \
-      https://github.com/mote4ka/Pult.git 'refs/tags/mac-*-beta.*' | \
-      awk '!found && $2 ~ /^refs\/tags\/mac-[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$/ {
-        print substr($2, 11); found=1
-      }') || die 'Не удалось получить теги GitHub. Установка отменена.'
+    # Even a Windows-only release carries the last complete platform feed.
+    echo 'Список выпусков GitHub недоступен. Проверяем latest.json.' >&2
+    feed=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 30 \
+      'https://github.com/mote4ka/Pult/releases/latest/download/latest.json' | \
+      plutil -extract version raw -o - -) || die 'Не удалось проверить latest.json.'
+    tag="v$feed"
     extra=''
-    via_git=true
+    via_feed=true
   fi
-  [[ -z $extra && $tag =~ ^mac-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})-beta\.[0-9]{1,12}$ ]] || die 'Некорректный выпуск для Mac.'
-  version=${BASH_REMATCH[1]}
-  if [[ $via_git == true ]]; then
+  [[ -z $extra && $tag =~ ^(mac-|v)([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})(-beta\.[0-9]{1,12})?$ ]] || die 'Некорректный выпуск для Mac.'
+  version=${BASH_REMATCH[2]}
+  if [[ $via_feed == true ]]; then
     expected=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --retry 2 \
       "https://github.com/mote4ka/Pult/releases/download/$tag/SHA256SUMS" | \
       awk '$2 == "Pult-macOS.zip" { n++; hash=$1; if (NF != 2) bad=1 }
         END { if (n != 1 || bad) exit 1; print hash }') || \
       die 'Не удалось проверить SHA-256 последнего выпуска. Установка отменена.'
   fi
-  latest=true
+  [[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте SHA-256.'
+  printf 'Pult для Mac · %s\n' "$tag"
+  if [[ $1 == --check ]]; then exit 0; fi
 else
   [[ $# == 2 || $# == 3 ]] || die 'Ожидаются тег, SHA-256 и при необходимости путь к ZIP.'
   tag=$1
   expected=$2
-  [[ $tag =~ ^mac-0\.9\.7-beta\.[0-9]+$ ]] || die 'Проверьте тег выпуска.'
-fi
-[[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте SHA-256.'
-if [[ $latest == true ]]; then
-  printf 'Пульт для Mac · %s\n' "$tag"
-  if [[ $1 == --check ]]; then exit 0; fi
+  [[ $tag =~ ^(mac-|v)([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})(-beta\.[0-9]{1,12})?$ ]] || die 'Проверьте тег выпуска.'
+  version=${BASH_REMATCH[2]}
+  [[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Проверьте SHA-256.'
 fi
 [[ $data == /* && -w /Applications ]] || die 'Проверьте путь к данным и права записи в «Программы».'
 [[ ! -L "$app" ]] || die 'Путь установки занят символической ссылкой.'
@@ -59,12 +73,12 @@ fi
 check_closed() {
   local result=0
   pgrep -x 'Pult|pult-desktop' >/dev/null || result=$?
-  [[ $result == 1 ]] || die 'Закройте Пульт через ⌘Q и повторите обновление.'
+  [[ $result == 1 ]] || die 'Закройте Pult через ⌘Q и повторите обновление.'
 }
 
 plist() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist"; }
 check_id() {
-  [[ $(plist "$1" CFBundleIdentifier) == app.pult.desktop ]] || die 'Не удалось подтвердить идентификатор Пульта.'
+  [[ $(plist "$1" CFBundleIdentifier) == app.pult.desktop ]] || die 'Не удалось подтвердить идентификатор Pult.'
 }
 
 check_closed
@@ -97,7 +111,20 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 zip="$stage/Pult-macOS.zip"
-if [[ $# == 3 ]]; then
+if [[ $actions == true ]]; then
+  outer="$stage/actions.zip"
+  if [[ $# == 2 ]]; then
+    cat < "$2" > "$outer"
+  else
+    api "actions/artifacts/$artifact/zip" > "$outer" || die 'Не удалось скачать сборку. Проверьте gh auth status.'
+  fi
+  actual=$(shasum -a 256 "$outer")
+  [[ ${actual%% *} == "${digest#sha256:}" ]] || die 'Контрольная сумма архива GitHub Actions не совпала.'
+  unzip -p "$outer" Pult-macOS.zip > "$zip"
+  manifest=$(unzip -p "$outer" Pult-macOS.zip.sha256)
+  [[ $manifest =~ ^([0-9a-f]{64})[[:blank:]]+Pult-macOS\.zip$ ]] || die 'Не удалось проверить вложенный ZIP.'
+  expected=${BASH_REMATCH[1]}
+elif [[ $# == 3 ]]; then
   cat < "$3" > "$zip"
 else
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 \
@@ -112,11 +139,11 @@ codesign --verify --deep --strict "$new"
 check_id "$new"
 [[ $(plist "$new" CFBundleShortVersionString) == "$version" ]] || die 'Версия в ZIP отличается от ожидаемой.'
 exe=$(plist "$new" CFBundleExecutable)
-[[ $exe == pult-desktop && -x "$new/Contents/MacOS/$exe" ]] || die 'Не найден исполняемый файл Пульта.'
+[[ $exe == pult-desktop && -x "$new/Contents/MacOS/$exe" ]] || die 'Не найден исполняемый файл Pult.'
 lipo "$new/Contents/MacOS/$exe" -verify_arch arm64
 
-if [[ $latest == true && -d "$app" ]] && diff -qr "$app" "$new" >/dev/null; then
-  printf 'Пульт %s уже установлен.\n' "$version"
+if [[ -d "$app" ]] && diff -qr "$app" "$new" >/dev/null; then
+  printf 'Pult %s уже установлен.\n' "$version"
   exit 0
 fi
 
@@ -137,5 +164,5 @@ fi
 check_closed
 if [[ -e "$app" ]]; then mv "$app" "$stage/previous.app"; fi
 mv "$new" "$app"
-printf 'Установлен Пульт %s.\n' "$version"
-open "$app" || printf 'Откройте Пульт в «Программах» и проверьте сообщение macOS.\n' >&2
+printf 'Установлен Pult %s.\n' "$version"
+open "$app" || printf 'Откройте Pult в «Программах» и проверьте сообщение macOS.\n' >&2

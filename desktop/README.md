@@ -4,6 +4,25 @@
 
 Pult подключается к ChatGPT через Codex CLI. Если клиента ещё нет, его можно установить в разделе «Аккаунты» → «Как подключить». Профили отключённого сервиса остаются в базе, сообщения отображаются с подписью «Архивный профиль».
 
+## Обновление на Mac
+
+Приоритет ветки `integration/pult-031` — macOS на Apple Silicon. Тестовые сборки доступны в [GitHub Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031). На macOS 12–13 доступен Web 1, на macOS 14 и новее — Web 1–9.
+
+**Из репозитория.** Нужны Git и [GitHub CLI](https://cli.github.com/) с доступом к Actions. При первом запуске выполните `gh auth login`. Дождитесь завершения задач, сохраните черновики и закройте Pult через ⌘Q. Выполните из корня репозитория на Mac с правом записи в «Программы».
+
+```bash
+git fetch origin &&
+git switch integration/pult-031 &&
+git pull --ff-only origin integration/pult-031 &&
+bash desktop/scripts/update-macos.sh --actions
+```
+
+Скрипт ищет успешную сборку Desktop для текущего коммита, проверяет обе контрольные суммы, идентификатор, версию, архитектуру и целостность подписи приложения. Перед заменой он сохраняет прежнее приложение и файлы базы в `~/Library/Application Support/app.pult.desktop/backups/`. При ошибке замены возвращает прежнее приложение. Копия исключает каталоги входа. При совпадении приложений повторная установка пропускается.
+
+Если уже скачали внешний архив из Actions, укажите его путь в конце команды `bash desktop/scripts/update-macos.sh --actions "$HOME/Downloads/Pult-macOS.zip"`. Для сверки с GitHub по-прежнему нужен вход в `gh`. Для просмотра версии из публичных Releases есть отдельная команда `bash desktop/scripts/update-macos.sh --check`. Режим `--latest` и схема Xcode **Pult Update** устанавливают опубликованную версию.
+
+**Без Git и GitHub CLI.** Войдите на GitHub, откройте успешный запуск и скачайте **Pult-macOS** из Artifacts. Распакуйте внешний архив и вложенный `Pult-macOS.zip`. Сохраните резервную копию, завершите Pult и перенесите `Pult.app` в «Программы». У тестовой сборки нет нотариального заверения Apple. Проверьте происхождение архива перед открытием, оставьте системные средства защиты включёнными.
+
 ## Как попробовать объединённую сборку
 
 Откройте [тестовые сборки ветки](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) под своим аккаунтом GitHub. Выберите успешный запуск **Desktop** и скачайте архив из **Artifacts** для своей системы. Перед обновлением создайте резервную копию и сохраните прежний установщик.

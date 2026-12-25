@@ -4,13 +4,18 @@ use std::time::Duration;
 use tauri::Manager;
 
 async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
-    for (width, action) in [
-        (0.8, None),
-        (0.8, Some(Action::Device)),
-        (0.0, None),
-        (0.6, None),
-        (0.6, Some(Action::Home)),
-        (0.0, None),
+    for (slot, width, action) in [
+        (1, 0.8, None),
+        (1, 0.8, Some(Action::Device)),
+        (1, 0.0, None),
+        (1, 0.6, None),
+        (1, 0.6, Some(Action::Home)),
+        // macOS 14+ supports switching persistent WKWebsiteDataStore profiles.
+        #[cfg(target_os = "macos")]
+        (2, 0.6, None),
+        #[cfg(target_os = "macos")]
+        (1, 0.6, None),
+        (1, 0.0, None),
     ] {
         if width > 0.0 {
             let bounds = Bounds {
@@ -19,11 +24,11 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
                 right: 0.16 + width,
                 bottom: 0.95,
             };
-            web_chat(app.clone(), 1, Service::Codex, Some(bounds))
+            web_chat(app.clone(), slot, Service::Codex, Some(bounds))
                 .await
                 .map_err(|_| "Cannot show panel")?;
             if let Some(action) = action {
-                web_action(app.clone(), Service::Codex, 1, action)
+                web_action(app.clone(), Service::Codex, slot, action)
                     .await
                     .map_err(|_| "Cannot navigate")?;
             }
@@ -34,12 +39,26 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
         }
         tokio::time::sleep(Duration::from_millis(400)).await;
         let child = app
-            .get_webview("codex-panel-codex-1")
+            .get_webview(&format!("codex-panel-codex-{slot}"))
             .ok_or("Missing site")?;
         if app.windows().len() != 1 || app.webviews().len() != 2 || child.window().label() != "main"
         {
             return Err("Expected one window with workspace and site");
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        web_chat(app.clone(), 0, Service::Codex, None)
+            .await
+            .map_err(|_| "Cannot close panel")?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if app.windows().len() != 1
+            || app.webviews().len() != 1
+            || app.get_webview("main").is_none()
+        {
+            return Err("Expected only the main workspace after closing the site");
+        }
+        println!("Switched Web 1 to Web 2 and back, then returned to the workspace");
     }
     Ok(())
 }
