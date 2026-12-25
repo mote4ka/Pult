@@ -177,6 +177,7 @@ The detailed guides are in Russian.
 - [Use cases](docs/PRODUCT.md) and [roadmap](docs/ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md) and [technology stack](docs/STACK.md)
 - [Providers, subscriptions and privacy](docs/PROVIDERS.md)
+- [Provider evaluation for Desktop 0.7.0 (historical)](docs/PROVIDER-AUDIT.md)
 - [Testing and releases](docs/TESTING.md)
 
 ### Browser prototype 0.1.0
