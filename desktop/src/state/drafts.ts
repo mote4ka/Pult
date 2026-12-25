@@ -81,13 +81,14 @@ export class DraftBook {
   get loadingFailed() { return this.failed.has('load') || this.queues.loadingFailed }
 
   get drafts() {
-    return Array.from(this.entries).filter(([, d]) => d.text || d.preparing || d.files.length)
+    return Array.from(this.entries).filter(([, d]) => d.text || d.preparing || d.files.length || d.saved?.length)
   }
 
   get hasContent() { return this.drafts.length > 0 }
 
   status(key: string, draft: Draft): 'error' | 'files' | 'saved' | 'memory' {
     if (this.loadingFailed || this.failed.has(key) || this.failed.has('storage')) return 'error'
+    if (draft.saved?.length) return 'memory'
     if (draft.preparing || draft.files.length) return 'files'
     return this.enabled ? 'saved' : 'memory'
   }
@@ -144,7 +145,7 @@ export class DraftBook {
   put(key: string, draft?: Draft) {
     const previous = this.entries.get(key)
     const error = this.error
-    if (draft && (draft.text || draft.files.length || draft.preparing || draft.issue)) this.entries.set(key, draft)
+    if (draft && (draft.text || draft.files.length || draft.preparing || draft.issue || draft.saved?.length || draft.fresh)) this.entries.set(key, draft)
     else this.entries.delete(key)
     if (this.enabled && (previous?.text !== draft?.text || this.failed.has(key))) this.persist(key, draft?.text ?? '')
     if (error !== this.error || !!previous !== this.entries.has(key) ||
@@ -154,10 +155,12 @@ export class DraftBook {
   // Empty the editor immediately, retaining its on-disk copy during CLI startup.
   // A later acknowledgement must never erase the next message typed meanwhile.
   take(key: string) {
-    this.entries.delete(key)
+    const saved = this.entries.get(key)?.saved
+    if (saved?.length) this.entries.set(key, { text: '', files: [], saved })
+    else this.entries.delete(key)
     this.changed()
     return () => {
-      if (!this.enabled || this.entries.has(key)) return
+      if (!this.enabled || this.entries.get(key)?.text) return
       const error = this.error
       this.persist(key, '')
       if (error !== this.error) this.changed()

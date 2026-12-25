@@ -20,7 +20,7 @@ serde_json = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 tokio = { version = "1", features = ["process", "io-util", "net", "sync", "time", "macros", "fs"] }
 sha2 = "0.11"
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "system-proxy", "socks"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "stream", "system-proxy", "socks"] }
 http = "1"
 httparse = "1"
 hyper-util = { version = "0.1.22", features = ["client-legacy", "client-proxy", "tokio"] }
