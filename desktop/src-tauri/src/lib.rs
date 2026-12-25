@@ -2,10 +2,12 @@ mod analytics;
 mod attachments;
 mod changes;
 mod chat;
+pub mod codex_web;
 mod companion;
 mod context;
 mod context_log;
 mod domain;
+mod external;
 mod files;
 mod language;
 mod local_data;
@@ -15,6 +17,7 @@ mod permissions;
 mod project_tools;
 mod providers;
 mod proxy;
+mod reader;
 mod recovery;
 mod repository;
 mod schedules;
@@ -186,6 +189,73 @@ pub fn run() {
         chat::background::main();
         return;
     }
+    let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
+        workspace,
+        external::record_external_turn,
+        reader::read_public_page,
+        codex_web::open_codex_web,
+        codex_web::web_chat,
+        codex_web::pause_web_chat,
+        codex_web::resize_web_chat,
+        local_data::local_document,
+        memory::project_memory,
+        ollama::ollama_models,
+        ollama::ollama_chat,
+        proxy::test_proxy,
+        proxy::proxy_login,
+        workbench::browse_project,
+        workbench::git_overview,
+        workbench::git_patch,
+        workbench::git_apply,
+        list_backups,
+        updates::startup_ready,
+        updates::check_update,
+        updates::install_update,
+        #[cfg(windows)]
+        updates::local::pick_local_update,
+        #[cfg(windows)]
+        updates::local::install_local_update,
+        theme::export_theme,
+        backup_workspace,
+        restore_workspace,
+        tray::connect_tray,
+        language::configure_language,
+        link_repository,
+        permissions::save_permissions,
+        permissions::answer_permission,
+        files::link_files,
+        files::detach_folder,
+        files::pick_project_folder,
+        repository_status,
+        approve_context,
+        apply_change,
+        history,
+        tasks_succeeded,
+        schedules::schedules,
+        usage_report,
+        attachments::preview_image,
+        changes::preview_change,
+        providers::local::list_codex_threads,
+        providers::local::read_codex_thread,
+        chat::telegram::telegram,
+        chat::sound::completion_sound,
+        chat::sound::preview_completion_sound,
+        chat::send_codex_thread,
+        chat::steer::steer_turn,
+        inspect_profile,
+        providers::installer::install_codex_cli,
+        login_profile,
+        choose_profile,
+        chat::background::start_agent,
+        chat::background::attach_agent,
+        chat::queue::agent_capacity,
+        chat::queue::agent_tasks,
+        chat::queue::cancel_agent,
+        send_message,
+        chat::consultation::approve_consultation,
+        chat::consultation::consult,
+        cancel_turn
+    ]);
     let builder = tauri::Builder::default();
     #[cfg(windows)]
     let builder = builder.manage(updates::local::Selection::default());
@@ -222,67 +292,9 @@ pub fn run() {
             app.manage(tray::Tray::new(available));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            workspace,
-            local_data::local_document,
-            memory::project_memory,
-            ollama::ollama_models,
-            ollama::ollama_chat,
-            proxy::test_proxy,
-            proxy::proxy_login,
-            workbench::browse_project,
-            workbench::git_overview,
-            workbench::git_patch,
-            workbench::git_apply,
-            list_backups,
-            updates::startup_ready,
-            updates::check_update,
-            updates::install_update,
-            #[cfg(windows)]
-            updates::local::pick_local_update,
-            #[cfg(windows)]
-            updates::local::install_local_update,
-            theme::export_theme,
-            backup_workspace,
-            restore_workspace,
-            tray::connect_tray,
-            language::configure_language,
-            link_repository,
-            permissions::save_permissions,
-            permissions::answer_permission,
-            files::link_files,
-            files::detach_folder,
-            files::pick_project_folder,
-            repository_status,
-            approve_context,
-            apply_change,
-            history,
-            tasks_succeeded,
-            schedules::schedules,
-            usage_report,
-            attachments::preview_image,
-            changes::preview_change,
-            providers::local::list_codex_threads,
-            providers::local::read_codex_thread,
-            chat::telegram::telegram,
-            chat::sound::completion_sound,
-            chat::sound::preview_completion_sound,
-            chat::send_codex_thread,
-            chat::steer::steer_turn,
-            inspect_profile,
-            providers::installer::install_codex_cli,
-            login_profile,
-            choose_profile,
-            chat::background::start_agent,
-            chat::background::attach_agent,
-            chat::queue::agent_capacity,
-            chat::queue::agent_tasks,
-            chat::queue::cancel_agent,
-            send_message,
-            chat::consultation::approve_consultation,
-            chat::consultation::consult,
-            cancel_turn
-        ])
+        .invoke_handler(move |invoke| {
+            invoke.message.webview_ref().label() == "main" && commands(invoke)
+        })
         .run(tauri::generate_context!())
         .expect("Pult failed to start");
 }

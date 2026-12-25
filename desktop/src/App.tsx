@@ -4,6 +4,7 @@ import { CodexReview } from './local/CodexReview'
 import { Cpu, Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
 import { useChatTabs } from './state/chatTabs'
+import { WebChats } from './features/WebChats'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
@@ -142,6 +143,7 @@ function Workspace() {
     book.retain(new Set(source.chats.map(c => c.id)))
   }, [source, book])
   const [dialog, openDialog] = useState<Dialog | null>(null)
+  const [tool, showTool] = useState<'web'|'ollama'|null>(null)
   const [pool, showPool] = useState(false)
   function hasJob(id: string) {
     return !!useStreams.getState().jobs[id] || useAgents.getState().tasks.some(t => t.chat === id)
@@ -150,12 +152,20 @@ function Workspace() {
   const answering = useStreams(s => !!s.jobs[chatId]) || detached
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
+  function openTool(next: 'web'|'ollama') {
+    setPool(false)
+    showSearch(false)
+    setReview(undefined)
+    showTool(next)
+  }
   function setPool(value: boolean) {
+    showTool(null)
     library.open()
     setSetupId(null)
     showPool(value)
   }
   function guide(id: string) {
+    showTool(null)
     library.open()
     clearError()
     showSearch(false)
@@ -266,6 +276,7 @@ function Workspace() {
     setSetupId(null)
     showSearch(false)
     showPool(false)
+    showTool(null)
     showDrafts(false)
     showPreferences(null)
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat-pane[data-focused=true] .compose textarea:enabled, .local-chat .compose textarea:enabled')?.focus())
@@ -328,14 +339,18 @@ function Workspace() {
         checking={checking.has(q.profile)} background={settings.backgroundAgents} reviewing={review?.chat === q.chat} />)}
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
-    {!collapsed && <Sidebar manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
+    {!collapsed && <Sidebar tool={tool} openTool={openTool} manageDrafts={manageDrafts} library={library} accounts={accounts} preferences={() => showPreferences('General')} pick={chooseRecipient} {...{ data, project, chat, pool, open, create, searching, showSearch, now }}
       locked={busy} collapse={() => collapse(true)} showChat={() => setPool(false)} showPool={() => setPool(true)} />}
     {!collapsed && <SidebarResize />}
     <ClassicPicker.Provider value={settings.classicPicker}>
-    <main className={pool ? 'pool-page' : 'chat-page'}>
+    <main className={pool || tool === 'ollama' ? 'pool-page' : 'chat-page'}>
       <header inert={busy} className="topline">
         {collapsed && <button className="icon" title={tr("Show sidebar")} aria-label={tr("Show sidebar")} onClick={() => collapse(false)}><PanelLeftOpen /></button>}
-        {local ? <>
+        {tool ? <>
+          <strong className="truncate">{project.name}</strong>
+          <ChevronRight/><span>{tool === 'web' ? 'Web' : 'Ollama'}</span>
+          <button className="icon ml-auto" aria-label={tr('New chat')} title={tr('New chat')} onClick={()=>void create(project.id)}><SquarePen/></button>
+        </> : local ? <>
           <SquareTerminal /><strong className="truncate">{local.folder || 'Codex'}</strong>
           <ChevronRight /><span className="truncate chat-title">{local.title || tr('Untitled chat')}</span>
           <button className="icon ml-auto" title={tr('Refresh list')} aria-label={tr('Refresh list')} onClick={() => library.refresh()}><RefreshCw /></button>
@@ -389,7 +404,12 @@ function Workspace() {
           <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
         </div>}
       </div>
-      {local ? <LocalChat manageDrafts={manageDrafts} key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
+      {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1}
+        suspended={!!dialog || !!preferences || workbench || draftsOpen || welcome} close={()=>setPool(false)}/>
+      : tool === 'ollama' ? <Local key={project.id} project={project.id} review={text=>
+          <CodexReview key={text} project={project} profiles={profiles} accounts={accounts} initial={text}
+            choose={profile => routing.choose(project,chat,profile,false)} openChat={()=>setPool(false)} refresh={refreshUsage}/>}/>
+      : local ? <LocalChat manageDrafts={manageDrafts} key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
         transfer={{ data, accounts, project: project.id, prepare: prepareLocalTransfer }} />
       : pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
         allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}

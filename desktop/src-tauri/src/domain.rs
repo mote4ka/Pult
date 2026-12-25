@@ -31,6 +31,8 @@ pub struct FolderLink {
 
 #[derive(Serialize, Debug)]
 pub struct Project {
+    #[serde(rename = "webSlot")]
+    pub web_slot: Option<u8>,
     pub id: String,
     pub name: String,
     pub note: String,

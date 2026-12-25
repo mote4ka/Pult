@@ -35,6 +35,7 @@ const TABLES: &[&str] = &[
     "turn_context_info",
     "local_documents",
     "project_memory",
+    "web_slots",
 ];
 
 #[derive(Serialize)]
@@ -284,6 +285,7 @@ impl Store {
             &include_str!("../migrations/profile_proxies.sql")
                 .replace("EXISTS profile_proxies", "EXISTS saved.profile_proxies"),
         )?;
+        db.execute_batch(&crate::storage::WEB_SLOTS.replacen("web_slots", "saved.web_slots", 1))?;
         db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
             "local_documents",
             "saved.local_documents",
@@ -374,12 +376,16 @@ fn restore_previous_copy(previous: i64) {
     )
     .unwrap();
     if previous == 5 {
+        db.execute("INSERT INTO web_slots VALUES('first', 3)", [])
+            .unwrap();
         db.execute_batch(
             "DROP TABLE turn_context_info; DROP TABLE chat_locations; DROP TABLE chat_folders;
              DROP TABLE turn_attachments; DROP TABLE project_files; DROP TABLE turn_details;",
         )
         .unwrap();
     } else {
+        db.execute_batch("DROP TABLE web_slots; DROP TABLE local_documents;")
+            .unwrap();
         db.execute(
             "INSERT INTO project_files VALUES('first','previous','old')",
             [],
@@ -408,6 +414,7 @@ fn restore_previous_copy(previous: i64) {
     store.restore(&id, original.revision).unwrap();
     let restored = store.workspace().unwrap();
     assert_eq!(restored.projects[0].name, "From backup");
+    assert_eq!(restored.projects[0].web_slot, (previous == 5).then_some(3));
     assert!(restored.projects[0].files.is_none());
     assert_eq!(restored.projects[0].id, original.projects[0].id);
     assert_eq!(checksum(&saved).unwrap(), &id[33..]);

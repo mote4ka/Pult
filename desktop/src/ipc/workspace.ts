@@ -14,6 +14,7 @@ export interface Profile {
 }
 export interface ChatFolder { id: string, name: string }
 export interface Project {
+  webSlot?: number | null
   groups?: ChatFolder[]
   files?: string | null
   roots?: string[]

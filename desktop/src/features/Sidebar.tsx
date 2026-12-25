@@ -1,7 +1,7 @@
 import { tr } from '../i18n'
 import { useAgents } from '../state/agents'
 import { useEffect, useRef, useState } from 'react'
-import { ShieldAlert, Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
+import { Cpu, Globe, ShieldAlert, Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, CircleHelp, Ellipsis,
   Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
@@ -16,6 +16,7 @@ import { LocalSection, type LocalLibrary } from './LocalChats'
 import type { Dialog } from './Dialogs'
 
 type Props = {
+  tool: 'web' | 'ollama' | null, openTool: (tool:'web'|'ollama')=>void,
   library: LocalLibrary, manageDrafts: () => void,
   accounts: Accounts, preferences: () => void, pick: (p: Profile) => void,
   data: Snapshot, now: Date, project: Project, chat?: Conversation | undefined, pool: boolean,
@@ -26,7 +27,7 @@ type Props = {
 
 export const titleOf = (chat: Conversation) => chat.title || tr("New chat")
 
-export function Sidebar({ library, manageDrafts, accounts, preferences, pick, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
+export function Sidebar({ tool, openTool, library, manageDrafts, accounts, preferences, pick, data, now, project, chat, pool, open, create, collapse, searching, showSearch, showPool, showChat, locked }: Props) {
   const { select, save, busy } = useWorkspace()
   const menu = useMenu()
   const { chatMenu, projectMenu } = useWorkspaceMenus(open, create)
@@ -96,7 +97,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
     showChat()
   }
   function row(c: Conversation, nested = false) {
-    const isCurrent = !library.selected && !pool && chat?.id === c.id &&
+    const isCurrent = !tool && !library.selected && !pool && chat?.id === c.id &&
       (searching || (c.pinned ? !nested : nested === (expanded[c.project] ?? true)))
     const state = status[c.id] ?? (c.interrupted ? 'failed' : undefined)
     const hint = state === 'running' ? tr("Reply in progress") : state === 'failed' ? tr("Reply interrupted") : tr("New reply")
@@ -175,6 +176,8 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
         <SquarePen />{tr("New chat")}<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />{tr("Search chats")}<kbd>{mod} K</kbd></button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />{tr("Accounts")}<span className="ml-auto">{data.profiles.length}</span></button>
+      <button className="plain" aria-pressed={tool==='web'} onClick={()=>{reset();openTool('web')}}><Globe/>Codex Web</button>
+      <button className="plain" aria-pressed={tool==='ollama'} onClick={()=>{reset();openTool('ollama')}}><Cpu/>Ollama</button>
       {library.book.hasContent && <button className="plain draft-shortcut" aria-label={tr('Drafts')} onClick={manageDrafts}>
         <Pencil />{tr('Drafts')}<span className="ml-auto">{library.book.drafts.length}</span>
       </button>}

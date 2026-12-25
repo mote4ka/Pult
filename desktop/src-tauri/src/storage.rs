@@ -6,6 +6,10 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use std::path::PathBuf;
 use uuid::Uuid;
 
+pub(crate) const WEB_SLOTS: &str = "CREATE TABLE IF NOT EXISTS web_slots (
+    project TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 9))";
+
 #[derive(Clone)]
 pub struct Store {
     pub file: PathBuf,
@@ -465,6 +469,7 @@ impl Store {
         tx.execute_batch(include_str!("../migrations/profile_proxies.sql"))?;
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.execute_batch(crate::memory::CREATE)?;
+        tx.execute_batch(WEB_SLOTS)?;
         tx.commit()?;
         Ok(db)
     }
@@ -503,8 +508,8 @@ impl Store {
         let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT root FROM project_files WHERE project=p.id) AS files,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
-            .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,roots:vec![],groups:vec![],turns:r.get(8)?}))?
+        let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT root FROM project_files WHERE project=p.id) AS files,(SELECT COUNT(*) FROM turns WHERE project=p.id),(SELECT slot FROM web_slots WHERE project=p.id) FROM projects p ORDER BY rowid")?
+            .query_map([],|r| Ok(Project{web_slot:r.get(9)?,id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,roots:vec![],groups:vec![],turns:r.get(8)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
             db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
@@ -543,7 +548,8 @@ impl Store {
                 (SELECT count(*) FROM turns WHERE chat=c.id) AS turns
              FROM chats c
              LEFT JOIN turns t ON t.id=(SELECT id FROM turns WHERE chat=c.id ORDER BY id DESC LIMIT 1)
-             LEFT JOIN profile_logins login ON login.profile=t.profile AND login.identity=t.identity
+             LEFT JOIN turns last_cli ON last_cli.id=(SELECT id FROM turns WHERE chat=c.id AND profile<>'external:history' ORDER BY id DESC LIMIT 1)
+             LEFT JOIN profile_logins login ON login.profile=last_cli.profile AND login.identity=last_cli.identity
              ORDER BY c.updated DESC, c.rowid DESC",
             )?
             .query_map([], |r| {
@@ -585,7 +591,7 @@ impl Store {
         let mut context_info = crate::context_log::active(&db, chat)?;
         let turns = db
             .prepare(
-                "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
+                "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile, t.text, t.context, t.answer, t.state, t.error, t.created,
                     t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor
              FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
              LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile

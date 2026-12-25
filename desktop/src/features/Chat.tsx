@@ -1,3 +1,6 @@
+import { dispatch } from '../state/dispatch'
+import { Unified } from './Unified'
+import { LinkAttachment } from './LinkAttachment'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -48,7 +51,19 @@ function AccountChange({ from, to }: { from: string, to: string }) {
 }
 
 export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
-  const { data, busy } = useWorkspace()
+  const { data, busy, save } = useWorkspace()
+  const channelKey = 'pult.channel:' + (data?.draftScope ?? '') + ':' + chat.id
+  const [channel,setChannel] = useState<'auto' | 'local' | ''>(() => {
+    try {
+      const value = localStorage.getItem(channelKey)
+      return value === 'auto' || value === 'local' ? value : ''
+    } catch { return '' }
+  })
+  const [locked,lock] = useState(false)
+  function switchChannel(next:'auto'|'local'|'') {
+    setChannel(next)
+    try { localStorage.setItem(channelKey,next) } catch { /* Session only. */ }
+  }
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
@@ -56,18 +71,18 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
   const detached = service && !job
   const active = !!job || !!service
+  const local = channel === 'local' && !active
   const pending = job?.operation
   const answer = job?.answer
   const [error, setError] = useState('')
   const [bundle, setBundle] = useState(noBundle)
   const [switches, setSwitches] = useState<{ after: number, from: string, to: string }[]>([])
-  const accountName = (id: string) => profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
+  const accountName = (id: string) => id.startsWith('ollama:') ? 'Ollama · ' + id.slice(7) : id.startsWith('web:') ? 'Web ' + id.slice(4) : profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const focusOnReady = useRef(!secondary)
   const follow = useRef(true)
   const models = account?.models ?? []
-  const selection = generation(chat, models)
   const seen = lastSeen(rows, current.id, current.identity)
   const lastReply = seen ? rows.find(t => t.id === seen) : undefined
   const last = rows.at(-1)
@@ -83,7 +98,6 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const consultations = useConsultations(s => s.jobs.filter(j => j.scope === consultScope).length)
   useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
   const { selected: subagents, toggle: toggleSubagents } = useDelegation(consultScope)
-  const speed = useChatSpeed(key, selection.model)
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
   const scope = JSON.stringify([key, rules, account?.version, seen])
@@ -91,12 +105,19 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const draft = routing.drafts.get(key) ?? blankDraft
   const { text, files, preparing, issue, saved = [] } = draft
   const sending = !!job?.steering
-  const attachEnabled = !!profile && !!account?.identity && !changed
+  const attachEnabled = !local && !!profile && !!account?.identity && !changed
   const hasImages = files.some(f => f.kind === 'image')
+  const auto = channel === 'auto' && !active
+  const recommended = auto ? dispatch(text, project, chat, profiles, accounts, current.id, hasImages, last) : undefined
+  const eligible = !auto || (!!recommended && recommended.profile.id === profile?.id)
+  const automatic = auto && eligible && recommended && !bundle.text
+    ? { ...chat, model:recommended.model.id, effort:recommended.effort } : chat
+  const selection = generation(automatic, models)
+  const speed = useChatSpeed(key, selection.model)
   // Follow-ups go to the model that started this turn, even after picking the next one.
   const inputModel = job ? models.find(m => m.id === job.model) : selection.model
   const incompatible = inputModel?.images === false && hasImages
-  const unavailable = !profile || !!changed || !account?.ready || !selection.allowed || incompatible
+  const unavailable = !eligible || !profile || !!changed || !account?.ready || !selection.allowed || incompatible
   const runningLow = forecasts[current.id]?.some(f => imminent(f, Date.now() / 1000))
   const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
   const [dragging, setDragging] = useState(false)
@@ -108,7 +129,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
   const hasInput = !!text.trim() || !!files.length
-  const canSend = !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
+  const canSend = eligible && !local && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
     ? canSteer(job, profile?.id, account?.identity)
     : selection.allowed && account?.ready && chat.turns === rows.length)
   const queues = routing.book.queues
@@ -134,7 +155,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + 'px'
-  }, [text, active])
+  }, [text, active, local])
 
   useEffect(() => {
     const field = input.current
@@ -172,7 +193,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     const pasted = (event: Event) => void addFiles((event as CustomEvent<File[]>).detail)
     field.addEventListener('pult-files', pasted)
     return () => field.removeEventListener('pult-files', pasted)
-  }, [key, attachEnabled, sending])
+  }, [key, attachEnabled, sending, local])
 
   useEffect(() => {
     function preventNavigation(event: DragEvent) {
@@ -209,6 +230,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         return
       }
     }
+    if (local) switchChannel('')
     setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources })
     setError('')
     review()
@@ -237,7 +259,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     input.current?.focus()
   }
 
-  function send() {
+  async function send() {
     if (!canSend || !data || !account || !profile) return
     follow.current = true
     if (job) {
@@ -249,6 +271,13 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       return
     }
     if (!selection.model || useStreams.getState().jobs[chat.id]) return
+    let revision = data.revision
+    if (auto && chat.model && (chat.model !== selection.model.id || chat.effort !== selection.effort)) {
+      if (!await save({ type:'setModel', id:chat.id, model:selection.model.id, effort:selection.effort })) return
+      const updated = useWorkspace.getState().data
+      if (!updated || routing.drafts.get(key) !== draft || useStreams.getState().jobs[chat.id]) return
+      revision = updated.revision
+    }
     const delivered = routing.book.take(key)
     setUnsent(undefined)
     setError('')
@@ -256,7 +285,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     void transmit({
       ...(subagents ? {subagents:true} : {}),
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier },
-      revision: data.revision, profile: profile.id, project: project.id, version: account.version,
+      revision, profile: profile.id, project: project.id, version: account.version,
       ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
@@ -289,33 +318,56 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     }}>
     {dragging && <div className="file-drop">{tr('Drop files here')}</div>}
     <div className="route">
-      <select aria-label={tr("Recipient")} disabled={active || busy || loading || !choices.length}
-        value={!changed && profile ? profile.id : ''} onChange={e => review(choices.find(p => p.id === e.target.value))}>
+      <select aria-label={tr("Recipient")} disabled={active || busy || loading || locked || !!preparing}
+        value={channel || (!changed && profile ? profile.id : '')} onChange={e => {
+          const id = e.target.value
+          if (id === 'local' || id === 'auto') {
+            switchChannel(id)
+            setBundle(noBundle)
+            setError('')
+            if (id === 'auto') {
+              const choice = dispatch(text,project,chat,profiles,accounts,current.id,hasImages,last)
+              if (choice && choice.profile.id !== current.id) {
+                if (chat.turns || hasInput || changed) review(choice.profile)
+                else void routing.choose(project,chat,choice.profile,false)
+              }
+            }
+          } else if (channel && id === profile?.id && !changed) switchChannel('')
+          else {
+            if (channel === 'auto') switchChannel('')
+            review(choices.find(p => p.id === id))
+          }
+        }}>
+        <option value="auto">Авто · Codex</option>
+        <option value="local">Ollama · локально</option>
         {(!profile || changed) && <option value="" disabled>{tr("Select profile")}</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
           {p.name}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
         </option>)}
       </select>
       <div className="min-w-0 flex-1">
-        {profile ? <>
+        {local ? <small>Только на этом компьютере</small> : profile ? <>
           {account?.login || account?.missingCli
             ? <button className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Connect profile")}</button>
             : <Usage compact status={account} />}
+          {auto && (eligible ? <small>{profile.name}</small> : recommended
+            ? <button className="plain" disabled={busy || loading} onClick={()=>review(recommended.profile)}>Перейти · {recommended.profile.name}</button>
+            : <small>Нет доступного профиля Codex. Проверьте аккаунты или откройте Web.</small>)}
           {changed ? <small className="warning">{tr("Sign-in changed. Select the recipient again.")}</small>
             : account?.ready && <small>{seen && !fresh ? tr("Resuming session") : tr("New session")}</small>}
         </> : <small className="warning">
           {choices.length ? tr("Profile unavailable. Select a recipient.") : tr("Enable the profile and grant it access to this project.")}
         </small>}
       </div>
-      {(job?.background || service || (!active && background)) && <small className="agent-mode">{service?.cancelled ? tr('Stopping…') : detached ? tr('Running separately') : tr('Background mode')}</small>}
-      {project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
-      {back && <button className="plain return" disabled={active || busy || loading}
+      {!local && (job?.background || service || (!active && background)) && <small className="agent-mode">{service?.cancelled ? tr('Stopping…') : detached ? tr('Running separately') : tr('Background mode')}</small>}
+      {!local && project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
+      {!local && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
     {detached && <div className="account-suggestion" role="status">{service.running
       ? tr('An agent is working in a separate process. The saved reply will appear here when it finishes.')
       : tr('This chat is queued in a separate process.')}</div>}
-    {!active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
+    {!local && !(auto && recommended && !eligible) && !active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
       <AccountSuggestion {...{ project, profiles, accounts, chat, current, forecasts, rows }}
         review={p => review(p, attachment ? undefined : interrupted?.id)}
         disabled={busy || loading || !!preparing} images={hasImages} compare={!unavailable}
@@ -330,7 +382,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
           <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
         </Fragment>)}
-        {interrupted && !active && !attachment &&
+        {interrupted && !local && !active && !attachment &&
           <div className="resume-request">
             <RotateCcw aria-hidden="true" />
             <div>
@@ -374,11 +426,11 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       {job?.permission && <PermissionCard key={job.permission.id} prompt={job.permission} operation={job.operation}
         project={project.name} profile={accountName(job.profile)} />}
       {(error || job?.steerError || failure) && <p role="alert" className="warning">{error || job?.steerError || failure}</p>}
-      {account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
+      {!local && account?.ready && !selection.allowed && <p className="warning">{tr("This option is unavailable. Select a model and reasoning effort.")}</p>}
       {queue && <MessageQueue key={key} q={queue} queues={queues} recipient={accountName(queue.profile)}
         same={same} ready={!busy && !detached && !job?.ending && !!account?.ready && selection.allowed && !attachment && !fresh}
         operation={pending} saving={routing.book.enabled} />}
-      <div className="compose">
+      {local ? <Unified key={chat.id} {...{project,chat,rows,routing,locked,lock}} /> : <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
           <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{tr("Shared context")}</button>
@@ -398,6 +450,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
         {subagents && <small className="subagent-tip">{tr('Subagents are on for this chat and use extra quota from this account.')}</small>}
+        {attachEnabled && <LinkAttachment key={key} text={text} disabled={!!preparing || sending || busy}
+          append={value => updateDraft({text:value})} />}
         <textarea ref={input} data-file-paste={composerId}
           onPaste={e => {
             if (!e.clipboardData.files?.length) return
@@ -427,7 +481,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
-          <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
+          {auto ? <small className="truncate ml-auto" title="Автоматический выбор модели">{eligible ? selection.model?.label : ''}</small>
+            : <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />}
           <SubagentToggle selected={subagents} toggle={toggleSubagents} disabled={!attachEnabled} />
           {attachEnabled && <button className="icon consult-open" type="button" aria-label={tr('Independent subagents')}
             title={tr('Independent subagents')} onClick={() => showPanel(consultScope)}>
@@ -441,7 +496,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}
             title={active ? tr('Send a follow-up now') : tr('Send')} disabled={!canSend} onClick={send}><ArrowUp /></button>}
         </div>
-      </div>
+      </div>}
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
     {panel === consultScope && profile && data && !changed && <Consultations key={consultScope}

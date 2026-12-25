@@ -1,0 +1,30 @@
+main > .web-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: none;
+  width: 100%;
+}
+.web-viewport { flex: 1; min-height: 0; }
+.web-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 10px;
+  border-bottom: 1px solid var(--edge);
+}
+.web-tools select {
+  flex: none;
+  margin: 0;
+  padding: 5px 8px;
+  width: auto;
+  font-size: 13px;
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--editor);
+  border: 1px solid var(--edge);
+}
+.web-tools small { color: var(--quiet); margin-left: auto; }
+.web-issue { padding: 24px; text-align: center; }
+.web-issue button { margin-top: 12px; }

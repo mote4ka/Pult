@@ -138,6 +138,24 @@ describe('Workspace', () => {
   })
 
 
+  it('keeps the sidebar active and preserves the draft while switching web services', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App />)
+      const field = await screen.findByLabelText('Сообщение')
+      fireEvent.change(field, {target:{value:'мой черновик'}})
+      fireEvent.click(screen.getByText('Codex Web'))
+      const service = await screen.findByLabelText('Веб-сервис')
+      fireEvent.change(service,{target:{value:'deepseek'}})
+      expect((service as HTMLSelectElement).value).toBe('deepseek')
+      expect(document.querySelector('aside')?.closest('[inert]')).toBeNull()
+      expect(document.querySelector('main > .web-workspace')).toBeTruthy()
+      fireEvent.click(screen.getByLabelText('Вернуться в чат Pult'))
+      expect((await screen.findByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('мой черновик')
+      expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('ollama_') || cmd==='login_profile')).toBe(false)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('browses local Codex history on demand without editing the project or losing the draft', async () => {
     const user = userEvent.setup()
     const row = { id: 'one', title: 'Local note', folder: 'Design', updatedAt: 1710000000 }

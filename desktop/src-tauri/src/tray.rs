@@ -107,7 +107,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn dispatch(app: &tauri::AppHandle, action: &str) {
     use tauri::Manager;
-    let Some(main) = app.get_webview_window("main") else {
+    let Some(main) = app.get_window("main") else {
         return;
     };
     match action {

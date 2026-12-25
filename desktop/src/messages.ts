@@ -1049,5 +1049,6 @@ export const messages = {
   "Open in a new pane": ["Открыть в новой панели", "在新窗格中打开"],
   "Split view": ["Два чата рядом","并排聊天"],
   "Second chat": ["Второй чат","第二个聊天"],
+  "Use Web beside the sidebar, attach public pages and choose Codex automatically. Ollama runs only on request.": ["Веб-чаты открываются рядом с боковой панелью. Добавляйте страницы к запросу и выбирайте модель Codex автоматически. Ollama запускается только по запросу.","在侧边栏旁打开网页聊天，附加公开网页并自动选择 Codex 模型。仅按需运行 Ollama。"],
   "Browse files, review diffs, commit or push from the project toolbar. Open two chats side by side to work in parallel.": ["В панели проекта можно просматривать код и изменения, создавать коммиты и отправлять их в Git. Откройте два чата рядом для параллельной работы.","从项目工具栏查看文件和差异，提交或推送到 Git。也可并排打开两个聊天。"],
 } as const satisfies Record<string, readonly [string, string]>

@@ -1,0 +1,113 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 1600; };
+			buildConfigurationList = C00000000000000000000001;
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = A00000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B00000000000000000000001 /* Pult */,
+				B00000000000000000000002 /* Pult Update */,
+			);
+		};
+		A00000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000003 /* README.md */,
+				A00000000000000000000004 /* src */,
+				A00000000000000000000005 /* src-tauri */,
+				A00000000000000000000006 /* scripts */,
+				A00000000000000000000007 /* package.json */,
+				A00000000000000000000008 /* vite.config.ts */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 = {isa = PBXFileReference; path = README.md; sourceTree = "<group>"; };
+		A00000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = src; sourceTree = "<group>"; };
+		A00000000000000000000005 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000009 /* src */,
+				A0000000000000000000000A /* Cargo.toml */,
+				A0000000000000000000000B /* tauri.conf.json */,
+				A0000000000000000000000C /* migrations */,
+				A0000000000000000000000D /* tests */,
+				A0000000000000000000000E /* build.rs */,
+			);
+			path = "src-tauri";
+			sourceTree = "<group>";
+		};
+		A00000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = scripts; sourceTree = "<group>"; };
+		A00000000000000000000007 = {isa = PBXFileReference; path = package.json; sourceTree = "<group>"; };
+		A00000000000000000000008 = {isa = PBXFileReference; path = vite.config.ts; sourceTree = "<group>"; };
+		A00000000000000000000009 = {isa = PBXFileSystemSynchronizedRootGroup; path = src; sourceTree = "<group>"; };
+		A0000000000000000000000A = {isa = PBXFileReference; path = Cargo.toml; sourceTree = "<group>"; };
+		A0000000000000000000000B = {isa = PBXFileReference; path = tauri.conf.json; sourceTree = "<group>"; };
+		A0000000000000000000000C = {isa = PBXFileSystemSynchronizedRootGroup; path = migrations; sourceTree = "<group>"; };
+		A0000000000000000000000D = {isa = PBXFileSystemSynchronizedRootGroup; path = tests; sourceTree = "<group>"; };
+		A0000000000000000000000E = {isa = PBXFileReference; path = build.rs; sourceTree = "<group>"; };
+
+		B00000000000000000000001 /* Pult */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = C00000000000000000000002;
+			buildPhases = (D00000000000000000000001);
+			dependencies = ();
+			name = Pult;
+			productName = Pult;
+		};
+		B00000000000000000000002 /* Pult Update */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = C00000000000000000000003;
+			buildPhases = (D00000000000000000000002);
+			dependencies = ();
+			name = "Pult Update";
+			productName = "Pult Update";
+		};
+		D00000000000000000000001 = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build local Tauri app";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "if [[ $ACTION == build ]]; then exec /bin/bash ./scripts/xcode-build.sh; fi";
+		};
+		D00000000000000000000002 = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Install published Mac beta with backup";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "if [[ $ACTION == build ]]; then exec /bin/bash ./scripts/update-macos.sh \"$PULT_UPDATE_MODE\"; fi";
+		};
+
+		C00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000005); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000006); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000004 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+			};
+			name = Release;
+		};
+		C00000000000000000000005 = {isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+		C00000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = {PULT_UPDATE_MODE = "--latest"; }; name = Release; };
+	};
+	rootObject = A00000000000000000000001;
+}

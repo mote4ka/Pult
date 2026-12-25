@@ -134,7 +134,7 @@ impl Runtime {
         self.register(Slot::Local, "ollama", operation)
     }
 
-    fn register_chat(
+    pub(crate) fn register_chat(
         &self,
         chat: &str,
         profile: &str,
