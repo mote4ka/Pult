@@ -1,5 +1,6 @@
 import { dispatch, channelKey } from '../state/dispatch'
 import { Unified } from './Unified'
+import { readLinks, webBadge } from './webLinks'
 import { LinkAttachment } from './LinkAttachment'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -40,6 +41,7 @@ type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
   secondary?: boolean, background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
+  connectWeb: () => void, fromWeb?: boolean,
 }
 
 const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[] }
@@ -50,7 +52,7 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
+export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport, connectWeb, fromWeb }: Props) {
   const { data, busy, save } = useWorkspace()
   const channelPreference = channelKey(data?.draftScope, chat.id)
   const [channel,setChannel] = useState<'auto' | 'local' | ''>(() => {
@@ -65,6 +67,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     try { localStorage.setItem(channelPreference,next) } catch { /* Session only. */ }
   }
   const choices = profiles.filter(p => available(project, p))
+  const links = useMemo(() => readLinks(data?.draftScope, project.id), [data?.draftScope, project.id])
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
@@ -230,7 +233,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         return
       }
     }
-    if (local) switchChannel('')
+    if (local || fromWeb) switchChannel('')
     setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources })
     setError('')
     review()
@@ -321,6 +324,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       <select aria-label={tr("Recipient")} disabled={active || busy || loading || locked || !!preparing}
         value={channel || (!changed && profile ? profile.id : '')} onChange={e => {
           const id = e.target.value
+          if (id === 'connect-web') { connectWeb(); return }
           if (id === 'local' || id === 'auto') {
             switchChannel(id)
             setBundle(noBundle)
@@ -342,8 +346,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         <option value="local">Ollama · локально</option>
         {(!profile || changed) && <option value="" disabled>{tr("Select profile")}</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
-          {p.name}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
+          {p.name}{webBadge(links,p.id,accounts[p.id]?.identity)}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
         </option>)}
+        <option value="connect-web">＋ {tr('Connect in Codex Web')}</option>
       </select>
       <div className="min-w-0 flex-1">
         {local ? <small>Только на этом компьютере</small> : profile ? <>

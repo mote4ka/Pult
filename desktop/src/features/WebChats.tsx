@@ -31,9 +31,9 @@ export function viewport(node: HTMLElement) {
   if (right > left && bottom > top) return {left,top,right,bottom}
 }
 
-type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, suspended?:boolean, close:()=>void }
+type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
 
-export function WebChats({project,initialSlot,suspended,close,connection,forceCodex}: Props) {
+export function WebChats({project,initialSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
   const [{service,slot},select] = useState(() => {
     const saved = remembered(project,initialSlot)
     return forceCodex ? {...saved, service:'codex' as const} : saved
@@ -126,7 +126,7 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
         {Object.entries(sites).map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select>
       <select disabled={locked} aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
-        value={slot} onChange={e=>select({service,slot:Number(e.target.value)})}>
+        value={slot} onChange={e=>{ clearRequest?.(); select({service,slot:Number(e.target.value)}) }}>
         {Array.from({length:9},(_,i)=><option key={i} value={i+1}>Web {i+1}</option>)}
       </select>
       <small className="truncate">История на сайте</small>
@@ -134,7 +134,7 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>
       <button className="icon" disabled={locked} aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
-    {service === 'codex' && connection && <WebChat {...connection}/>}
+    {service === 'codex' && connection && <WebChat key={slot + ':' + (connection.requested ?? '')} {...connection} slot={slot}/>}
     {browserError && <p className="warning" role="alert">{browserError}</p>}
     {error && <div className="web-issue"><p className="warning" role="alert">{error}</p>
       <button onClick={()=>retry(n=>n+1)}>Повторить</button></div>}

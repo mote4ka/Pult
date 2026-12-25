@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { readLinks, saveLink } from './features/webLinks'
 import { useConsultations } from './state/consultations'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
@@ -1812,6 +1813,122 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('links the chosen Web slot to one verified recipient and keeps the device login local', async () => {
+    const state = seed()
+    state.draftScope = 'db1'
+    const account = (id: string) => ({ ...signedIn, identity:'identity-' + id, user:id + '@example.org' })
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') return account(args.profile)
+      if (cmd === 'history') return []
+      if (cmd === 'choose_profile') return [state, account(args.choice.profile)]
+    })
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 50, 950, 730))
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      localStorage.setItem('pult.web.atlas', JSON.stringify({ service: 'gemini', slot: 3 }))
+      render(<App/>)
+      fireEvent.change(await screen.findByLabelText('Получатель'), {target:{value:'connect-web'}})
+      expect((await screen.findByLabelText('Веб-сервис') as HTMLSelectElement).value).toBe('codex')
+      fireEvent.change(screen.getByLabelText('Профиль чата'), {target:{value:'b'}})
+      fireEvent.click(await screen.findByText('Связать и открыть чат'))
+      const recipient = await screen.findByLabelText('Получатель') as HTMLSelectElement
+      expect(recipient.value).toBe('b')
+      expect(recipient.selectedOptions[0]?.textContent).toBe('Личный · Web 3')
+      expect(readLinks('db1','atlas')).toEqual({3:{profile:'b',identity:'identity-b'}})
+      expect(readLinks('db2','atlas')).toEqual({})
+      expect(readLinks('db1','forma')).toEqual({})
+      expect(invoke).toHaveBeenCalledWith('choose_profile', {choice:expect.objectContaining({profile:'b',identity:'identity-b'})})
+      fireEvent.change(recipient, {target:{value:'connect-web'}})
+      fireEvent.change(await screen.findByLabelText('Веб-профиль'), {target:{value:'2'}})
+      expect(screen.queryByLabelText('Отвязать Web 3')).toBeNull()
+      fireEvent.change(screen.getByLabelText('Профиль чата'), {target:{value:'a'}})
+      fireEvent.change(screen.getByLabelText('Веб-профиль'), {target:{value:'3'}})
+      expect((screen.getByLabelText('Профиль чата') as HTMLSelectElement).value).toBe('b')
+      fireEvent.click(screen.getByLabelText('Отвязать Web 3'))
+      expect(readLinks('db1','atlas')).toEqual({})
+      expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+    } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
+  })
+
+  it('creates a separate profile from Web without leaving the slot or replacing an existing login', async () => {
+    const state = seed()
+    const user = userEvent.setup()
+    mock(state, (cmd,args) => {
+      if (cmd === 'apply_change') return { ...state, profiles: [...state.profiles, initial().profiles[2]] }
+      if (cmd === 'inspect_profile') return args.profile === 'one' ? loggedOut : signedIn
+      if (cmd === 'history') return []
+    })
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App/>)
+      await user.click(await screen.findByText('Codex Web'))
+      fireEvent.change(screen.getByLabelText('Веб-профиль'), {target:{value:'5'}})
+      await user.click(screen.getByLabelText('Добавить профиль'))
+      await user.type(screen.getByPlaceholderText('Рабочий'), '1')
+      await user.click(screen.getByText('Продолжить'))
+      await screen.findByText('Подключить чат')
+      expect((screen.getByLabelText('Веб-профиль') as HTMLSelectElement).value).toBe('5')
+      expect((screen.getByLabelText('Профиль чата') as HTMLSelectElement).value).toBe('one')
+      expect(readLinks(undefined,'atlas')).toEqual({})
+      expect(invoke).not.toHaveBeenCalledWith('login_profile', expect.anything())
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it.each(['changed','disabled'])('does not silently replace a %s linked identity', async reason => {
+    const state = seed()
+    saveLink(undefined,'atlas',1,{profile:'b', identity:'former'})
+    state.profiles[1]!.enabled = reason !== 'disabled'
+    mock(state, cmd => cmd === 'inspect_profile' ? signedIn : cmd === 'history' ? [] : undefined)
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App/>)
+      fireEvent.click(await screen.findByText('Codex Web'))
+      if (reason === 'changed') {
+        fireEvent.click(await screen.findByText('Перепривязать Web 1'))
+        expect(readLinks(undefined,'atlas')[1]?.identity).toBe('demo')
+      } else {
+        expect((await screen.findByLabelText('Профиль чата') as HTMLSelectElement).value).toBe('')
+        expect(screen.queryByText('Связать и открыть чат')).toBeNull()
+      }
+      expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+      expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('routes Mac navigation commands without closing dialogs or discarding drafts', async () => {
+    let tray!: { onmessage: (value:string) => void }
+    mock(seed(), (cmd,args) => {
+      if (cmd === 'connect_tray') { tray = args.channel; return true }
+      if (cmd === 'inspect_profile') return signedIn
+      if (cmd === 'history' || cmd === 'ollama_models') return []
+      if (cmd === 'local_document') return { version: 0, body: '{}' }
+    })
+    const go = (id:string) => act(async () => tray.onmessage(id))
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App/>)
+      fireEvent.change(await screen.findByLabelText('Сообщение'),{target:{value:'draft'}})
+      await go('sidebar')
+      expect(document.querySelector('aside')).toBeNull()
+      await go('web')
+      await screen.findByLabelText('Веб-сервис')
+      await go('note')
+      const dialog = await screen.findByRole('dialog',{name:'Заметка проекта'})
+      await go('ollama')
+      expect(screen.queryByLabelText('Локальные модели')).toBeNull()
+      fireEvent.click(within(dialog).getByLabelText('Закрыть'))
+      await go('chat')
+      await screen.findByDisplayValue('draft')
+      await go('drafts')
+      fireEvent.click(within(await screen.findByRole('dialog',{name:'Черновики'})).getByLabelText('Закрыть'))
+      await go('ollama')
+      fireEvent.change(await screen.findByLabelText('Сообщение для Ollama'),{target:{value:'offline'}})
+      await go('chat')
+      expect(screen.getByDisplayValue('offline')).toBeDefined()
+      expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it.each(['success', 'cancel', 'limited'])('connects Codex Web to chat via device code · %s', async outcome => {
     const user = userEvent.setup()
     const state = initial()
@@ -1859,6 +1976,7 @@ describe('Account setup', () => {
         }
       }
       if (outcome !== 'success') expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+      expect(readLinks(undefined, 'atlas')).toEqual(outcome === 'success' ? {1:{profile:'one',identity:'demo'}} : {})
       expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
       expect(screen.queryByText('TEST-1234')).toBeNull()
       expect(JSON.stringify(localStorage)).not.toContain('TEST-1234')

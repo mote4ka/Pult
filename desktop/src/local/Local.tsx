@@ -55,7 +55,7 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
 
   return <>
     {error && <p className="warning" role="alert">{error}</p>}
-    <div className="local-card">
+    <div className="local-card" data-hold-navigation={!!pending || !!text}>
       <label>Модель
         <select value={choice} disabled={!!pending} onChange={e => select(e.target.value)}>
           <option value="">Авто · Fast / Coding</option>

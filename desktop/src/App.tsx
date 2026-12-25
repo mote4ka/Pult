@@ -6,6 +6,7 @@ import { Cpu, Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
 import { useChatTabs } from './state/chatTabs'
 import { WebChats } from './features/WebChats'
+import { readLinks, webBadge } from './features/webLinks'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
@@ -56,7 +57,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   connect: () => void
   p: Profile, project: Project, open: (model: Dialog) => void, now: Date, status: Status | undefined, remember: () => void,
 }) {
-  const { save, busy } = useWorkspace()
+  const { data, save, busy } = useWorkspace()
   const menu = useMenu()
   const proxy = useWorkspace(s => s.data?.proxies?.[p.id])
   const pin = project.pinned === p.id
@@ -74,7 +75,8 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
       <div className="min-w-0 flex-1"><strong className="block">{p.name}</strong>
-        <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}</small>
+        <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}
+          {allowed && p.enabled && webBadge(readLinks(data?.draftScope, project.id), p.id, status?.identity)}</small>
         <button className="plain proxy-link" aria-label={tr("Proxy for {0}", p.name)}
           title={tr("Profile proxy")} data-enabled={!!proxy?.enabled} disabled={busy || signingIn}
           onClick={() => open({kind:'proxy',profile:p})}><Globe />
@@ -127,7 +129,7 @@ function Workspace() {
   const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | 'Updates' | null>(null)
   const [draftsOpen, showDrafts] = useState(false)
   const manageDrafts = () => showDrafts(true)
-  const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number }>()
+  const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number, fromWeb?: boolean }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
   const { accounts, now, update, checking, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
@@ -215,23 +217,35 @@ function Workspace() {
     showSearch(true)
     document.getElementById('chat-search')?.focus()
   }
+  function switchView(accounts: boolean) {
+    showSearch(false)
+    setPool(accounts)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(
+      accounts ? '.account-actions button' : '.chat-pane[data-focused=true] .compose > textarea:enabled, .chat-pane[data-focused=true] .route select:enabled, .local-chat .compose textarea:enabled'
+    )?.focus())
+  }
+  function navigationLocked() {
+    return busy || dialog || welcome || draftsOpen || preferences || workbench || ollama ||
+      document.querySelector('dialog[open], .local [data-hold-navigation=true], .local .memory-edit')
+  }
   const tray = useTray(action => {
     if (action === 'refresh') { refreshUsage(); return }
-    if (busy || !project || document.querySelector('dialog[open]')) return
+    if (!project || navigationLocked()) return
+    if (action === 'sidebar') { showSearch(false); collapse(value => !value); return }
+    if (login.device) return
     if (action === 'new') void create(project.id)
     if (action === 'search') find()
-    if (action === 'accounts') { showSearch(false); setPool(true) }
+    if (action === 'chat' || action === 'accounts') switchView(action === 'accounts')
+    if (action === 'web' || action === 'ollama') openTool(action)
+    if (action === 'drafts') manageDrafts()
+    if (action === 'note') open({ kind: 'note' })
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || !project || !(e.ctrlKey || e.metaKey) || navigationLocked() || login.device) return
       if (e.code === 'Digit1' || e.code === 'Digit2') {
         e.preventDefault()
-        showSearch(false)
-        setPool(e.code === 'Digit2')
-        requestAnimationFrame(() => document.querySelector<HTMLElement>(
-          e.code === 'Digit2' ? '.account-actions button' : '.chat-pane[data-focused=true] .compose > textarea:enabled, .chat-pane[data-focused=true] .route select:enabled, .local-chat .compose textarea:enabled'
-        )?.focus())
+        switchView(e.code === 'Digit2')
       }
       if (e.code === 'Comma') { e.preventDefault(); showPreferences('General') }
       if (e.code === 'KeyN') { e.preventDefault(); void create(project.id) }
@@ -312,7 +326,7 @@ function Workspace() {
     const switching = route.current.id !== setup.id || route.changed
     if (switching && chat && !emptyChat(chat, book) && !hasJob(chat.id)) {
       setPool(false)
-      chooseRecipient(setup)
+      setReview({ chat: chat.id, id: setup.id, fromWeb: true })
       return
     }
     let destination = chat
@@ -432,10 +446,12 @@ function Workspace() {
       </div>
       {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1}
         connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
-          preferred: webProfile ?? routing.resolve(project, profiles, chat).current.id, login, installer,
+          preferred: routing.resolve(project, profiles, chat).current.id, requested: webProfile, scope: data.draftScope,
+          add: () => open({kind:'newProfile'}), login, installer,
           busy, error, refresh: refreshUsage, open: openProfileChat, manage: () => setPool(true),
           autoOpen: !!chat && emptyChat(chat, book) && !hasJob(chat.id) && !preferences && !dialog && !searching && !draftsOpen }}
-        forceCodex={!!webProfile || login.device?.project === project.id}
+        forceCodex={webProfile !== undefined || login.device?.project === project.id}
+        clearRequest={() => setWebProfile(undefined)}
         suspended={!!dialog || !!preferences || workbench || draftsOpen || welcome} close={()=>setPool(false)}/>
       : tool === 'ollama' ? <Local key={project.id} project={project.id} review={text=>
           <CodexReview key={text} project={project} profiles={profiles} accounts={accounts} initial={text}
@@ -488,6 +504,8 @@ function Workspace() {
             project={project} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
             background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
             glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
+            connectWeb={() => { useWorkspace.getState().select(project.id, conversation.id); openTool('web', '') }}
+            fromWeb={pendingReview?.fromWeb}
             manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
             openImport={importReady ? () => open({ kind: 'import' }) : undefined}
             target={pendingReview && profiles.find(p => p.id === pendingReview.id)}
@@ -514,6 +532,10 @@ function Workspace() {
     </dialog>}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}
-    {dialog && dialogProject && <Dialogs created={guide} proxyChanged={refreshUsage} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
+    {dialog && dialogProject && <Dialogs created={id => {
+      const added = useWorkspace.getState().data?.profiles.find(p => p.id === id)
+      if (tool === 'web' && added && available(project, added)) setWebProfile(id)
+      else guide(id)
+    }} proxyChanged={refreshUsage} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
   </div>
 }

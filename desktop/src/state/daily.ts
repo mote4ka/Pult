@@ -4,6 +4,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { Status } from '../features/Usage'
 
 export type TrayAction = 'show' | 'new' | 'search' | 'accounts' | 'refresh'
+  | 'chat' | 'web' | 'ollama' | 'drafts' | 'note' | 'sidebar'
 export function useTray(handle: (action: TrayAction) => void) {
   const handler = useRef(handle)
   const [available, setAvailable] = useState(false)

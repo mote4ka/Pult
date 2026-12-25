@@ -70,6 +70,28 @@ fn main() {
         tauri::WebviewUrl::External("about:blank".parse().unwrap());
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                // Language changes must replace the native menu, never duplicate it.
+                for _ in 0..2 {
+                    pult_desktop::install_navigation(app.handle())?;
+                }
+                let items = app.menu().ok_or("Missing Mac menu")?.items()?;
+                let mut matching = items
+                    .iter()
+                    .filter(|item| item.id().as_ref() == "pult.navigation");
+                let go = matching
+                    .next()
+                    .and_then(|item| item.as_submenu())
+                    .ok_or("Missing Go menu")?;
+                assert!(matching.next().is_none());
+                for id in [
+                    "chat", "accounts", "web", "ollama", "drafts", "note", "sidebar",
+                ] {
+                    assert!(go.get(&format!("pult.{id}")).is_some());
+                }
+                println!("Verified all seven native Mac commands and menu replacement");
+            }
             let handle = app.handle().clone();
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(60));

@@ -163,7 +163,12 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
             {draftLink}
             <h4>{tr("Keyboard shortcuts")}</h4>
             <dl className="prefs-keys">
-              {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'], [tr("Search"), 'K'], [tr("New chat"), 'N'],
+              {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'],
+                ...(/mac/i.test(navigator.platform) ? [
+                  [tr('Web workspace'), '3'], ['Ollama', '4'], [tr('Drafts'), '⇧D'],
+                  [tr('Project note'), '⇧J'], [tr('Toggle sidebar'), '⌥S'],
+                ] : []),
+                [tr("Search"), 'K'], [tr("New chat"), 'N'],
                 [tr("Settings"), ','], [tr("Close menu or stop reply"), 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>

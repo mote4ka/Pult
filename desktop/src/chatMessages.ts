@@ -1,4 +1,13 @@
 export const chatMessages = {
+  "On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.": ["На Mac переключайте разделы через меню «Переход». Подключить веб-профиль можно из списка получателей чата.", "在 Mac 上可通过“前往”菜单切换视图。在聊天收件人列表中关联网页配置。"],
+  "Web workspace": ["Веб-чат", "网页聊天"],
+  "Open Ollama workspace": ["Открыть раздел Ollama", "打开 Ollama 工作区"],
+  "Toggle sidebar": ["Показать или скрыть панель", "切换侧边栏"],
+  "Unlink Web {0}": ["Отвязать Web {0}", "取消关联 Web {0}"],
+  "Relink Web {0}": ["Перепривязать Web {0}", "重新关联 Web {0}"],
+  "Link and open chat": ["Связать и открыть чат", "关联并打开聊天"],
+  "Choose an available profile or create one for this Web account.": ["Выберите доступный профиль или создайте новый для этого веб-аккаунта.", "请选择可用的配置或为此网页账号新建配置。"],
+  "Could not save this link on the device.": ["Не удалось сохранить привязку на устройстве.", "无法在此设备上保存关联。"],
   "Open Codex Web in the workspace or choose Ollama in a project chat.": ["Откройте Codex Web в рабочей области или выберите Ollama в чате проекта.", "在工作区中打开 Codex Web，或在项目聊天中选择 Ollama。"],
   "Project memory": ["Память проекта", "项目记忆"],
   "Refresh memory": ["Обновить память", "刷新记忆"],

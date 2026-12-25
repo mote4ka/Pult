@@ -49,7 +49,7 @@ export function Agents({ project, models, review }: Props) {
   return <>
     {error && <p className="warning" role="alert">{error}</p>}
     <MemoryPanel busy={busy} />
-    <div id="agent-memory" className="local-card">
+    <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
         {note === undefined && <button className="plain" disabled={busy} onClick={() => write(memory)}>Изменить</button>}
       </div>

@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.31.2', 'On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.'],
   ['0.31.1', 'Open Codex Web in the workspace or choose Ollama in a project chat.'],
   ['0.31.0', 'Save decisions with sources and choose which ones to share with one agent or Codex.'],
   ['0.30.5', 'After a request finishes, you can back up the workspace even if a child process still has the lock file open.'],

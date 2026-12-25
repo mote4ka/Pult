@@ -27,6 +27,8 @@ mod tests;
 mod theme;
 mod transfer;
 mod tray;
+#[cfg(target_os = "macos")]
+pub use tray::install_navigation;
 mod updates;
 mod workbench;
 mod writers;

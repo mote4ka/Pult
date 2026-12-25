@@ -176,8 +176,8 @@ export function Sidebar({ tool, openTool, library, manageDrafts, accounts, prefe
         <SquarePen />{tr("New chat")}<kbd>{mod} N</kbd></button>
       <button className="plain" onClick={() => { reset(); showSearch(true); document.getElementById('chat-search')?.focus() }}><Search />{tr("Search chats")}<kbd>{mod} K</kbd></button>
       <button className="plain" aria-pressed={pool} onClick={() => { reset(); showPool() }}><Users />{tr("Accounts")}<span className="ml-auto">{data.profiles.length}</span></button>
-      <button className="plain" aria-pressed={tool==='web'} onClick={()=>{reset();openTool('web')}}><Globe/>Codex Web</button>
-      <button className="plain" aria-pressed={tool==='ollama'} onClick={()=>{reset();openTool('ollama')}}><Cpu/>Ollama</button>
+      <button className="plain" aria-label="Codex Web" aria-pressed={tool==='web'} onClick={()=>{reset();openTool('web')}}><Globe/>Codex Web{mod === '⌘' && <kbd aria-hidden="true">⌘ 3</kbd>}</button>
+      <button className="plain" aria-label={tr('Open Ollama workspace')} aria-pressed={tool==='ollama'} onClick={()=>{reset();openTool('ollama')}}><Cpu/>Ollama{mod === '⌘' && <kbd aria-hidden="true">⌘ 4</kbd>}</button>
       {library.book.hasContent && <button className="plain draft-shortcut" aria-label={tr('Drafts')} onClick={manageDrafts}>
         <Pencil />{tr('Drafts')}<span className="ml-auto">{library.book.drafts.length}</span>
       </button>}

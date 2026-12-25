@@ -4,7 +4,7 @@
 
 Настольное приложение для работы с несколькими аккаунтами Codex в одном окне. Ведите чаты по проектам, выбирайте модель для каждого разговора и при смене аккаунта решайте, какие сообщения передать дальше.
 
-**Desktop 0.31.1 · Бета для Apple Silicon** · [Как скачать или обновить Pult на Mac](desktop/README.md#обновление-на-mac) · [Скачать для Windows, Apple Silicon и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
+**Desktop 0.31.2 · Бета для Apple Silicon** · [Как скачать или обновить Pult на Mac](desktop/README.md#обновление-на-mac) · [Скачать для Windows, Apple Silicon и Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Сборки в Actions](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) · [Руководство](desktop/README.md) · [План разработки](docs/ROADMAP.md)
 
 В чатах проектов видны этапы подключения, частичные ответы сохраняются локально. Для независимых субагентов можно выбрать отдельные аккаунты и модели. Перед передачей результата или продолжением задачи с другого аккаунта проверьте текст в предпросмотре.
 
@@ -81,6 +81,9 @@
 | Действие | Windows и Linux | macOS |
 | --- | --- | --- |
 | Перейти к чату или аккаунтам | `Ctrl + 1` / `Ctrl + 2` | `⌘ + 1` / `⌘ + 2` |
+| Веб-чат или Ollama | — | `⌘ + 3` / `⌘ + 4` |
+| Черновики или заметка проекта | — | `⇧ + ⌘ + D` / `⇧ + ⌘ + J` |
+| Показать или скрыть боковую панель | — | `⌥ + ⌘ + S` |
 | Закрыть меню или остановить ответ в поле ввода | `Esc` | `Esc` |
 | Создать чат | `Ctrl + N` | `⌘ + N` |
 | Найти чат или проект | `Ctrl + K` | `⌘ + K` |

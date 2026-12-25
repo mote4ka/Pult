@@ -4,7 +4,7 @@
 
 ## Текущий приоритет — macOS на Apple Silicon
 
-Ветка [integration/pult-031](https://github.com/mote4ka/Pult/tree/integration/pult-031) объединяет изменения для 0.31.1. Для новых проверок выбираем **Desktop → Apple Silicon** в Actions. [Установка тестовой сборки](../desktop/README.md#обновление-на-mac).
+Ветка [integration/pult-031](https://github.com/mote4ka/Pult/tree/integration/pult-031) объединяет изменения для 0.31.2. Для новых проверок выбираем **Desktop → Apple Silicon** в Actions. [Установка тестовой сборки](../desktop/README.md#обновление-на-mac).
 
 1. Проверить установку, повторное обновление, сохранность базы и возврат к прежнему приложению при ошибке замены.
 2. Проверить на Mac вход через код устройства, переключение Web 1 → Web 2 → Web 1, возврат в чат и правильный аккаунт после перезапуска.

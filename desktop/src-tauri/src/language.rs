@@ -46,6 +46,8 @@ pub fn configure_language(_app: tauri::AppHandle, preference: String) -> String 
     let _changed = set_language(&preference, &system);
     #[cfg(any(windows, target_os = "macos"))]
     if _changed {
+        #[cfg(target_os = "macos")]
+        let _ = crate::tray::install_navigation(&_app);
         if let Some(tray) = _app.tray_by_id("pult") {
             if let Ok(menu) = crate::tray::menu(&_app) {
                 let _ = tray.set_menu(Some(menu));
