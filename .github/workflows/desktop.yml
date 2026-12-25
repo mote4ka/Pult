@@ -12,6 +12,7 @@ on:
         type: choice
         options:
           - Windows
+          - Prepare beta draft
           - Beta Release
           - Apple Silicon
           - Test all platforms
@@ -42,7 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULT_MODE: ${{ inputs.build }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push || "$PULT_MODE" == 'Beta Release' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push || "$PULT_MODE" == 'Beta Release' || "$PULT_MODE" == 'Prepare beta draft' ]]; then
             PULT_PREVIOUS=$(gh release view --json tagName --jq .tagName)
             export PULT_PREVIOUS
           fi
@@ -80,6 +81,12 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo +stable clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Repeat backup and permission regressions on Apple Silicon
+        if: runner.os == 'macOS'
+        run: |
+          for attempt in 1 2 3; do
+            cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --lib permissions::tests::overrides_are_device_local_and_detach_with_the_folder -- --exact
+          done
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build Windows executable and per-user installer
         if: runner.os == 'Windows'
@@ -209,7 +216,7 @@ jobs:
     environment: pult-updater
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' &&
-          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build == 'Beta Release')) &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.build == 'Beta Release' || (inputs.build == 'Prepare beta draft' && needs.plan.outputs.kind == 'beta-draft')))) &&
           ((needs.plan.outputs.kind == 'beta' && needs.fedora.result == 'skipped') ||
            (needs.plan.outputs.full == 'true' && needs.fedora.result == 'success')) }}
     env:

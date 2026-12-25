@@ -8,13 +8,19 @@ assets=(Pult.exe Pult-Setup.exe)
 manifest=latest-windows.json
 repo="https://github.com/$GITHUB_REPOSITORY"
 case "$PULT_KIND" in
-  beta|beta-release)
+  beta|beta-release|beta-draft)
     tag="v$version-beta.$PULT_BETA_BUILD"
     title="Pult $version · Beta $PULT_BETA_BUILD"
     if [[ "$PULT_KIND" == beta-release ]]; then
       title="Pult $version · Beta Release $PULT_BETA_BUILD"
     fi
-    options=(--latest)
+    if [[ "$PULT_KIND" == beta-draft ]]; then
+      [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+      title="Pult $version · Beta Release $PULT_BETA_BUILD"
+      options=(--draft)
+    else
+      options=(--latest)
+    fi
     if [[ "$GITHUB_REF" == refs/heads/main ]]; then
       options+=(--target "$GITHUB_SHA")
     else

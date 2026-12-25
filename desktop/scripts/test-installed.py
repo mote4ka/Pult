@@ -25,12 +25,15 @@ def verify(database, previous):
         if db.execute("PRAGMA user_version").fetchone()[0] != 9:
             return False
         # Old v9 fixtures already report 9 before the app has even started.
-        # Wait for the transaction that adds the device-local tables to commit.
+        # Wait for the transaction that adds the device-local tables and project documents to commit.
         if db.execute("""
             SELECT COUNT(*) FROM sqlite_master WHERE type='table'
-            AND name IN ('project_extra_roots', 'profile_proxies')
-        """).fetchone() != (2,):
+            AND name IN ('project_extra_roots', 'profile_proxies', 'local_documents')
+        """).fetchone() != (3,):
             return False
+        assert db.execute("SELECT COUNT(*) FROM local_documents").fetchone() == (0,)
+        assert db.execute("SELECT id, provider, enabled FROM profiles").fetchall() == [("codex", "codex", 1)]
+        assert db.execute("SELECT id FROM projects").fetchall() == [("first",)]
         assert db.execute("SELECT COUNT(*) FROM project_extra_roots").fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM profile_proxies").fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM agent_defaults").fetchone() == (0,)
@@ -68,7 +71,7 @@ def launch(binary, directory, previous):
                 INSERT INTO chat_sessions VALUES('first','codex','test','test-session',1);
             """)
             for version in range(3, previous + 1):
-                # The original schema 9 predates the additive extra folders table.
+                # The 0.26.0 schema predates extra roots, profile proxies and local documents.
                 migration, = (p for p in sql.glob(f"{version:03d}_*.sql") if p.name != "009_extra_roots.sql")
                 db.executescript(migration.read_text(encoding="utf-8"))
             if previous >= 8:

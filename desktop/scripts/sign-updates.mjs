@@ -10,7 +10,7 @@ const { version: base } = config('../package.json')
 if (!/^\d+\.\d+\.\d+$/.test(base) || base !== config('../src-tauri/tauri.conf.json').version) {
   throw new Error('Invalid Pult version')
 }
-const full = kind === 'beta-release' || kind === 'release'
+const full = kind === 'beta-draft' || kind === 'beta-release' || kind === 'release'
 const stable = kind === 'release'
 const version = stable ? base : `${base}-beta.${beta}`
 if ((!full && kind !== 'beta') || (stable ? !!beta : !/^[1-9]\d*$/.test(beta)) ||

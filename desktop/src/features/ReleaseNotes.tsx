@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.30.5', 'After a request finishes, you can back up the workspace even if a child process still has the lock file open.'],
   ['0.30.4', 'Chat tabs now share the project toolbar. Quotas refresh during tasks, and you can choose the Telegram bot language.'],
   ['0.30.3', 'Drag chat tabs to split the workspace. Subagent settings stay on for each chat and account.'],
   ['0.30.3', 'See monthly token usage, statistics, quota history and forecasts in Accounts.'],

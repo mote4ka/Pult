@@ -59,3 +59,14 @@ test('manual all-platform checks never select a release or allocate a beta versi
   }
   assert.equal(plan({ mode }).full, false)
 })
+
+test('beta drafts build versioned packages only on manual dispatch from main', () => {
+  const mode = 'Prepare beta draft'
+  const draft = { ...manual, mode }
+  assert.deepEqual(plan(draft), { kind: 'beta-draft', beta: '46', full: true, os: all })
+  assert.equal(plan({ ...draft, previous: 'v0.11.0-beta.53' }).beta, '54')
+  assert.throws(() => plan({ ...draft, ref: 'refs/heads/feature' }))
+  assert.throws(() => plan({ ...draft, ref: 'refs/tags/v0.11.0' }))
+  assert.equal(plan({ mode, event: 'pull_request' }).kind, 'check')
+  assert.equal(plan({ mode }).kind, 'beta')
+})

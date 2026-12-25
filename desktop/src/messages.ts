@@ -473,6 +473,7 @@ export const messages = {
   "Customization": ["Кастомизация", "个性化"],
   "Notifications": ["Уведомления", "通知"],
   "Telegram": ["Telegram","Telegram"],
+  "After a request finishes, you can back up the workspace even if a child process still has the lock file open.": ["После завершения запроса можно создать копию, даже если дочерний процесс ещё держит файл блокировки открытым.", "请求结束后，即使子进程仍打开锁文件，也可以备份工作区。"],
   "Chat tabs now share the project toolbar. Quotas refresh during tasks, and you can choose the Telegram bot language.": ["Вкладки чатов теперь на панели проекта. Лимиты обновляются во время работы, а для Telegram-бота можно выбрать язык.","聊天标签页已移至项目工具栏。任务运行期间会更新额度，还可以选择 Telegram 机器人的语言。"],
   "Bot language": ["Язык бота", "机器人语言"],
   "Change menus and notifications here or with /language. Answers keep their original language.": ["Язык меню и уведомлений также можно поменять через /language. Ответы остаются на языке оригинала.", "也可以通过 /language 更改菜单和通知的语言。回复保留原始语言。"],
