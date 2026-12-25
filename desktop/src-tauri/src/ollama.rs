@@ -161,6 +161,7 @@ async fn generate(
     model: Model,
     economy: bool,
     messages: Vec<Message>,
+    memory: Option<(&Store, &crate::memory::Selection)>,
     mut emit: impl FnMut(&str) -> Result<()>,
 ) -> Result<String> {
     if messages.len() > 13
@@ -187,6 +188,12 @@ async fn generate(
             .is_none_or(str::is_empty)
     {
         return Err(Failure("Не удалось подтвердить локальные веса Ollama."));
+    }
+    if let Some((db, selection)) = memory {
+        if selection.model != model.name || messages.len() != 1 {
+            return Err(CHANGED);
+        }
+        selection.verify(&db.open()?, &selection.project, Some(&messages[0].content))?;
     }
     let mut res = checked(
         http.post(format!("{BASE}/chat"))
@@ -220,6 +227,7 @@ async fn generate(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn ollama_chat(
     store: State<'_, Store>,
     runtime: State<'_, Runtime>,
@@ -228,13 +236,14 @@ pub async fn ollama_chat(
     messages: Vec<Message>,
     stream: Channel<String>,
     economy: Option<bool>,
+    memory: Option<crate::memory::Selection>,
 ) -> Result<String> {
     let _active = store.activity(false)?;
     let (_guard, stop) = runtime.register_local(&operation)?;
     tokio::select! {
         biased;
         _=stop=>Err(Failure("Запрос остановлен.")),
-        reply=generate(model,economy.unwrap_or(true),messages,|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
+        reply=generate(model,economy.unwrap_or(true),messages,memory.as_ref().map(|m|(store.inner(),m)),|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
     }
 }
 
@@ -302,6 +311,7 @@ mod tests {
                 role: "user".into(),
                 content: "Сколько будет 2 + 2? Ответь одной цифрой.".into(),
             }],
+            None,
             |delta| {
                 received.push_str(delta);
                 Ok(())

@@ -28,6 +28,8 @@ pub struct Review {
     pub fresh: bool,
     pub context: String,
     #[serde(default)]
+    pub memory: Option<crate::memory::Selection>,
+    #[serde(default)]
     pub shared: Vec<crate::context_log::Source>,
     pub revision: i64,
     pub stamp: Option<String>,
@@ -35,6 +37,9 @@ pub struct Review {
 
 impl Review {
     pub fn check(&self, db: &Connection) -> Result<()> {
+        if let Some(memory) = &self.memory {
+            memory.verify(db, &self.project, None)?;
+        }
         let allowed = permitted(db, &self.project, &self.profile, true)?;
         let current = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM chats c JOIN projects p ON c.project=p.id
@@ -67,6 +72,9 @@ impl Approvals {
         }
         let connection = db.open()?;
         review.check(&connection)?;
+        if let Some(memory) = &review.memory {
+            memory.verify(&connection, &review.project, Some(&review.context))?;
+        }
         // Bind the receipt to this one-time approval. Source IDs describe
         // reviewed text only and never fetch additional content for the model.
         if !review.shared.is_empty() {
@@ -145,6 +153,7 @@ mod tests {
             version: "1".into(),
             fresh: false,
             context: "confirmed".into(),
+            memory: None,
             shared: vec![],
             revision: 0,
             stamp: None,

@@ -198,6 +198,10 @@ impl Request {
         }
         let grant = approvals.take(&self.chat, self.approval.as_deref().unwrap_or_default())?;
         if grant.project != self.project
+            || grant
+                .memory
+                .as_ref()
+                .is_some_and(|m| m.model != self.generation.model)
             || grant.profile != self.profile
             || grant.identity != self.identity
             || grant.version != self.version
@@ -857,6 +861,7 @@ mod tests {
                 version: r.version.clone(),
                 fresh: r.fresh,
                 context: r.context.clone(),
+                memory: None,
                 shared: vec![],
                 revision: 0,
                 stamp: None,
@@ -899,6 +904,7 @@ mod tests {
             version: r.version.clone(),
             fresh: false,
             context: r.context.clone(),
+            memory: None,
             shared: vec![],
             revision: 0,
             stamp: None,

@@ -1,0 +1,304 @@
+//! Project decisions are separate from queue snapshots. Only explicit, versioned
+//! selections can extend a reviewed prompt. No entry is added to chat by default.
+use crate::{
+    domain::{Failure, Result},
+    storage::Store,
+    worker,
+};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use uuid::Uuid;
+
+pub(crate) const CREATE: &str = "CREATE TABLE IF NOT EXISTS project_memory (
+    project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    id TEXT NOT NULL, version TEXT NOT NULL,
+    decision TEXT NOT NULL, source TEXT NOT NULL, author TEXT NOT NULL,
+    created INTEGER NOT NULL, updated INTEGER NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'project' CHECK(visibility='project'),
+    PRIMARY KEY(project,id))";
+
+const STALE: Failure = Failure("Записи изменились. Обновите память проекта и проверьте выбор.");
+const INVALID: Failure = Failure("Проверьте текст решения, источник и автора.");
+
+#[derive(Serialize, Debug)]
+pub struct Entry {
+    id: String,
+    version: String,
+    decision: String,
+    source: String,
+    author: String,
+    created: i64,
+    updated: i64,
+    visibility: String,
+}
+
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    id: String,
+    version: String,
+}
+
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub project: String,
+    pub model: String,
+    records: Vec<Reference>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Change {
+    Save {
+        original: Option<Reference>,
+        decision: String,
+        source: String,
+        author: String,
+    },
+    Delete {
+        original: Reference,
+    },
+}
+
+fn row(r: &Row<'_>) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        id: r.get("id")?,
+        version: r.get("version")?,
+        decision: r.get("decision")?,
+        source: r.get("source")?,
+        author: r.get("author")?,
+        created: r.get("created")?,
+        updated: r.get("updated")?,
+        visibility: r.get("visibility")?,
+    })
+}
+
+impl Selection {
+    pub fn verify(&self, db: &Connection, project: &str, text: Option<&str>) -> Result<()> {
+        if self.project != project
+            || self.model.is_empty()
+            || !(1..=12).contains(&self.records.len())
+        {
+            return Err(STALE);
+        }
+        let mut stmt = db.prepare("SELECT * FROM project_memory WHERE project=?1 AND id=?2 AND version=?3 AND visibility='project'")?;
+        let mut block = String::new();
+        for reference in &self.records {
+            let entry = stmt
+                .query_row(params![project, reference.id, reference.version], row)
+                .optional()?
+                .ok_or(STALE)?;
+            block.push_str(&format!(
+                "\n\n[{} · {}]\n{}",
+                entry.source, entry.author, entry.decision
+            ));
+        }
+        if text.is_some_and(|body| !body.ends_with(&block)) {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    fn memory(&self, project: &str, change: Option<Change>) -> Result<Vec<Entry>> {
+        let _activity = self.activity(false)?;
+        let mut db = self.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !tx
+            .prepare("SELECT 1 FROM projects WHERE id=?1")?
+            .exists([project])?
+        {
+            return Err(STALE);
+        }
+        match change {
+            Some(Change::Delete { original }) => {
+                if tx.execute(
+                    "DELETE FROM project_memory WHERE project=?1 AND id=?2 AND version=?3",
+                    params![project, original.id, original.version],
+                )? != 1
+                {
+                    return Err(STALE);
+                }
+            }
+            Some(Change::Save {
+                original,
+                decision,
+                source,
+                author,
+            }) => {
+                let (body, src, by) = (decision.trim(), source.trim(), author.trim());
+                if [(body, 8000), (src, 300), (by, 120)]
+                    .iter()
+                    .any(|(field, max)| {
+                        field.is_empty()
+                            || field.contains('\0')
+                            || field.encode_utf16().count() > *max
+                    })
+                {
+                    return Err(INVALID);
+                }
+                let version = Uuid::new_v4().to_string();
+                if let Some(old) = original {
+                    if tx.execute("UPDATE project_memory SET decision=?1, source=?2, author=?3, version=?4, updated=unixepoch()
+                        WHERE project=?5 AND id=?6 AND version=?7",params![body,src,by,version,project,old.id,old.version])? != 1 {
+                        return Err(STALE);
+                    }
+                } else {
+                    tx.execute("INSERT INTO project_memory(project,id,version,decision,source,author,created,updated)
+                        VALUES(?1,?2,?3,?4,?5,?6,unixepoch(),unixepoch())",
+                        params![project,Uuid::new_v4().to_string(),version,body,src,by])?;
+                }
+            }
+            None => {}
+        }
+        let entries = tx
+            .prepare(
+                "SELECT * FROM project_memory WHERE project=?1 ORDER BY updated DESC,rowid DESC",
+            )?
+            .query_map([project], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(entries)
+    }
+}
+
+#[tauri::command]
+pub async fn project_memory(
+    state: State<'_, Store>,
+    project: String,
+    change: Option<Change>,
+) -> Result<Vec<Entry>> {
+    worker(state, move |db| db.memory(&project, change)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference(entry: &Entry) -> Reference {
+        Reference {
+            id: entry.id.clone(),
+            version: entry.version.clone(),
+        }
+    }
+    fn save(original: Option<Reference>, text: &str) -> Option<Change> {
+        Some(Change::Save {
+            original,
+            decision: text.into(),
+            source: "test".into(),
+            author: "me".into(),
+        })
+    }
+    fn store(dir: &tempfile::TempDir) -> Store {
+        Store {
+            file: dir.path().join("test.sqlite"),
+            source: dir.path().join("legacy"),
+        }
+    }
+
+    #[test]
+    fn isolate_projects_and_reject_stale_edits_and_approvals() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store(&dir);
+        db.open()
+            .unwrap()
+            .execute("INSERT INTO projects(id,name) VALUES('other','Other')", [])
+            .unwrap();
+        let first = db.memory("first", save(None, "one")).unwrap().remove(0);
+        assert!(db.memory("other", None).unwrap().is_empty());
+        assert!(db
+            .memory("other", save(Some(reference(&first)), "cross"))
+            .is_err());
+        assert!(db
+            .memory(
+                "other",
+                Some(Change::Delete {
+                    original: reference(&first)
+                })
+            )
+            .is_err());
+        let selection = Selection {
+            project: "first".into(),
+            model: "local".into(),
+            records: vec![reference(&first)],
+        };
+        let connection = db.open().unwrap();
+        selection
+            .verify(&connection, "first", Some("task\n\n[test · me]\none"))
+            .unwrap();
+        assert!(selection
+            .verify(&connection, "first", Some("tampered"))
+            .is_err());
+        assert!(selection.verify(&connection, "other", None).is_err());
+        let edited = db
+            .memory("first", save(Some(reference(&first)), "two"))
+            .unwrap()
+            .remove(0);
+        assert!(selection.verify(&connection, "first", None).is_err());
+        assert!(db
+            .memory("first", save(Some(reference(&first)), "stale"))
+            .is_err());
+        assert!(db
+            .memory(
+                "first",
+                Some(Change::Delete {
+                    original: reference(&first)
+                })
+            )
+            .is_err());
+        assert_eq!(
+            store(&dir).memory("first", None).unwrap()[0].decision,
+            "two"
+        );
+        let current = Selection {
+            records: vec![reference(&edited)],
+            ..selection
+        };
+        assert!(db
+            .memory(
+                "first",
+                Some(Change::Delete {
+                    original: reference(&edited)
+                })
+            )
+            .unwrap()
+            .is_empty());
+        assert!(current.verify(&connection, "first", None).is_err());
+    }
+
+    #[test]
+    fn restore_with_and_without_memory_preserves_agent_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store(&dir);
+        let conn = db.open().unwrap();
+        conn.execute_batch("INSERT INTO local_documents VALUES('first','agents',1,'{\"memory\":\"note\",\"tasks\":[\"result\"]}'); DROP TABLE project_memory;").unwrap();
+        db.write_copy(&conn).unwrap();
+        drop(conn);
+        let before = db.copies().unwrap().remove(0).id;
+        db.memory("first", save(None, "one")).unwrap();
+        let after = db
+            .backup()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id != before)
+            .unwrap();
+        db.restore(&before, 0).unwrap();
+        assert!(db.memory("first", None).unwrap().is_empty());
+        db.restore(&after.id, db.workspace().unwrap().revision)
+            .unwrap();
+        assert_eq!(db.memory("first", None).unwrap()[0].decision, "one");
+        let body: String = db
+            .open()
+            .unwrap()
+            .query_row(
+                "SELECT body FROM local_documents WHERE project='first' AND section='agents'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(body, r#"{"memory":"note","tasks":["result"]}"#);
+    }
+}

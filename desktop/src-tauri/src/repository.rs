@@ -197,6 +197,7 @@ mod tests {
             version: "1".into(),
             fresh: false,
             context: "approved".into(),
+            memory: None,
             shared: vec![],
             revision: 1,
             stamp: Some(original.stamp.clone()),

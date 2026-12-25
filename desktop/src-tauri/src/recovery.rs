@@ -34,6 +34,7 @@ const TABLES: &[&str] = &[
     "turn_attachments",
     "turn_context_info",
     "local_documents",
+    "project_memory",
 ];
 
 #[derive(Serialize)]
@@ -286,6 +287,11 @@ impl Store {
         db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
             "local_documents",
             "saved.local_documents",
+            1,
+        ))?;
+        db.execute_batch(&crate::memory::CREATE.replacen(
+            "project_memory",
+            "saved.project_memory",
             1,
         ))?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {

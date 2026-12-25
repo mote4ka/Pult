@@ -9,6 +9,7 @@ mod domain;
 mod files;
 mod language;
 mod local_data;
+mod memory;
 mod ollama;
 mod permissions;
 mod project_tools;
@@ -224,6 +225,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             workspace,
             local_data::local_document,
+            memory::project_memory,
             ollama::ollama_models,
             ollama::ollama_chat,
             proxy::test_proxy,

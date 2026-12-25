@@ -28,9 +28,10 @@ def verify(database, previous):
         # Wait for the transaction that adds the device-local tables and project documents to commit.
         if db.execute("""
             SELECT COUNT(*) FROM sqlite_master WHERE type='table'
-            AND name IN ('project_extra_roots', 'profile_proxies', 'local_documents')
-        """).fetchone() != (3,):
+            AND name IN ('project_extra_roots', 'profile_proxies', 'local_documents', 'project_memory')
+        """).fetchone() != (4,):
             return False
+        assert db.execute("SELECT COUNT(*) FROM project_memory").fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM local_documents").fetchone() == (0,)
         assert db.execute("SELECT id, provider, enabled FROM profiles").fetchall() == [("codex", "codex", 1)]
         assert db.execute("SELECT id FROM projects").fetchall() == [("first",)]

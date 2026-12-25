@@ -53,7 +53,7 @@ pub fn copy_records(db: &Connection) -> Result<()> {
     // Only the untouched default rows can be replaced. On later imports keep user changes.
     // Local chat and queue saves do not increment the workspace revision.
     let has_local: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM main.local_documents)",
+        "SELECT EXISTS(SELECT 1 FROM main.local_documents) OR EXISTS(SELECT 1 FROM main.project_memory)",
         [],
         |r| r.get(0),
     )?;

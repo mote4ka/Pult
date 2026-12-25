@@ -124,6 +124,7 @@ mod tests {
             version: r.version.clone(),
             fresh: true,
             context: r.context.clone(),
+            memory: None,
             shared: vec![],
             revision: r.revision,
             stamp: None,
