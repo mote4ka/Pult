@@ -1,3 +1,4 @@
+import { channelKey } from './state/dispatch'
 import { Schedules } from './features/Schedules'
 import { Local } from './local/Local'
 import { CodexReview } from './local/CodexReview'
@@ -152,7 +153,10 @@ function Workspace() {
   const answering = useStreams(s => !!s.jobs[chatId]) || detached
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
-  function openTool(next: 'web'|'ollama') {
+  const [webProfile, setWebProfile] = useState<string>()
+  function openTool(next: 'web'|'ollama', preferred?: string) {
+    clearError()
+    setWebProfile(preferred)
     setPool(false)
     showSearch(false)
     setReview(undefined)
@@ -302,6 +306,28 @@ function Workspace() {
     ? data.projects.find(p => p.id === dialog.project) : project
   const profiles = data.profiles
   const setup = profiles.find(p => p.id === setupId)
+  const openProfileChat = async (setup: Profile) => {
+    if (busy || !available(project, setup) || !accounts[setup.id]?.ready) return
+    const route = routing.resolve(project, profiles, chat)
+    const switching = route.current.id !== setup.id || route.changed
+    if (switching && chat && !emptyChat(chat, book) && !hasJob(chat.id)) {
+      setPool(false)
+      chooseRecipient(setup)
+      return
+    }
+    let destination = chat
+    if (!destination || hasJob(destination.id)) {
+      await create(project.id)
+      const next = useWorkspace.getState()
+      destination = next.data?.chats.find(c => c.id === next.chatId && c.project === project.id)
+      if (!destination || destination.id === chat?.id) return
+    }
+    if (await routing.choose(project, destination, setup, false)) {
+      // An explicit Codex connection takes precedence over the previous local/auto picker.
+      try { localStorage.removeItem(channelKey(data.draftScope, destination.id)) } catch { /* Session only */ }
+      setPool(false)
+    }
+  }
   function quickStart() {
     const active = profiles.filter(p => project && available(project, p))
     const target = profiles.find(p => p.id === login.pending) ?? active.find(p => accounts[p.id]?.login) ?? active.find(p => accounts[p.id]?.missingCli)
@@ -405,6 +431,11 @@ function Workspace() {
         </div>}
       </div>
       {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1}
+        connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
+          preferred: webProfile ?? routing.resolve(project, profiles, chat).current.id, login, installer,
+          busy, error, refresh: refreshUsage, open: openProfileChat, manage: () => setPool(true),
+          autoOpen: !!chat && emptyChat(chat, book) && !hasJob(chat.id) && !preferences && !dialog && !searching && !draftsOpen }}
+        forceCodex={!!webProfile || login.device?.project === project.id}
         suspended={!!dialog || !!preferences || workbench || draftsOpen || welcome} close={()=>setPool(false)}/>
       : tool === 'ollama' ? <Local key={project.id} project={project.id} review={text=>
           <CodexReview key={text} project={project} profiles={profiles} accounts={accounts} initial={text}
@@ -417,23 +448,8 @@ function Workspace() {
         enable={() => void save({ type: 'pool', profile: setup.id, enabled: true })}
         proxy={() => open({kind:'proxy',profile:setup})} hasProxy={!!data.proxies?.[setup.id]?.enabled}
         access={() => open({ kind: 'access' })}
-        chat={async () => {
-          const route = routing.resolve(project, profiles, chat)
-          const switching = route.current.id !== setup.id || route.changed
-          if (switching && chat && !emptyChat(chat, book) && !hasJob(chat.id)) {
-            setPool(false)
-            chooseRecipient(setup)
-            return
-          }
-          let destination = chat
-          if (!destination || hasJob(destination.id)) {
-            await create(project.id)
-            const next = useWorkspace.getState()
-            destination = next.data?.chats.find(c => c.id === next.chatId && c.project === project.id)
-            if (!destination || destination.id === chat?.id) return
-          }
-          if (await routing.choose(project, destination, setup, false)) setPool(false)
-        }} /> : pool ? <>
+        webChat={() => openTool('web', setup.id)}
+        chat={() => void openProfileChat(setup)} /> : pool ? <>
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>{tr("Account pool")}</h2><small className={count ? '' : 'warning'}>{project.restricted && tr("Restricted access · ")}{tr("In project")} {count} {tr("of")} {profiles.length} {tr("· Ready to chat")} {ready}</small></div>
           <div className="account-actions">

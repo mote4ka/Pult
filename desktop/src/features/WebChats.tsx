@@ -1,5 +1,7 @@
+import { WebChat, type Connection } from './WebChat'
+import { tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { ArrowLeft, ExternalLink, House, RefreshCw } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { remember, remembered, sites, type Site } from './CodexWeb'
 import './webChats.css'
@@ -11,10 +13,12 @@ function serial(run: () => Promise<void>) {
   operations = operations.then(run).catch(() => {})
 }
 
+let verificationPage = false
 let retainedProject: string | undefined
 let release: ReturnType<typeof setTimeout> | undefined
 async function discard() {
   await invoke('web_chat', {slot:0,service:'codex'})
+  verificationPage = false
   retainedProject = undefined
 }
 
@@ -27,10 +31,16 @@ export function viewport(node: HTMLElement) {
   if (right > left && bottom > top) return {left,top,right,bottom}
 }
 
-type Props = { project:string, initialSlot?:number, suspended?:boolean, close:()=>void }
+type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, suspended?:boolean, close:()=>void }
 
-export function WebChats({project,initialSlot,suspended,close}: Props) {
-  const [{service,slot},select] = useState(() => remembered(project,initialSlot))
+export function WebChats({project,initialSlot,suspended,close,connection,forceCodex}: Props) {
+  const [{service,slot},select] = useState(() => {
+    const saved = remembered(project,initialSlot)
+    return forceCodex ? {...saved, service:'codex' as const} : saved
+  })
+  const device = connection?.login.device
+  const verifying = !!device?.code && device.project === project && service === 'codex'
+  const locked = !!device && device.project === project
   const host = useRef<HTMLDivElement>(null)
   const [error,warn] = useState('')
   const [browserError,browserWarn] = useState('')
@@ -60,6 +70,10 @@ export function WebChats({project,initialSlot,suspended,close}: Props) {
           if (!active) {
             if (retainedProject && retainedProject !== project) await discard()
             await invoke('web_chat',{service,slot,bounds})
+            if (verifying !== verificationPage) {
+              if (service === 'codex') await invoke('web_action',{service,slot,action:verifying ? 'device' : 'home'})
+              verificationPage = verifying
+            }
             retainedProject = project
             if (live) remember(project,{service,slot})
             active = true
@@ -90,8 +104,14 @@ export function WebChats({project,initialSlot,suspended,close}: Props) {
       // retaining the site's signed-in profile on disk.
       release = setTimeout(() => serial(discard), 90000)
     }
-  },[project,service,slot,suspended,attempt])
+  },[project,service,slot,suspended,attempt,verifying])
 
+  function navigate(action: 'reload' | 'home') {
+    serial(async () => {
+      try { await invoke('web_action',{service,slot,action}) }
+      catch { warn(tr('Could not open Codex Web inside Pult.')) }
+    })
+  }
   async function browser() {
     browserWarn('')
     try { await invoke('open_codex_web',{target:'browser',service}) }
@@ -101,17 +121,20 @@ export function WebChats({project,initialSlot,suspended,close}: Props) {
   return <section className="web-workspace" aria-label="Веб-чат">
     <div className="web-tools">
       <button className="icon" aria-label="Вернуться в чат Pult" title="Вернуться в чат Pult" onClick={close}><ArrowLeft/></button>
-      <select aria-label="Веб-сервис" value={service}
+      <select disabled={locked} aria-label="Веб-сервис" value={service}
         onChange={e=>select({service:e.target.value as Site,slot})}>
         {Object.entries(sites).map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select>
-      <select aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
+      <select disabled={locked} aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
         value={slot} onChange={e=>select({service,slot:Number(e.target.value)})}>
         {Array.from({length:9},(_,i)=><option key={i} value={i+1}>Web {i+1}</option>)}
       </select>
       <small className="truncate">История на сайте</small>
-      <button className="icon" aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
+      <button className="icon" disabled={locked} aria-label={tr('Codex Web home')} onClick={()=>navigate('home')}><House/></button>
+      <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>
+      <button className="icon" disabled={locked} aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
+    {service === 'codex' && connection && <WebChat {...connection}/>}
     {browserError && <p className="warning" role="alert">{browserError}</p>}
     {error && <div className="web-issue"><p className="warning" role="alert">{error}</p>
       <button onClick={()=>retry(n=>n+1)}>Повторить</button></div>}

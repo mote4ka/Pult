@@ -195,6 +195,7 @@ pub fn run() {
         reader::read_public_page,
         codex_web::open_codex_web,
         codex_web::web_chat,
+        codex_web::web_action,
         codex_web::pause_web_chat,
         codex_web::resize_web_chat,
         local_data::local_document,

@@ -99,6 +99,7 @@ export function useLogin() {
   const [error, setError] = useState<{ id: string, text: string }>()
   const current = useRef<Channel<string> | null>(null)
   const [url, setUrl] = useState('')
+  const [device, setDevice] = useState<{ project: string, profile: string, code: string }>()
   const [copied, mark] = useState(false)
   async function copy(attempt = current.current, address = url, id = pending) {
     if (!attempt || !address || attempt !== current.current) return
@@ -109,24 +110,31 @@ export function useLogin() {
       if (attempt === current.current) setError({ id: id ?? '', text: tr("Could not copy the link. Try again.") })
     }
   }
-  async function signIn(project: string, profile: string, copyOnly = false) {
+  async function signIn(project: string, profile: string, mode: 'browser' | 'copy' | 'device' = 'browser') {
     if (pending || current.current) return
     const link = new Channel<string>()
     current.current = link
     mark(false)
+    if (mode === 'device') setDevice({ project, profile, code: '' })
     link.onmessage = value => {
       if (link !== current.current) return
+      if (mode === 'device') {
+        setDevice({ project, profile, code: value })
+        return
+      }
       setUrl(value)
-      if (copyOnly) void copy(link, value, profile)
+      if (mode === 'copy') void copy(link, value, profile)
     }
     setPending(profile)
     setError(undefined)
     try {
-      await invoke('login_profile', { project, profile, copyOnly, link })
+      await invoke('login_profile', { project, profile, mode, link })
+      return true
     } catch (e) {
       setError({ id: profile, text: typeof e === 'string' ? statusText(e) : tr("Sign-in incomplete. Use the terminal command.") })
     } finally {
       current.current = null
+      setDevice(undefined)
       setUrl('')
       mark(false)
       setPending(undefined)
@@ -140,7 +148,7 @@ export function useLogin() {
       setError({ id: pending, text: tr("Could not stop sign-in. Wait for this attempt to finish.") })
     }
   }
-  return { pending, error, signIn, stop, copied, canCopy: !!url, copy: () => copy(), clear: () => setError(undefined) }
+  return { pending, device, error, signIn, stop, copied, canCopy: !!url, copy: () => copy(), clear: () => setError(undefined) }
 }
 
 interface Props {
@@ -159,11 +167,12 @@ interface Props {
   access: () => void
   proxy: () => void
   hasProxy: boolean
+  webChat: () => void
   chat: () => void
 }
 
 export function Setup({ profiles, profile, status, allowed, busy, project, login, installer,
-  choose, close, refresh, enable, access, chat, proxy, hasProxy }: Props) {
+  choose, close, refresh, enable, access, chat, proxy, hasProxy, webChat }: Props) {
   const waiting = login.pending === profile.id
   const problem = login.error?.id === profile.id && login.error.text
   const [checked, setChecked] = useState(false)
@@ -192,7 +201,13 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
         <div className="setup-service"><Avatar />ChatGPT · {profile.name}
           <button type="button" className="plain ml-auto" onClick={proxy} disabled={locked}>{tr('Profile proxy')}</button>
         </div>
-        {waiting ? <>
+        {waiting && login.device ? <>
+          <h2>{tr("Confirm in Codex Web")}</h2>
+          <div className="setup-actions">
+            <button className="primary" onClick={webChat}>{tr("Return to current sign-in")}</button>
+            <button onClick={login.stop}>{tr("Stop sign-in")}</button>
+          </div>
+        </> : waiting ? <>
           <h2>{tr("Complete sign-in in your browser")}</h2>
           <p role="status">{tr("Choose the ChatGPT account for “{0}”. Pult waits up to 10 minutes for confirmation. If the link expires sooner, sign in again. Open it in a browser on this computer and keep it private.", profile.name)}</p>
           {problem && <p className="warning" role="alert">{problem}</p>}
@@ -237,7 +252,8 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             {login.pending && <button className="plain" onClick={() => login.pending && choose(login.pending)}>{tr("Return to current sign-in")}</button>}
             <div className="setup-actions">
               <button className="primary" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id)}><ExternalLink />{tr("Sign in with ChatGPT")}</button>
-              <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, true)}><Copy />{tr("Copy link")}</button>
+              <button disabled={locked || !!login.pending} onClick={webChat}>{tr("Connect in Codex Web")}</button>
+              <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, 'copy')}><Copy />{tr("Copy link")}</button>
               <button disabled={locked} onClick={() => { login.clear(); refresh() }}>{tr("Check sign-in")}</button>
             </div>
             <VerificationHelp />

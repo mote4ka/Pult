@@ -1812,6 +1812,62 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it.each(['success', 'cancel', 'limited'])('connects Codex Web to chat via device code · %s', async outcome => {
+    const user = userEvent.setup()
+    const state = initial()
+    localStorage.setItem('pult.channel::atlas', 'local')
+    let finish!: () => void
+    let cancel!: () => void
+    let authorized = false
+    mock(state, (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        if (!authorized) return loggedOut
+        return outcome === 'limited' ? { ...signedIn, ready: false, reason: 'Лимит исчерпан' } : signedIn
+      }
+      if (cmd === 'login_profile') {
+        args.link.onmessage('TEST-1234')
+        return new Promise<void>((resolve, reject) => {
+          finish = () => { authorized = true; resolve() }
+          cancel = () => reject('Вход остановлен')
+        })
+      }
+      if (cmd === 'cancel_turn') cancel()
+      if (cmd === 'choose_profile') return [state, signedIn]
+    })
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 50, 950, 730))
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    try {
+      render(<App />)
+      await user.click(await screen.findByText('Подключить через Codex Web'))
+      await user.click(await screen.findByText('Подключить чат'))
+      await screen.findByText('TEST-1234')
+      expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', mode: 'device', link: expect.anything() })
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('web_action', expect.objectContaining({ action: 'device' })))
+      expect(JSON.stringify(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'web_action'))).not.toContain('TEST-1234')
+      if (outcome === 'cancel') {
+        await user.click(screen.getByText('Остановить вход'))
+        expect(invoke).toHaveBeenCalledWith('cancel_turn', { operation: 'login:one' })
+        await screen.findByText('Подключить чат')
+      } else {
+        await act(async () => finish())
+        if (outcome === 'limited') await screen.findByText('Лимит исчерпан')
+        else {
+          expect((await screen.findByLabelText('Получатель') as HTMLSelectElement).value).toBe('one')
+          expect(invoke).toHaveBeenCalledWith('choose_profile', {
+            choice: { project: 'atlas', profile: 'one', identity: 'demo', revision: 3, version: '1', remember: false },
+          })
+        }
+      }
+      if (outcome !== 'success') expect(invoke).not.toHaveBeenCalledWith('choose_profile', expect.anything())
+      expect(invoke).not.toHaveBeenCalledWith('send_message', expect.anything())
+      expect(screen.queryByText('TEST-1234')).toBeNull()
+      expect(JSON.stringify(localStorage)).not.toContain('TEST-1234')
+    } finally {
+      bounds.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('copies a temporary login link and allows retry without launching a second login', async () => {
     const user = userEvent.setup()
     const url = 'https://auth.openai.com/test-login'
@@ -1829,7 +1885,7 @@ describe('Account setup', () => {
     await user.click(screen.getByText('Скопировать ссылку'))
     expect(await screen.findByText('Ссылка скопирована')).toBeDefined()
     expect(await navigator.clipboard.readText()).toBe(url)
-    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: true, link: expect.anything() })
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', mode: 'copy', link: expect.anything() })
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'login_profile')).toHaveLength(1)
     expect(document.body.textContent).not.toContain(url)
     copy.mockRestore()
@@ -1896,7 +1952,7 @@ describe('Account setup', () => {
     expect(screen.queryByText('Пул аккаунтов')).toBeNull()
     await user.click(screen.getByText('Проверить установку'))
     await user.click(await screen.findByText('Войти через ChatGPT'))
-    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', copyOnly: false, link: expect.anything() })
+    expect(invoke).toHaveBeenCalledWith('login_profile', { project: 'atlas', profile: 'one', mode: 'browser', link: expect.anything() })
     expect(await screen.findByText(/one@example.org/)).toBeDefined()
     await user.click(screen.getByText('Открыть чат'))
     expect(invoke).toHaveBeenCalledWith('choose_profile', {

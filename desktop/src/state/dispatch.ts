@@ -42,3 +42,7 @@ export function localThread(rows: Turn[], model: LocalModel, prompt: string) {
   }
   return messages
 }
+
+export function channelKey(scope: string | undefined, chat: string) {
+  return 'pult.channel:' + (scope ?? '') + ':' + chat
+}

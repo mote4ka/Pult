@@ -609,3 +609,8 @@ dialog.release-notes { max-width: min(460px, 94vw); padding: 26px; }
 .release-notes p { line-height: 1.55; margin: 12px 0; white-space: normal; }
 .release-notes strong { color: var(--mint); margin-right: 6px; }
 .release-notes .primary { margin: 18px 0 0 auto; display: block; }
+.web-connect { max-width: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 15px; background: var(--side); border-bottom: 1px solid var(--edge); }
+.web-connect select { max-width: 30%; min-width: 88px; }
+.web-connect small { flex: 1; min-width: 110px; overflow-wrap: anywhere; }
+.web-connect [role=alert] { flex-basis: 100%; }
+.web-connect code { user-select: text; color: var(--mint); font-weight: 600; letter-spacing: .05em; }

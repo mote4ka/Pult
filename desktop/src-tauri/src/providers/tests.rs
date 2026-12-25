@@ -121,7 +121,7 @@ async fn temporary_login_link() {
         sent.notify_one();
         Ok(())
     });
-    let attempt = sign_in(&config, &[], true, channel);
+    let attempt = sign_in(&config, &[], LoginMode::Copy, channel);
     tokio::pin!(attempt);
     tokio::select! {
         _=signal.notified()=>{},

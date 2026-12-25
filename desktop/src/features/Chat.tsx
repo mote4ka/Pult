@@ -1,4 +1,4 @@
-import { dispatch } from '../state/dispatch'
+import { dispatch, channelKey } from '../state/dispatch'
 import { Unified } from './Unified'
 import { LinkAttachment } from './LinkAttachment'
 import { tr } from '../i18n'
@@ -52,17 +52,17 @@ function AccountChange({ from, to }: { from: string, to: string }) {
 
 export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy, save } = useWorkspace()
-  const channelKey = 'pult.channel:' + (data?.draftScope ?? '') + ':' + chat.id
+  const channelPreference = channelKey(data?.draftScope, chat.id)
   const [channel,setChannel] = useState<'auto' | 'local' | ''>(() => {
     try {
-      const value = localStorage.getItem(channelKey)
+      const value = localStorage.getItem(channelPreference)
       return value === 'auto' || value === 'local' ? value : ''
     } catch { return '' }
   })
   const [locked,lock] = useState(false)
   function switchChannel(next:'auto'|'local'|'') {
     setChannel(next)
-    try { localStorage.setItem(channelKey,next) } catch { /* Session only. */ }
+    try { localStorage.setItem(channelPreference,next) } catch { /* Session only. */ }
   }
   const choices = profiles.filter(p => available(project, p))
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)

@@ -585,7 +585,7 @@ pub async fn login_profile(
     runtime: State<'_, Runtime>,
     profile: String,
     project: String,
-    copy_only: bool,
+    mode: crate::providers::LoginMode,
     link: Channel<String>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
@@ -610,7 +610,7 @@ pub async fn login_profile(
         }
         timeout(
             LOGIN_TIMEOUT,
-            crate::providers::sign_in(&cfg, &current.servers, copy_only, link),
+            crate::providers::sign_in(&cfg, &current.servers, mode, link),
         )
         .await
         .map_err(|_| Failure("За 10 минут подтверждение не пришло. Начните вход заново."))?

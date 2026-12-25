@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Open Codex Web in the workspace or choose Ollama in a project chat.": ["Откройте Codex Web в рабочей области или выберите Ollama в чате проекта.", "在工作区中打开 Codex Web，或在项目聊天中选择 Ollama。"],
   "Project memory": ["Память проекта", "项目记忆"],
   "Refresh memory": ["Обновить память", "刷新记忆"],
   "Add decision": ["Добавить решение", "添加决策"],

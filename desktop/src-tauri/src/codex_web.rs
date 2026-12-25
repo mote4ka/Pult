@@ -7,6 +7,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
 
+pub const DEVICE: &str = "https://auth.openai.com/codex/device";
 const CLOUD: &str = "https://chatgpt.com/codex/cloud";
 pub const LABEL: &str = "codex-web";
 const WINDOW_FAILED: Failure =
@@ -16,6 +17,7 @@ const BROWSER_FAILED: Failure = Failure("Не удалось запустить 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Target {
+    #[serde(skip_deserializing)]
     App,
     Browser,
     #[cfg(target_os = "macos")]
@@ -312,6 +314,31 @@ fn panel_label(service: Service, slot: u8) -> String {
 
 static FOREGROUND: AtomicU8 = AtomicU8::new(0);
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Home,
+    Reload,
+    Device,
+}
+
+// Never accept an arbitrary URL, code or login token from the renderer.
+#[tauri::command]
+pub async fn web_action(app: AppHandle, service: Service, slot: u8, action: Action) -> Result<()> {
+    service_store(service, slot)?;
+    let view = app
+        .get_webview(&panel_label(service, slot))
+        .ok_or(WINDOW_FAILED)?;
+    let address = match action {
+        Action::Home => service.url(),
+        Action::Reload => return view.reload().map_err(|_| WINDOW_FAILED),
+        Action::Device if service == Service::Codex => DEVICE,
+        Action::Device => return Err(WINDOW_FAILED),
+    };
+    view.navigate(Url::parse(address).map_err(|_| WINDOW_FAILED)?)
+        .map_err(|_| WINDOW_FAILED)
+}
+
 #[tauri::command]
 pub async fn pause_web_chat(app: AppHandle) -> Result<()> {
     let window = app.get_window("main").ok_or(WINDOW_FAILED)?;
@@ -398,6 +425,7 @@ pub async fn web_chat(
     }
     let url = Url::parse(service.url()).map_err(|_| WINDOW_FAILED)?;
     let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
+        .disable_drag_drop_handler()
         .devtools(false)
         .on_navigation(move |url| service.allows(url))
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -585,9 +613,8 @@ mod tests {
 
     #[test]
     fn opening_web_cannot_take_a_url_or_profile() {
-        for target in ["app", "browser"] {
-            assert!(serde_json::from_value::<Target>(serde_json::json!(target)).is_ok());
-        }
+        assert!(serde_json::from_str::<Target>(r#""browser""#).is_ok());
+        assert!(serde_json::from_str::<Target>(r#""app""#).is_err());
         for target in [
             serde_json::json!("https://example.org"),
             serde_json::json!({"profile":"codex"}),
