@@ -33,6 +33,7 @@ const TABLES: &[&str] = &[
     "turn_details",
     "turn_attachments",
     "turn_context_info",
+    "ollama_turn_digests",
     "local_documents",
     "project_memory",
     "web_slots",
@@ -286,6 +287,11 @@ impl Store {
                 .replace("EXISTS profile_proxies", "EXISTS saved.profile_proxies"),
         )?;
         db.execute_batch(&crate::storage::WEB_SLOTS.replacen("web_slots", "saved.web_slots", 1))?;
+        db.execute_batch(&crate::storage::OLLAMA_DIGESTS.replacen(
+            "ollama_turn_digests",
+            "saved.ollama_turn_digests",
+            1,
+        ))?;
         db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
             "local_documents",
             "saved.local_documents",

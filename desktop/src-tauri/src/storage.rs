@@ -10,6 +10,11 @@ pub(crate) const WEB_SLOTS: &str = "CREATE TABLE IF NOT EXISTS web_slots (
     project TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 9))";
 
+// No entry for pre-0.32.1 answers. A tag's current weights cannot identify those turns.
+pub(crate) const OLLAMA_DIGESTS: &str = "CREATE TABLE IF NOT EXISTS ollama_turn_digests (
+    turn INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL CHECK(length(digest)=64 AND digest NOT GLOB '*[^0-9a-fA-F]*'))";
+
 #[derive(Clone)]
 pub struct Store {
     pub file: PathBuf,
@@ -470,6 +475,7 @@ impl Store {
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.execute_batch(crate::memory::CREATE)?;
         tx.execute_batch(WEB_SLOTS)?;
+        tx.execute_batch(OLLAMA_DIGESTS)?;
         tx.commit()?;
         Ok(db)
     }
@@ -592,14 +598,16 @@ impl Store {
         let turns = db
             .prepare(
                 "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile, t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor, o.digest
              FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
+             LEFT JOIN ollama_turn_digests o ON o.turn=t.id AND t.profile='external:history' AND t.identity='ollama:'||t.model
              LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
              WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
                 Ok(Turn {
+                    digest: r.get("digest")?,
                     timeline: r.get::<_,Option<String>>("timeline")?.and_then(|v|serde_json::from_str(&v).ok()),
                     elapsed:r.get("elapsed")?,
                     tokens:r.get("tokens")?,

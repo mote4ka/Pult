@@ -7,14 +7,14 @@ import { generate } from '../local/client'
 import { route, type LocalModel } from '../local/routing'
 import { publish, useWorkspace } from '../state/workspace'
 import { draftKey, type Routing } from '../state/routing'
-import { localThread } from '../state/dispatch'
+import { continuesLocal, localThread } from '../state/dispatch'
 import { LinkAttachment } from './LinkAttachment'
 
 type Props = {
   project: Project, chat: Conversation, rows: Turn[], routing: Routing,
   locked: boolean, lock: (value: boolean) => void
 }
-type Pending = {source:string, text:string, answer:string, revision:number}
+type Pending = {source:string, digest:string, text:string, answer:string, revision:number}
 
 // This composer is mounted only on explicit selection. Its draft is separate
 // from every signed-in account and the response joins the same SQLite history.
@@ -32,7 +32,7 @@ export function Unified({project,chat,rows,routing,locked,lock}: Props) {
   const key = draftKey(chat.id,'ollama','local')
   const [text,type] = useState(routing.drafts.get(key)?.text ?? '')
   const last = rows.at(-1)
-  const prior = models.find(m => last?.profile === 'ollama:' + m.name && last.state === 'done')
+  const prior = models.find(m => continuesLocal(last, m))
   const {model} = route(models,manual,text,prior)
   const enabled = !!data && !!model && !locked && !busy && !checking && !!text.trim() && text.length<=32000 && chat.turns===rows.length
   useEffect(() => {
@@ -72,7 +72,7 @@ export function Unified({project,chat,rows,routing,locked,lock}: Props) {
     abort.current = controller
     try {
       const answer = await generate(model,localThread(rows,model,text),controller.signal,delta=>stream(value=>value+delta))
-      await record({source:'ollama:'+model.name,text,answer,revision:data.revision})
+      await record({source:'ollama:'+model.name,digest:model.digest,text,answer,revision:data.revision})
     } catch(e) {
       if (!controller.signal.aborted) warn(describe(e))
     } finally { abort.current = null; stream(''); lock(false) }

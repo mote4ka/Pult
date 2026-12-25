@@ -11,7 +11,14 @@ test('ordinary main pushes and PR checks only build Windows, PRs cannot publish'
   for (const event of ['pull_request', 'workflow_dispatch']) {
     assert.deepEqual(plan({ event }), { kind: 'check', beta: '', full: false, os: ['windows-latest'] })
   }
-  assert.deepEqual(plan({ ...manual, mode: 'Apple Silicon' }).os, ['macos-latest'])
+})
+
+test('manual Apple Silicon checks can switch arm64 images on rerun without publishing', () => {
+  const check = { ...manual, mode: 'Apple Silicon', ref: 'refs/heads/integration/pult-031' }
+  const expected = { kind: 'check', beta: '', full: false }
+  assert.deepEqual(plan(check), { ...expected, os: ['macos-15'] })
+  assert.deepEqual(plan({ ...check, attempt: '2' }), { ...expected, os: ['macos-latest'] })
+  assert.deepEqual(plan({ ...manual, attempt: '2' }).os, all)
 })
 
 test('a final release line opts only a main push into one parallel beta release', () => {
@@ -42,7 +49,7 @@ test('checks release refs and keeps automatic numbers ahead of manual tags', () 
   assert.throws(() => plan({ ref: 'refs/tags/v0.11.0-beta.52', previous }))
 })
 
-test('only a full main push can pin the macOS 15 Apple Silicon runner for a retry', () => {
+test('only a full main push can pin the macOS 15 release runner for a retry', () => {
   const message = 'Retry desktop build\r\n\r\nPult-macOS: macos-15\r\nPult-Release: all\r\n'
   assert.deepEqual(plan({ message }), { ...plan(manual), os: ['windows-latest','macos-15'] })
   assert.deepEqual(plan({ message: message.replace('15\r\n','15\r\n\r\n') }).os, ['windows-latest','macos-15'])

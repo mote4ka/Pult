@@ -20,6 +20,7 @@ pub struct ExternalTurn {
     project: String,
     revision: i64,
     source: String,
+    digest: Option<String>,
     text: String,
     answer: String,
 }
@@ -37,9 +38,16 @@ impl ExternalTurn {
         }
         if let Some(slot) = self.source.strip_prefix("web:") {
             return match slot.as_bytes() {
-                [b'1'..=b'9'] => Ok(None),
+                [b'1'..=b'9'] if self.digest.is_none() => Ok(None),
                 _ => Err(INVALID),
             };
+        }
+        if !self
+            .digest
+            .as_deref()
+            .is_some_and(crate::ollama::valid_digest)
+        {
+            return Err(INVALID);
         }
         self.source
             .strip_prefix("ollama:")
@@ -98,6 +106,12 @@ impl Store {
              VALUES(?1,?2,'external:history',?3,?4,?5,'','done','',?6,?7)",
             params![request.project,request.chat,request.source,request.text,request.answer,now,model],
         )?;
+        if let Some(digest) = &request.digest {
+            tx.execute(
+                "INSERT INTO ollama_turn_digests(turn,digest) VALUES(?1,?2)",
+                params![tx.last_insert_rowid(), digest],
+            )?;
+        }
         let snapshot = self.snapshot(&tx)?;
         tx.commit()?;
         Ok(snapshot)
@@ -129,6 +143,7 @@ mod tests {
             project: "first".into(),
             chat: "first".into(),
             source: source.into(),
+            digest: source.starts_with("ollama:").then(|| "a".repeat(64)),
             revision,
             text: "first   question".into(),
             answer: "reply".into(),
@@ -171,6 +186,8 @@ mod tests {
         assert!(rows[1].model.is_none());
         assert_eq!(rows[2].profile, "ollama:qwen:7b");
         assert_eq!(rows[2].model.as_deref(), Some("qwen:7b"));
+        assert!(rows[..2].iter().all(|row| row.digest.is_none()));
+        assert_eq!(rows[2].digest, Some("a".repeat(64)));
         assert!(rows[1..]
             .iter()
             .all(|row| row.cursor.is_none() && row.answer == "reply"));
@@ -181,6 +198,65 @@ mod tests {
             false
         )
         .unwrap());
+    }
+
+    #[test]
+    fn digest_survives_reopen_and_restore_without_backfilling_legacy_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store(&dir);
+        let tag = "ollama:qwen";
+        let first = db.record_external(&entry(tag, 0)).unwrap();
+        // Simulate an old database and an actual pre-digest backup.
+        let conn = db.open().unwrap();
+        conn.execute_batch("DROP TABLE ollama_turn_digests")
+            .unwrap();
+        db.write_copy(&conn).unwrap();
+        drop(conn);
+        let legacy = db.copies().unwrap().remove(0);
+        let second = db.record_external(&entry(tag, first.revision)).unwrap();
+        let mut updated = entry(tag, second.revision);
+        updated.digest = Some("b".repeat(64));
+        let third = db.record_external(&updated).unwrap();
+        let reopened = store(&dir);
+        let expected = vec![None, Some("a".repeat(64)), Some("b".repeat(64))];
+        let digests = || {
+            reopened
+                .history("first")
+                .unwrap()
+                .into_iter()
+                .map(|row| row.digest)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(digests(), expected);
+        let copy = reopened
+            .backup()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id != legacy.id)
+            .unwrap();
+        reopened.restore(&legacy.id, third.revision).unwrap();
+        assert_eq!(digests(), vec![None]);
+        reopened
+            .restore(&copy.id, reopened.workspace().unwrap().revision)
+            .unwrap();
+        assert_eq!(digests(), expected);
+    }
+
+    #[test]
+    fn accepts_only_local_model_digests_on_new_ollama_answers() {
+        let mut local = entry("ollama:qwen", 0);
+        for digest in [
+            None,
+            Some(String::new()),
+            Some("x".repeat(64)),
+            Some("a".repeat(63)),
+        ] {
+            local.digest = digest;
+            assert!(local.model().is_err());
+        }
+        let mut web = entry("web:1", 0);
+        web.digest = Some("a".repeat(64));
+        assert!(web.model().is_err());
     }
 
     #[test]

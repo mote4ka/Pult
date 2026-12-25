@@ -91,14 +91,14 @@ pub(crate) fn local_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"/_:.-".contains(&c))
 }
 
+pub(crate) fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 fn candidate(tag: &Value) -> Option<Model> {
     let name = tag["name"].as_str()?;
     let digest = tag["digest"].as_str()?;
-    (local(tag)
-        && local_name(name)
-        && digest.len() == 64
-        && digest.bytes().all(|c| c.is_ascii_hexdigit()))
-    .then(|| Model {
+    (local(tag) && local_name(name) && valid_digest(digest)).then(|| Model {
         name: name.into(),
         digest: digest.into(),
     })

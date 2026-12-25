@@ -31,11 +31,16 @@ export function dispatch(text: string, project: Project, chat: Conversation, pro
   return choices.sort((a,b) => b.priority-a.priority || b.reserve-a.reserve)[0]
 }
 
+export function continuesLocal(row: Turn | undefined, model: LocalModel) {
+  return row?.state === 'done' && row.profile === 'ollama:' + model.name &&
+    row.model === model.name && !!model.digest?.trim() && row.digest === model.digest
+}
+
 export function localThread(rows: Turn[], model: LocalModel, prompt: string) {
   const messages: {role:'user'|'assistant', content:string}[] = [{role:'user',content:prompt}]
   let size = prompt.length
   for (const row of rows.slice(-6).reverse()) {
-    if (row.state !== 'done' || row.profile !== 'ollama:' + model.name || row.model !== model.name) break
+    if (!continuesLocal(row, model)) break
     size += row.text.length + row.answer.length
     if (size > 30000) break
     messages.unshift({role:'user',content:row.text},{role:'assistant',content:row.answer})

@@ -101,6 +101,8 @@ pub struct Task {
 #[derive(Serialize)]
 pub struct Turn {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<crate::context_log::Timeline>,
     pub elapsed: Option<i64>,
     pub tokens: Option<i64>,

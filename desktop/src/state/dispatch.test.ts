@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest'
-import { dispatch, localThread } from './dispatch'
+import { continuesLocal, dispatch, localThread } from './dispatch'
 import type { Turn, Project, Conversation, Profile } from '../ipc/workspace'
 
 import type { Status } from '../features/Usage'
 
 const models = [{name:'mini',digest:'1'}, {name:'coder',digest:'2'}]
-const turn = {profile:'ollama:coder',model:'coder',text:'задача',answer:'ответ',state:'done'} as Turn
+const turn = {profile:'ollama:coder',model:'coder',digest:'2',text:'задача',answer:'ответ',state:'done'} as Turn
 
 const project = {blocked:[],restricted:false} as unknown as Project
 const chat = {id:'chat',turns:1} as Conversation
@@ -37,4 +37,19 @@ it('keeps contiguous local context and stops at a provider change or incomplete 
     expect(localThread([turn,{...turn,...boundary},turn],models[1]!,'ещё').map(m=>m.content)).toEqual(['задача','ответ','ещё'])
   }
   expect(localThread(Array(10).fill(turn),models[1]!,'ещё')).toHaveLength(13)
+})
+it('never uses a prior model or its context across a weights change, unknown version or Codex turn',()=>{
+  const a = models[1]!
+  const b = {...a,digest:'3'}
+  const request = (rows: Turn[], model = a) => localThread(rows,model,'ещё').map(m=>m.content)
+  expect(continuesLocal(turn,a)).toBe(true)
+  expect(request([turn])).toEqual(['задача','ответ','ещё'])
+  expect(continuesLocal(turn,b)).toBe(false)
+  expect(request([turn],b)).toEqual(['ещё'])
+  for (const boundary of [{...turn,digest:b.digest},{...turn,digest:undefined},
+    {...turn,digest:''},{...turn,profile:'codex'}]) {
+    expect(continuesLocal(boundary,a)).toBe(false)
+    expect(request([turn,boundary])).toEqual(['ещё'])
+  }
+  expect(request([{...turn,digest:''}],{...a,digest:''})).toEqual(['ещё'])
 })

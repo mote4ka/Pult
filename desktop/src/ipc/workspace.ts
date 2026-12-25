@@ -75,6 +75,7 @@ export interface ToolAction {
 }
 export type Step = string | ToolAction
 export interface Turn {
+  digest?: string
   timeline?: { stepOffset: number, followUps: { after: number, length: number, files: number }[] }
   contextInfo?: import('../state/contextBudget').ContextInfo | null
   elapsed?: number | null

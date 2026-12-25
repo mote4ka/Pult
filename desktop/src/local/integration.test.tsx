@@ -36,6 +36,46 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+it('keeps the generating weights on save retry and drops prior context after a model refresh',async()=>{
+  const original = vi.mocked(invoke).getMockImplementation()!
+  const a = 'a'.repeat(64), b = 'b'.repeat(64)
+  let digest = a
+  let failed = false
+  vi.mocked(invoke).mockImplementation((async(cmd:string,args)=>{
+    if (cmd==='ollama_models') return [{name:'quick',digest:a},{name:'coder',digest}]
+    if (cmd==='workspace') {
+      const state = await original(cmd) as {chats:object[]}
+      return {...state,chats:state.chats.map(chat=>({...chat,turns:1}))}
+    }
+    if (cmd==='history') return [{id:1,profile:'ollama:coder',model:'coder',digest:a,
+      text:'marker A',answer:'first answer',state:'done',created:1,context:'',error:''}]
+    if (cmd==='record_external_turn' && !failed) {failed=true;throw new Error('busy')}
+    return original(cmd,args)
+  }) as typeof invoke)
+  render(<App/>)
+  await screen.findByText('Big')
+  fireEvent.change(screen.getByLabelText('Получатель'), {target:{value:'local'}})
+  await screen.findByText('Авто · quick')
+  const field = screen.getByLabelText('Сообщение')
+  fireEvent.change(field,{target:{value:'Продолжи'}})
+  await screen.findByText('Авто · coder')
+  digest = b
+  fireEvent.click(screen.getByLabelText('Обновить модели'))
+  await screen.findByText('Авто · quick')
+  fireEvent.change(screen.getByLabelText('Локальная модель'),{target:{value:'coder'}})
+  fireEvent.keyDown(field,{key:'Enter'})
+  const retry = await screen.findByText('Повторить сохранение')
+  expect(invoke).toHaveBeenCalledWith('ollama_chat', expect.objectContaining({
+    model:{name:'coder',digest:b},messages:[{role:'user',content:'Продолжи'}]
+  }))
+  digest = a
+  fireEvent.click(retry)
+  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='record_external_turn')
+    .map(([,args])=>args)).toEqual(Array(2).fill({request:{source:'ollama:coder',digest:b,
+      text:'Продолжи',answer:'Ответ модели',project:'atlas',chat:'c',revision:2}})))
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='ollama_chat')).toHaveLength(1)
+})
+
 it('keeps Auto independent from Ollama even for short questions and chooses the fast signed-in model',async()=>{
   render(<App/>)
   await screen.findByText('Big')
@@ -63,7 +103,7 @@ it('isolates the local draft and uses economy mode for explicit local sends',asy
     economy:true, messages:[{role:'user',content:'Привет'}]
   })))
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith('record_external_turn', {request:{
-    source:'ollama:local',project:'atlas',chat:'c',revision:2,text:'Привет',answer:'Ответ модели'
+    source:'ollama:local',digest:'abc',project:'atlas',chat:'c',revision:2,text:'Привет',answer:'Ответ модели'
   }}))
   fireEvent.change(screen.getByLabelText('Получатель'),{target:{value:'p'}})
   await screen.findByDisplayValue('private draft')
