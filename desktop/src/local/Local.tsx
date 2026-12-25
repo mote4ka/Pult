@@ -1,3 +1,4 @@
+import { MemoryProvider } from './Memory'
 import { Economy } from './Economy'
 import { Agents } from './AgentQueue'
 import type { ReactNode } from 'react'
@@ -120,6 +121,6 @@ export function Local({ project, review }: { project: string, review: (text: str
       <button aria-pressed={!agents} onClick={() => toggle(false)}>Локальный чат</button>
       <button aria-pressed={agents} onClick={() => toggle(true)}>Очередь агентов</button>
     </div>
-    {agents ? <Agents project={project} models={models} review={review} /> : <LocalChat project={project} models={models} />}
+    {agents ? <MemoryProvider key={project} project={project}><Agents project={project} models={models} review={review} /></MemoryProvider> : <LocalChat project={project} models={models} />}
   </section>
 }

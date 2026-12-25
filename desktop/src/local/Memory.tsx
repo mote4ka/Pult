@@ -1,0 +1,148 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { BookOpen, Plus, RefreshCw } from 'lucide-react'
+import { locale, statusText, tr } from '../i18n'
+
+type Fields = { decision: string, source: string, author: string }
+type Reference = { id: string, version: string }
+type Entry = Fields & Reference & { created: number, updated: number, visibility: 'project' }
+type Change = ({ type: 'save', original?: Reference } & Fields) | { type: 'delete', original: Reference }
+export type Selection = { project: string, model: string, records: Reference[] }
+
+function reference({ id, version }: Reference) { return { id, version } }
+function matches(entry: Entry, query: string) {
+  return [entry.decision, entry.author, entry.source].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))
+}
+
+function useLibrary(project: string) {
+  const [entries, list] = useState<Entry[]>([])
+  const [loading, wait] = useState(true)
+  const [error, warn] = useState('')
+  const request = useRef(0)
+  const load = useCallback(async (change: Change | null = null) => {
+    const id = ++request.current
+    wait(true)
+    try {
+      const result = await invoke<Entry[]>('project_memory', { project, change })
+      if (request.current !== id) return false
+      list(result)
+      warn('')
+      return true
+    } catch (e) {
+      if (request.current === id) warn(typeof e === 'string' ? statusText(e) : tr('Could not load project memory.'))
+      return false
+    } finally {
+      if (request.current === id) wait(false)
+    }
+  }, [project])
+  useEffect(() => {
+    void load()
+    return () => { request.current++ }
+  }, [load])
+  return { project, entries, error, loading, load }
+}
+
+const Library = createContext<ReturnType<typeof useLibrary> | null>(null)
+export function MemoryProvider({ project, children }: { project: string, children: ReactNode }) {
+  const library = useLibrary(project)
+  return <Library.Provider value={library}>{children}</Library.Provider>
+}
+
+export function MemoryPanel({ busy }: { busy: boolean }) {
+  const { entries, loading, error, load } = useContext(Library)!
+  const [query, search] = useState('')
+  const [draft, edit] = useState<Fields & { original?: Reference }>()
+  const [removing, remove] = useState<Reference>()
+  const locked = busy || loading
+  const items = entries.filter(entry => matches(entry, query))
+  return <section className="local-card memory-panel">
+    <div className="local-row">
+      <BookOpen /><h2>{tr('Project memory')} · {entries.length}</h2>
+      <button className="plain" aria-label={tr('Refresh memory')} disabled={locked} onClick={() => {
+        remove(undefined)
+        void load()
+      }}><RefreshCw /></button>
+      <button disabled={locked || !!draft} onClick={() => {
+        remove(undefined)
+        edit({ decision: '', source: '', author: '' })
+      }}><Plus />{tr('Add decision')}</button>
+    </div>
+    <small>{tr('Only in this project. Choose entries separately for each request.')}</small>
+    {error && <p role="alert" className="warning">{error}</p>}
+    {draft && <form className="memory-edit" onSubmit={async e => {
+      e.preventDefault()
+      if (!locked && await load({ type: 'save', ...draft })) { edit(undefined); search('') }
+    }}>
+      <label>{tr('Decision')}<textarea autoFocus required maxLength={8000} value={draft.decision}
+        disabled={locked} onChange={e => edit({ ...draft, decision: e.target.value })} /></label>
+      <label>{tr('Source')}<input required maxLength={300} value={draft.source} disabled={locked}
+        onChange={e => edit({ ...draft, source: e.target.value })} /></label>
+      <label>{tr('Author')}<input required maxLength={120} value={draft.author} disabled={locked}
+        onChange={e => edit({ ...draft, author: e.target.value })} /></label>
+      <div className="local-row">
+        <button className="primary" disabled={locked || !draft.decision.trim() || !draft.source.trim() || !draft.author.trim()}>{tr('Save')}</button>
+        <button type="button" disabled={locked} onClick={() => edit(undefined)}>{tr('Cancel')}</button>
+      </div>
+    </form>}
+    {!!entries.length && <>
+      <input type="search" value={query} placeholder={tr('Search decisions, sources and authors')}
+        aria-label={tr('Search decisions, sources and authors')} onChange={e => search(e.target.value)} />
+      {!items.length && <small>{tr('No matching decisions')}</small>}
+      <div className="memory-list">{items.map(entry => <article key={entry.id}>
+        <p className="local-text">{entry.decision}</p>
+        <small>{entry.source} · {entry.author} · {new Date(entry.updated * 1000).toLocaleString(locale)}</small>
+        <div className="local-row">
+          {removing?.id === entry.id ? <>
+            <button disabled={locked} onClick={async () => {
+              if (await load({ type: 'delete', original: removing })) remove(undefined)
+            }}>{tr('Confirm deletion')}</button>
+            <button disabled={locked} onClick={() => remove(undefined)}>{tr('Cancel')}</button>
+          </> : <>
+            <button className="plain" disabled={locked || !!draft} onClick={() => {
+              const { decision, source, author } = entry
+              edit({ decision, source, author, original: reference(entry) })
+              remove(undefined)
+            }}>{tr('Edit')}</button>
+            <button className="plain" disabled={locked || !!draft} onClick={() => remove(reference(entry))}>{tr('Delete')}</button>
+          </>}
+        </div>
+      </article>)}</div>
+    </>}
+  </section>
+}
+
+// Mounted under a recipient-specific key. References live only in this view,
+// never in the saved queue, and editing a selected entry invalidates the preview.
+export function MemoryPicker({ model, recipient, base, local, disabled, children }: {
+  model: string, recipient: string, base: string, local?: boolean, disabled: boolean,
+  children: (text: string, memory?: Selection) => ReactNode
+}) {
+  const { project, entries, loading, error } = useContext(Library)!
+  const [refs, select] = useState<Reference[]>([])
+  const chosen = refs.flatMap(ref => entries.filter(e => e.id === ref.id && e.version === ref.version))
+  const stale = chosen.length !== refs.length || (!!refs.length && !!error)
+  const text = base + chosen.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
+  if (local && !entries.length && !refs.length) return null
+  return <div className="memory-picker">
+    {!!entries.length && <details onToggle={e => { if (!e.currentTarget.open) select([]) }}>
+      <summary>{tr('Choose decisions')} · {refs.length} / 12</summary>
+      <div className="memory-list">{entries.map(entry => {
+        const checked = refs.some(ref => ref.id === entry.id)
+        return <label key={entry.id}>
+          <input type="checkbox" checked={checked} disabled={disabled || loading || stale || (!checked && refs.length >= 12)}
+            onChange={() => select(checked ? refs.filter(r => r.id !== entry.id) : [...refs, reference(entry)])} />
+          {entry.decision} <small>· {entry.source} · {entry.author}</small>
+        </label>
+      })}</div>
+    </details>}
+    {stale ? <div role="alert" className="warning">
+      {tr('Selection changed. Review the entries again.')}
+      <button disabled={disabled} onClick={() => select([])}>{tr('Reset selection')}</button>
+    </div> : !!refs.length ? <>
+      <strong>{recipient} · {model}</strong>
+      <p className="local-text memory-preview">{text}</p>
+      {text.length > (local ? 32000 : 24000) ? <small className="warning">{tr('Shorten the text or select fewer entries.')}</small>
+        : !loading && children(text, { project, model, records: refs })}
+    </> : !local && children(base)}
+  </div>
+}

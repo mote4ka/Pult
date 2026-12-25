@@ -1,3 +1,4 @@
+import type { Selection } from './Memory'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { describe } from '../ipc/workspace'
@@ -37,7 +38,7 @@ export function conversation(rows: LocalTurn[], model: LocalModel, text: string)
 }
 
 export async function generate(model: LocalModel, messages: Message[], signal: AbortSignal,
-  onDelta: (delta: string) => void = () => {}) {
+  onDelta: (delta: string) => void = () => {}, memory?: Selection) {
   const operation = 'local:' + crypto.randomUUID()
   const stream = new Channel<string>()
   let active = true
@@ -46,7 +47,7 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   signal.throwIfAborted()
   signal.addEventListener('abort', stop)
   try {
-    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy })
+    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory })
     signal.throwIfAborted()
     return answer
   } finally {

@@ -16,3 +16,13 @@
 .local .local-text { max-height: 360px; overflow: auto; }
 .ollama-dialog { width: min(880px, 94vw); max-height: 90vh; overflow: auto; padding: 20px; }
 .ollama-dialog > .icon { float: right; position: sticky; top: 0; background: var(--panel); }
+.memory-panel > .local-row > svg { color: var(--mint); }
+.memory-panel h2 { margin-right: auto; }
+.memory-edit, .memory-picker, .memory-list { display: grid; gap: 12px; min-width: 0; }
+.memory-edit { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.memory-edit > :first-child, .memory-edit > .local-row { grid-column: 1 / -1; }
+.memory-list { max-height: 320px; overflow: auto; }
+.memory-list article { border-top: 1px solid var(--edge); padding-top: 12px; }
+.memory-list label { display: block; cursor: pointer; white-space: pre-wrap; }
+.memory-picker { grid-template-columns: minmax(0, 1fr); }
+.memory-preview { padding: 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); }

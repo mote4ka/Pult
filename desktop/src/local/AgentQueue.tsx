@@ -1,3 +1,5 @@
+import { MemoryPanel, MemoryPicker, type Selection } from './Memory'
+import { statusText, tr } from '../i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
@@ -29,13 +31,13 @@ export function Agents({ project, models, review }: Props) {
   function change(t: Task, patch: Partial<Task>) {
     update({ tasks: tasks.map(item => t === item ? { ...item, ...patch } : item) }, patch.input !== undefined || patch.expected !== undefined)
   }
-  async function start(retry?: Task) {
+  async function start(retry?: Task, reviewed?: { text: string, memory: Selection }) {
     if (!data || runner.current || error) return
     const plan: Plan = retry ? { ...data, tasks: tasks.map(t => t === retry
       ? { ...t, state: 'queued', error: '', answer: '' } : t) } : data
     const next = new Queue(plan, models, save, (model, text, signal) => {
       show('')
-      return generate(model, [{ role: 'user', content: text }], signal, chunk => show(prev => prev + chunk))
+      return generate(model, [{ role: 'user', content: reviewed?.text ?? text }], signal, chunk => show(prev => prev + chunk), reviewed?.memory)
     })
     confirmClear(false)
     runner.current = next
@@ -46,8 +48,9 @@ export function Agents({ project, models, review }: Props) {
   }
   return <>
     {error && <p className="warning" role="alert">{error}</p>}
+    <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card">
-      <div className="local-row"><BookOpen /><h2>Общая память проекта</h2>
+      <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
         {note === undefined && <button className="plain" disabled={busy} onClick={() => write(memory)}>Изменить</button>}
       </div>
       {note === undefined ? <p className="local-text">{memory || 'Здесь можно сохранить решения, правила и важные факты для агентов.'}</p> : <>
@@ -111,18 +114,23 @@ export function Agents({ project, models, review }: Props) {
             <input maxLength={1000} value={t.expected} onChange={e => change(t, { expected: e.target.value })} />
           </label>
           <div className="local-row">
-            <label><input type="checkbox" checked={t.memory} onChange={e => change(t, { memory: e.target.checked })} />Общая память</label>
+            <label><input type="checkbox" checked={t.memory} onChange={e => change(t, { memory: e.target.checked })} /> {tr('Project note')}</label>
             {!!i && <label><input type="checkbox" checked={t.previous} onChange={e => change(t, { previous: e.target.checked })} />Готовые ответы выше</label>}
           </div>
           <details><summary>Предпросмотр запроса</summary>
             <p className="local-text">{prompt(data, t)}</p>
             {t.previous && <small>При запуске добавятся ответы завершённых предыдущих шагов.</small>}
           </details>
+          <MemoryPicker key={JSON.stringify([t.model.name, t.model.digest])} model={t.model.name}
+            base={prompt(data, t)} recipient={'Ollama · ' + t.role} local disabled={!valid(t) || !!error || note !== undefined}>
+            {(text, memory) => <button disabled={!valid(t) || !!error || note !== undefined} className="primary"
+              onClick={() => memory && void start(t, { text, memory })}>{tr('Confirm and run only this step')}</button>}
+          </MemoryPicker>
         </> : <>
           <small>{t.model.name} · {t.expected}</small>
           <details><summary>Входные данные</summary><p className="local-text">{t.input}</p></details>
         </>}
-        {t.error && <p className="warning">{t.error}</p>}
+        {t.error && <p className="warning">{statusText(t.error)}</p>}
         {t.state === 'running' && <div className="local-text">{delta || 'Ждём ответ Ollama…'}</div>}
         {t.state === 'done' && <>
           <Answer text={t.answer} />

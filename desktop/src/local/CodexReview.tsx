@@ -1,6 +1,7 @@
+import { MemoryPicker, type Selection } from './Memory'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Usage, type Accounts } from '../features/Usage'
+import { Usage, recipient, type Accounts } from '../features/Usage'
 import { generation } from '../features/ModelPicker'
 import { describe, type Profile, type Project, type Revision } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
@@ -40,7 +41,7 @@ export function CodexReview({ project, profiles, accounts, initial, choose, open
     }
   }
 
-  async function send() {
+  async function send(context: string, memory?: Selection) {
     if (!profile || !status || !valid || !chat || !data || busy || sending || !selection?.allowed
         || !selection.model || !context.trim() || context.length > 24000 || useStreams.getState().jobs[chat.id]) return
     const request = { profile: profile.id, project: project.id, identity: status.identity, version: status.version,
@@ -51,7 +52,7 @@ export function CodexReview({ project, profiles, accounts, initial, choose, open
       if (!await choose(profile) || !alive.current) return
       const git = project.folder && await invoke<Revision>('repository_status', { project: project.id })
       if (!alive.current) return
-      const approval = await invoke<string>('approve_context', { review: { ...request, stamp: git ? git.stamp : null } })
+      const approval = await invoke<string>('approve_context', { review: { ...request, memory, stamp: git ? git.stamp : null } })
       if (!alive.current || useWorkspace.getState().chatId !== chat.id || useStreams.getState().jobs[chat.id]) return
       void transmit({ ...request, approval, text: question,
         generation: { model: selection.model.id, effort: selection.effort } }, [], () => refresh(profile.id), () => {})
@@ -83,8 +84,12 @@ export function CodexReview({ project, profiles, accounts, initial, choose, open
     {!chat ? <button disabled={!valid || busy || sending} onClick={() => void create()}>Создать пустой чат для проверки</button>
       : <>
         <small>{selection?.allowed ? 'Модель · ' + selection.model?.label : 'Модель чата недоступна для профиля. Выберите доступную модель в чате.'}</small>
-        <button disabled={!valid || busy || sending || !selection?.allowed || !context.trim() || context.length > 24000}
-          onClick={() => void send()}>{sending ? 'Проверяем профиль…' : 'Подтвердить и отправить в Codex'}</button>
+        {valid && profile && status && selection?.allowed && selection.model && <MemoryPicker
+          key={JSON.stringify([project.id, profile.id, status.identity, status.version, selection.model.id, chat.id])}
+          model={selection.model.id} recipient={profile.name + ' · ' + recipient(status)} base={context} disabled={busy || sending}>
+          {(text, memory) => <button disabled={busy || sending || !text.trim() || text.length > 24000}
+            onClick={() => void send(text, memory)}>{sending ? 'Проверяем профиль…' : 'Подтвердить и отправить в Codex'}</button>}
+        </MemoryPicker>}
       </>}
   </details>
 }
