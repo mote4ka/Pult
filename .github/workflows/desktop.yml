@@ -22,7 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.event_name == 'pull_request' && github.ref || 'releases' }}
+  # A queued Apple Silicon test does not publish or reserve a release number.
+  group: desktop-${{ github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon' && format('mac-test-{0}', github.ref) || github.event_name == 'pull_request' && github.ref || 'releases' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

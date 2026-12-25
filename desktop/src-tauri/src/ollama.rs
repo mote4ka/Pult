@@ -237,9 +237,10 @@ pub async fn ollama_chat(
     stream: Channel<String>,
     economy: Option<bool>,
     memory: Option<crate::memory::Selection>,
+    group: Option<crate::chat::LocalGroup>,
 ) -> Result<String> {
     let _active = store.activity(false)?;
-    let (_guard, stop) = runtime.register_local(&operation)?;
+    let (_guard, stop) = runtime.register_local(&operation, group)?;
     tokio::select! {
         biased;
         _=stop=>Err(Failure("Запрос остановлен.")),

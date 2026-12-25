@@ -44,11 +44,18 @@ pub struct Runtime {
     inspections: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+#[derive(Clone, Deserialize, Eq, Hash, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LocalGroup {
+    id: String,
+    limit: u8,
+}
+
 // One browser login at a time. Chats in other profiles remain independent.
 #[derive(Clone, Eq, Hash, PartialEq)]
 enum Slot {
     Login,
-    Local,
+    Local(Option<LocalGroup>, String),
     Chat(String),
 }
 
@@ -90,6 +97,22 @@ impl Runtime {
         operation: &str,
     ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
         let mut active = self.active.lock().map_err(|_| BUSY)?;
+        // Ordinary chats stay exclusive. Only workers of the same bounded
+        // local queue can overlap. Admission and registration share the lock.
+        if let Slot::Local(group, _) = &slot {
+            let limit = group.as_ref().map_or(1, |g| g.limit);
+            let mut count = 0;
+            for existing in active.keys() {
+                if let Slot::Local(other, _) = existing {
+                    count += 1;
+                    if other != group || count >= limit {
+                        return Err(Failure(
+                            "Ollama уже занята. Дождитесь завершения локального запроса.",
+                        ));
+                    }
+                }
+            }
+        }
         if active
             .get(&Slot::Login)
             .is_some_and(|r| r.profile == profile)
@@ -125,13 +148,18 @@ impl Runtime {
         self.register(Slot::Login, profile, &format!("login:{profile}"))
     }
 
-    // A single in-flight inference keeps a second pane or the agent queue
-    // from loading another model while the first one is generating.
     pub(crate) fn register_local(
         &self,
         operation: &str,
+        group: Option<LocalGroup>,
     ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
-        self.register(Slot::Local, "ollama", operation)
+        if group
+            .as_ref()
+            .is_some_and(|g| !(2..=4).contains(&g.limit) || uuid::Uuid::parse_str(&g.id).is_err())
+        {
+            return Err(Failure("Некорректная группа локальных задач."));
+        }
+        self.register(Slot::Local(group, operation.into()), "ollama", operation)
     }
 
     pub(crate) fn register_chat(
@@ -949,14 +977,60 @@ mod tests {
     #[tokio::test]
     async fn local_inference_is_serialized_across_panes_and_cancelled_independently() {
         let runtime = Runtime::default();
-        let (guard, stopped) = runtime.register_local("local:first").unwrap();
+        let (guard, stopped) = runtime.register_local("local:first", None).unwrap();
         let (_cli, mut cli_stop) = runtime.register_chat("chat", "codex", "request").unwrap();
-        assert!(runtime.register_local("local:second").is_err());
+        assert!(runtime.register_local("local:second", None).is_err());
         runtime.cancel("local:first").unwrap();
         stopped.await.unwrap();
         assert!(cli_stop.try_recv().is_err());
         drop(guard);
-        assert!(runtime.register_local("local:second").is_ok());
+        assert!(runtime.register_local("local:second", None).is_ok());
+    }
+
+    #[tokio::test]
+    async fn local_group_limits_workers_and_cancels_only_the_selected_operation() {
+        let runtime = Runtime::default();
+        let pair = LocalGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            limit: 2,
+        };
+        let join = |op: &str| runtime.register_local(op, Some(pair.clone()));
+        let (first, cancelled) = join("local:a").unwrap();
+        let (second, mut running) = join("local:b").unwrap();
+        assert!(join("local:c").is_err());
+        runtime.cancel("local:a").unwrap();
+        cancelled.await.unwrap();
+        assert!(running.try_recv().is_err());
+        assert!(join("local:c").is_err());
+        drop(first);
+        assert!(runtime.register_local("local:x", None).is_err());
+        assert!(join("local:b").is_err());
+        for group in [
+            LocalGroup {
+                limit: 4,
+                ..pair.clone()
+            },
+            LocalGroup {
+                id: uuid::Uuid::new_v4().to_string(),
+                ..pair.clone()
+            },
+        ] {
+            assert!(runtime.register_local("local:x", Some(group)).is_err());
+        }
+        assert!(join("local:c").is_ok());
+        drop(second);
+        for limit in [0, 1, 5] {
+            assert!(runtime
+                .register_local(
+                    "local:x",
+                    Some(LocalGroup {
+                        limit,
+                        ..pair.clone()
+                    })
+                )
+                .is_err());
+        }
+        assert!(runtime.register_local("local:x", None).is_ok());
     }
 
     #[test]

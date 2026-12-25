@@ -10,6 +10,11 @@
 .local-text { white-space: pre-wrap; }
 .local strong, .local button[aria-pressed=true] { color: var(--mint); }
 .local summary { cursor: pointer; }
+.plan-controls label, .step-deps { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.plan-controls select { width: auto; margin: 0; }
+.step-deps { border: 1px solid var(--edge); border-radius: 10px; padding: 10px 14px; }
+.step-deps legend { padding-inline: 6px; color: var(--quiet); font-size: 13px; }
+.step-deps label { font-size: 14px; max-width: 100%; }
 .local code { color: var(--mint); }
 .local input[type=checkbox] { width: auto; margin: 0 7px 0 0; display: inline-block; accent-color: var(--mint); }
 .local details[open] summary { margin-bottom: 12px; }

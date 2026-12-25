@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Run independent Ollama agents together and let an editor wait for their replies.": ["Запускайте независимых агентов Ollama параллельно. Редактор дождётся их ответов.", "并行运行独立的 Ollama 智能体，编辑智能体将等待它们的回复。"],
   "On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.": ["На Mac переключайте разделы через меню «Переход». Подключить веб-профиль можно из списка получателей чата.", "在 Mac 上可通过“前往”菜单切换视图。在聊天收件人列表中关联网页配置。"],
   "Web workspace": ["Веб-чат", "网页聊天"],
   "Open Ollama workspace": ["Открыть раздел Ollama", "打开 Ollama 工作区"],

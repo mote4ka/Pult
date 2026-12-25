@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.32.0', 'Run independent Ollama agents together and let an editor wait for their replies.'],
   ['0.31.2', 'On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.'],
   ['0.31.1', 'Open Codex Web in the workspace or choose Ollama in a project chat.'],
   ['0.31.0', 'Save decisions with sources and choose which ones to share with one agent or Codex.'],
