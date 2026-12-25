@@ -51,13 +51,25 @@ pub fn copy_records(db: &Connection) -> Result<()> {
         return Err(Failure("В исходной базе нет проектов."));
     }
     // Only the untouched default rows can be replaced. On later imports keep user changes.
-    if version == 0 {
+    // Local chat and queue saves do not increment the workspace revision.
+    let has_local: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM main.local_documents)",
+        [],
+        |r| r.get(0),
+    )?;
+    if version == 0 && !has_local {
         db.execute_batch("DELETE FROM main.projects; DELETE FROM main.profiles;")?;
     }
+    // Schema 9 uses 'claude' as its only inactive provider. Archive local
+    // transcripts with their original IDs and names, never as Codex logins.
     db.execute_batch(
         "
         INSERT INTO main.profiles(id,name,provider,enabled)
-            SELECT 'legacy:'||id,name,provider,enabled FROM legacy.profiles ORDER BY rowid;
+            SELECT 'legacy:'||id,
+                CASE provider WHEN 'ollama' THEN 'Ollama · '||name ELSE name END,
+                CASE provider WHEN 'ollama' THEN 'claude' ELSE provider END,
+                CASE provider WHEN 'ollama' THEN 0 ELSE enabled END
+            FROM legacy.profiles ORDER BY rowid;
         INSERT INTO main.projects(id,name,note,restricted)
             SELECT 'legacy:'||id,name,note,1 FROM legacy.projects ORDER BY rowid;
         INSERT INTO main.chats(id,project,title,updated)

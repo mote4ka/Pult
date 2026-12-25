@@ -48,6 +48,96 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('keeps Ollama opt-in, saves the local reply and leaves the Codex draft alone', async () => {
+    const user = userEvent.setup()
+    const model = { name: 'qwen2.5:1.5b', digest: 'abc' }
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === 'ollama_models') return [model]
+      if (cmd === 'local_document') return { version: 0, body: '{}' }
+      if (cmd === 'ollama_chat') return 'Локальный ответ'
+      if (cmd === 'history') return []
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    const button = await screen.findByLabelText('Ollama')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('ollama_'))).toBe(false)
+    const draft = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+    fireEvent.change(draft, { target: { value: 'private draft' } })
+    await user.click(button)
+    const field = await screen.findByLabelText('Сообщение для Ollama') as HTMLTextAreaElement
+    expect(field.value).toBe('')
+    fireEvent.change(field, { target: { value: 'Привет' } })
+    await user.click(await screen.findByText('Отправить локально'))
+    await screen.findByText('Локальный ответ')
+    expect(invoke).toHaveBeenCalledWith('ollama_chat', expect.objectContaining({
+      model, economy: true, messages: [{ role: 'user', content: 'Привет' }],
+    }))
+    expect(invoke).toHaveBeenCalledWith('local_document', expect.objectContaining({
+      project: 'atlas', section: 'chat', change: [0, expect.stringContaining('Локальный ответ')],
+    }))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
+    expect(draft.value).toBe('private draft')
+  })
+
+  it.each([false, true])('retains a fresh session and files after rejection, with follow-up %s', async followup => {
+    const user = userEvent.setup()
+    const state = seed()
+    state.chats[0]!.turns = 1
+    const status = (identity: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity, user: identity, space: '', plan: 'Pro', windows: [],
+    })
+    const requests: unknown[] = []
+    let rejectSend!: (reason: string) => void
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'history') return [
+        { id: 1, profile: 'a', cursor: 'a', text: 'old', answer: 'prior answer', state: 'done' },
+      ]
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'send_message') {
+        requests.push(args.request)
+        return new Promise((_, reject) => { rejectSend = reject })
+      }
+    }) as typeof invoke)
+    render(<App />)
+    await screen.findByText('prior answer')
+    const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+    const send = () => user.click(screen.getByRole('button', { name: 'Отправить' }))
+    await user.click(await screen.findByLabelText('Новая сессия'))
+    fireEvent.change(field, { target: { value: 'original' } })
+    fireEvent.paste(field, { clipboardData: { files: [new File(['body'], 'a.txt')] } })
+    await screen.findByText('a.txt')
+    await send()
+    if (followup) fireEvent.change(field, { target: { value: 'next' } })
+    await act(async () => { rejectSend('Preflight rejected') })
+    await screen.findByText('Preflight rejected')
+    if (followup) {
+      expect(field.value).toBe('next')
+      expect(screen.queryByText('a.txt')).toBeNull()
+      await user.click(screen.getByRole('button', { name: /Другой черновик/ }))
+    }
+    expect(field.value).toBe('original')
+    expect(screen.getByLabelText('Новая сессия').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('a.txt')).toBeDefined()
+    await send()
+    await act(async () => { rejectSend('Rejected again') })
+    await screen.findByText('Rejected again')
+    const expected = expect.objectContaining({
+      text: 'original', fresh: true, profile: 'a', approval: null, context: '',
+      attachments: [{ kind: 'document', name: 'a.txt', text: 'body' }],
+    })
+    expect(requests).toEqual([expected, expected])
+    if (followup) {
+      await user.click(screen.getByRole('button', { name: /Другой черновик/ }))
+      expect(field.value).toBe('next')
+      expect(screen.getByLabelText('Новая сессия').getAttribute('aria-pressed')).toBe('false')
+      expect(screen.queryByText('a.txt')).toBeNull()
+    }
+  })
+
+
   it('browses local Codex history on demand without editing the project or losing the draft', async () => {
     const user = userEvent.setup()
     const row = { id: 'one', title: 'Local note', folder: 'Design', updatedAt: 1710000000 }

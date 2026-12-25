@@ -51,3 +51,11 @@ test('only a full main push can pin the macOS 15 Apple Silicon runner for a retr
   assert.deepEqual(plan({ message, ...manual }).os, all)
   assert.deepEqual(plan({ message:'Pult-macOS: macos-15' }).os, ['windows-latest'])
 })
+
+test('manual all-platform checks never select a release or allocate a beta version', () => {
+  const mode = 'Test all platforms'
+  for (const ref of ['refs/heads/main', 'refs/heads/fix/example']) {
+    assert.deepEqual(plan({ ...manual, ref, mode }), { kind: 'check', beta: '', full: true, os: all })
+  }
+  assert.equal(plan({ mode }).full, false)
+})

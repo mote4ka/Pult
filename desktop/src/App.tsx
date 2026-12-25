@@ -1,5 +1,7 @@
 import { Schedules } from './features/Schedules'
-import { Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
+import { Local } from './local/Local'
+import { CodexReview } from './local/CodexReview'
+import { Cpu, Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
 import { useChatTabs } from './state/chatTabs'
 import { Workbench } from './features/Workbench'
@@ -115,6 +117,7 @@ function Workspace() {
   const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null)
+  const [ollama, showOllama] = useState(false)
   const [workbench, inspect] = useState(false)
   const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
@@ -300,6 +303,7 @@ function Workspace() {
   const showTabs = !local && !pool && !!chat
   const projectActions = [
     ...!pool && chat ? [{ text: tr('Task card'), icon: ClipboardList, run: () => open({ kind: 'task', chat }) }] : [],
+    { text: 'Ollama', icon: Cpu, run: () => showOllama(true) },
     { text: tr('Project note'), icon: FileText, run: () => open({ kind: 'note' }) },
     { text: tr('Access'), icon: ShieldCheck, run: () => open({ kind: 'access' }) },
     { text: tr('Refresh list'), icon: RefreshCw, run: () => { void load(); refreshUsage() } },
@@ -465,6 +469,13 @@ function Workspace() {
     <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
     {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
+    {ollama && <dialog key={project.id} className="ollama-dialog" aria-label="Ollama"
+      ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => showOllama(false)}>
+      <button className="icon" aria-label={tr('Close')} onClick={() => showOllama(false)}><X /></button>
+      <Local project={project.id} review={initial => <CodexReview key={initial} {...{ project, profiles, accounts, initial }}
+        choose={profile => routing.choose(project, chat, profile, false)} refresh={refreshUsage}
+        openChat={() => { showOllama(false); setPool(false) }} />} />
+    </dialog>}
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} proxyChanged={refreshUsage} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}

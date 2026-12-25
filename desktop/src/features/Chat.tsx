@@ -89,7 +89,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const scope = JSON.stringify([key, rules, account?.version, seen])
   const [, redraw] = useState(0)
   const draft = routing.drafts.get(key) ?? blankDraft
-  const { text, files, preparing, issue } = draft
+  const { text, files, preparing, issue, saved = [] } = draft
   const sending = !!job?.steering
   const attachEnabled = !!profile && !!account?.identity && !changed
   const hasImages = files.some(f => f.kind === 'image')
@@ -101,7 +101,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
   const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
-  const fresh = bundle.scope === scope && bundle.fresh
+  const fresh = bundle.scope === scope ? bundle.fresh : !!draft.fresh
   useEffect(() => {
     if (bundle.scope && (bundle.scope !== scope || !profile || changed)) setBundle(noBundle)
   }, [scope, profile, changed, bundle.scope])
@@ -227,6 +227,16 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     if (job) void invoke('cancel_turn', { operation: job.operation }).catch(e => setError(describe(e)))
   }
 
+  function switchDraft() {
+    const [next, ...rest] = saved
+    if (!next || preparing || active || sending) return
+    if (text || files.length) rest.push({ text, files, fresh })
+    setBundle(noBundle)
+    setUnsent(undefined)
+    updateDraft({ ...next, saved: rest, issue: undefined })
+    input.current?.focus()
+  }
+
   function send() {
     if (!canSend || !data || !account || !profile) return
     follow.current = true
@@ -250,8 +260,13 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       ...(files.length ? { attachments: files } : {}),
       text, identity: account.identity, context: attachment, fresh, approval: attachment ? bundle.approval : null,
     }, rows, () => refresh(profile.id), () => {
-      if (!routing.drafts.has(key) && useWorkspace.getState().data?.chats.some(c => c.id === chat.id)) {
-        updateDraft({ text, files })
+      if (!useWorkspace.getState().data?.chats.some(c => c.id === chat.id)) return
+      const currentDraft = routing.drafts.get(key)
+      const rejected = { text, files, fresh }
+      if (currentDraft && (currentDraft.text || currentDraft.files.length || currentDraft.preparing)) {
+        updateDraft({ saved: [rejected, ...(currentDraft.saved ?? [])] })
+      } else {
+        updateDraft(rejected)
         // A preflight failure consumes the one-time grant. Offer the text for a new review.
         setUnsent({key:scope,text,context:attachment})
       }
@@ -370,6 +385,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
         {attachEnabled && <>
+          {!!saved.length && <button className="plain" disabled={active || sending || !!preparing} onClick={switchDraft}>
+            <Undo2 />{tr("Switch draft ({0} saved)", saved.length)}
+          </button>}
           {draft.restored && <small className="file-notice">{tr('Draft text restored. Check files and shared context before sending.')}</small>}
           <Files items={files} disabled={preparing || sending} remove={index => updateDraft({ files: files.filter((_, n) => n !== index), issue: undefined })} />
           {preparing && <small role="status">{tr('Preparing files…')}</small>}

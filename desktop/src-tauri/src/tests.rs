@@ -269,6 +269,32 @@ fn imports_wal_snapshot_once_without_modifying_source() {
 }
 
 #[test]
+fn import_archives_ollama_turns_and_keeps_local_work_before_first_codex_edit() {
+    let (_dir, s) = fixture();
+    let src = legacy(&s);
+    src.execute_batch(
+        "INSERT INTO profiles VALUES('ollama-fast','ollama','Fast',1,1);
+         INSERT INTO turns VALUES(6,'forma','ollama-fast','digest','Hi','','Hello','done','',1);
+         INSERT INTO sessions VALUES('forma','ollama-fast','digest','6',6);",
+    )
+    .unwrap();
+    let db = s.open().unwrap();
+    db.execute(
+        "INSERT INTO local_documents VALUES('first','agents',1,'{}')",
+        [],
+    )
+    .unwrap();
+    let imported = s.apply(0, Import).unwrap();
+    assert_eq!(imported.projects.len(), 3);
+    assert!(imported.profiles.iter().all(|p| p.provider == "codex"));
+    assert_eq!(s.history("legacy:forma").unwrap()[0].answer, "Hello");
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM local_documents", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn broken_import_rolls_back_and_retry_keeps_user_edits() {
     let (_dir, s) = fixture();
     let src = legacy(&s);

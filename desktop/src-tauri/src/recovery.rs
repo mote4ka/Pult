@@ -33,6 +33,7 @@ const TABLES: &[&str] = &[
     "turn_details",
     "turn_attachments",
     "turn_context_info",
+    "local_documents",
 ];
 
 #[derive(Serialize)]
@@ -158,7 +159,7 @@ impl Store {
         Ok(copies)
     }
 
-    fn write_copy(&self, source: &Connection) -> Result<()> {
+    pub(crate) fn write_copy(&self, source: &Connection) -> Result<()> {
         let dir = self.copies_dir()?;
         let key = Uuid::new_v4().simple();
         let temp = dir.join(format!("{key}.tmp"));
@@ -261,6 +262,11 @@ impl Store {
             &include_str!("../migrations/profile_proxies.sql")
                 .replace("EXISTS profile_proxies", "EXISTS saved.profile_proxies"),
         )?;
+        db.execute_batch(&crate::local_data::CREATE_DOCUMENTS.replacen(
+            "local_documents",
+            "saved.local_documents",
+            1,
+        ))?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {

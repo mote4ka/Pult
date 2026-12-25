@@ -463,6 +463,7 @@ impl Store {
         }
         tx.execute_batch(include_str!("../migrations/009_extra_roots.sql"))?;
         tx.execute_batch(include_str!("../migrations/profile_proxies.sql"))?;
+        tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.commit()?;
         Ok(db)
     }

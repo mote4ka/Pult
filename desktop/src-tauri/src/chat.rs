@@ -48,6 +48,7 @@ pub struct Runtime {
 #[derive(Clone, Eq, Hash, PartialEq)]
 enum Slot {
     Login,
+    Local,
     Chat(String),
 }
 
@@ -58,7 +59,7 @@ struct Running {
     input: Option<steer::Route>,
 }
 
-struct Registration<'a> {
+pub(crate) struct Registration<'a> {
     runtime: &'a Runtime,
     slot: Slot,
 }
@@ -122,6 +123,15 @@ impl Runtime {
 
     fn register_login(&self, profile: &str) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
         self.register(Slot::Login, profile, &format!("login:{profile}"))
+    }
+
+    // A single in-flight inference keeps a second pane or the agent queue
+    // from loading another model while the first one is generating.
+    pub(crate) fn register_local(
+        &self,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Local, "ollama", operation)
     }
 
     fn register_chat(
@@ -928,6 +938,19 @@ mod tests {
         assert!(runtime.register_chat("atlas", "codex", "c").is_err());
         drop(a);
         assert!(runtime.register_chat("atlas", "codex", "c").is_ok());
+    }
+
+    #[tokio::test]
+    async fn local_inference_is_serialized_across_panes_and_cancelled_independently() {
+        let runtime = Runtime::default();
+        let (guard, stopped) = runtime.register_local("local:first").unwrap();
+        let (_cli, mut cli_stop) = runtime.register_chat("chat", "codex", "request").unwrap();
+        assert!(runtime.register_local("local:second").is_err());
+        runtime.cancel("local:first").unwrap();
+        stopped.await.unwrap();
+        assert!(cli_stop.try_recv().is_err());
+        drop(guard);
+        assert!(runtime.register_local("local:second").is_ok());
     }
 
     #[test]

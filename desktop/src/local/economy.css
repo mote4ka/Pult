@@ -1,0 +1,5 @@
+.ollama-eco[aria-pressed=true] { color: var(--mint); }
+.ollama-eco { justify-self: start; font-size: 13px; }
+.ollama-editor .editor-actions { flex-wrap: wrap; }
+.ollama-editor .editor-actions select { width: auto; min-width: 80px; flex: 1; max-width: 45%; margin-left: auto; }
+.ollama-output { white-space: pre-wrap; max-height: 28vh; overflow: auto; overflow-wrap: anywhere; }

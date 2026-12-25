@@ -15,7 +15,7 @@
     <div class="section"><span>Проекты</span><button class="mini" data-act="new-project" data-icon="plus" title="Создать проект" aria-label="Создать проект"></button></div>
     <nav id="projects" aria-label="Проекты"></nav>
     <div class="section"><span>Аккаунты</span><button class="mini" data-act="new-profile" data-icon="plus" title="Добавить аккаунт" aria-label="Добавить аккаунт"></button></div>
-    <nav id="profiles" aria-label="Аккаунты"></nav>
+    <nav id="profiles" aria-label="Аккаунты и локальные модели"></nav>
     <div class="bottom">
       <button class="plain" data-icon="sliders" data-act="accounts">Управление пулом</button>
       <button class="plain muted" data-icon="shield" data-act="about">Данные и подписки</button>
@@ -34,6 +34,7 @@
     <div class="measure write">
       <div id="status" role="status"></div>
       <div id="composer">
+        <div id="route" role="status" hidden></div>
         <div id="attachment"></div>
         <textarea id="message" rows="2" placeholder="Напишите сообщение…" maxlength="32000" aria-label="Сообщение"></textarea>
         <div class="bar">
