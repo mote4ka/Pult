@@ -854,6 +854,7 @@ export const messages = {
   "Could not open the profile folder.": ["Не удалось открыть каталог профиля.", "无法打开配置文件夹。"],
   "Could not set PATH.": ["Ошибка настройки PATH.", "无法设置 PATH。"],
   "Wait for requests and sign-ins in all windows to finish.": ["Дождитесь окончания запросов и входа во всех окнах.", "请等待所有窗口完成请求和登录。"],
+  "The database is busy. Try creating the backup again.": ["База данных занята. Повторите создание копии.", "数据库正忙，请重试创建备份。"],
   "Could not access backups. Check permissions and free space.": ["Не удалось открыть хранилище копий. Проверьте права и свободное место.", "无法打开备份存储。请检查权限和可用空间。"],
   "Backup damaged or incompatible with this version of Pult.": ["Копия повреждена или несовместима с этой версией Pult.", "备份已损坏或与此版本的 Pult 不兼容。"],
   "Data changed. Refresh the list before restoring.": ["Данные изменились. Обновите список перед восстановлением.", "数据已变更。请在恢复前刷新列表。"],

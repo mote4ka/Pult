@@ -87,9 +87,20 @@ fn verify(db: &Connection, schema: &str) -> Result<()> {
     Ok(())
 }
 
+// On Unix a descriptor duplicated during process creation can outlive the
+// caller. Unlock the open file description explicitly instead of relying on
+// the last descriptor being closed. Other clients have independent opens.
+pub(crate) struct Activity(File);
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Store {
     // Shared across Pult processes, automatically released on crash.
-    pub(crate) fn activity(&self, exclusive: bool) -> Result<File> {
+    pub(crate) fn activity(&self, exclusive: bool) -> Result<Activity> {
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -97,13 +108,23 @@ impl Store {
             .truncate(false)
             .open(self.file.with_extension("activity"))
             .map_err(|_| ACCESS)?;
-        if exclusive {
-            lock.try_lock()
-        } else {
-            lock.try_lock_shared()
+        loop {
+            let result = if exclusive {
+                lock.try_lock()
+            } else {
+                lock.try_lock_shared()
+            };
+            match result {
+                Ok(()) => return Ok(Activity(lock)),
+                Err(std::fs::TryLockError::WouldBlock) => return Err(BUSY),
+                Err(std::fs::TryLockError::Error(e))
+                    if e.kind() == std::io::ErrorKind::Interrupted =>
+                {
+                    continue
+                }
+                Err(_) => return Err(ACCESS),
+            }
         }
-        .map_err(|_| BUSY)?;
-        Ok(lock)
     }
 
     fn copies_dir(&self) -> Result<PathBuf> {
@@ -178,7 +199,7 @@ impl Store {
             let mut copy = Connection::open(&temp)?;
             copy.execute_batch("PRAGMA trusted_schema=OFF;")?;
             if Backup::new(source, &mut copy)?.step(-1)? != StepResult::Done {
-                return Err(BUSY);
+                return Err(Failure("База данных занята. Повторите создание копии."));
             }
             // Make the copy self-contained even when the source runs in WAL mode.
             let journal: String = copy.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
@@ -196,7 +217,7 @@ impl Store {
         result
     }
 
-    pub(crate) fn backup_for_update(&self) -> Result<File> {
+    pub(crate) fn backup_for_update(&self) -> Result<Activity> {
         let idle = self.activity(true)?;
         self.write_copy(&self.open()?)?;
         Ok(idle)
@@ -390,4 +411,27 @@ fn restore_previous_copy(previous: i64) {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version, 9);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn duplicated_descriptor_does_not_keep_finished_activity_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("legacy"),
+    };
+    // Model a concurrent fork before exec closes inherited descriptors.
+    let request = store.activity(false).unwrap();
+    let inherited = request.0.try_clone().unwrap();
+    let other_window = store.activity(false).unwrap();
+    drop(request);
+    assert!(store.backup().is_err());
+    drop(other_window);
+    let backup = store.backup_for_update().unwrap();
+    let installer_copy = backup.0.try_clone().unwrap();
+    assert!(store.activity(false).is_err());
+    drop(backup);
+    assert!(store.activity(false).is_ok());
+    drop((inherited, installer_copy));
 }
