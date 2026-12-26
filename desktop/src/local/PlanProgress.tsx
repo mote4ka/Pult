@@ -1,4 +1,5 @@
 import { AgentStats } from './AgentStats'
+import { PlanJournal } from './PlanJournal'
 import { useState } from 'react'
 import { Check, Circle, CircleAlert, Clock, Copy, Loader, X } from 'lucide-react'
 import { states, waitingFor, type Plan } from './queue'
@@ -40,6 +41,7 @@ export function PlanProgress({plan}: {plan:Plan}) {
       })}
     </nav>
     {interrupted && <p className="warning" role="status">Работа прервалась. Проверьте журнал попыток перед повтором. Повторный запрос к Codex может снова потратить квоту.</p>}
+    {!!attempts.length && <PlanJournal plan={plan}/>}
     {!!done.length && <details>
       <summary>Собрать отчёт в Markdown</summary>
       <div className="plan-report">

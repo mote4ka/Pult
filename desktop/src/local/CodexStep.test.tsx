@@ -90,6 +90,43 @@ it('pauses at a Codex dependency and only sends reviewed text once, then saves i
   expect(last.messages[0].content).not.toContain('local result')
 })
 
+it('waits for two results, previews one, and sends only the selected reply to Codex after a reload',async()=>{
+  const first={...task('Analysis','first','report',local),state:'done' as const,answer:'share this result'}
+  const second={...task('Private','second','report',local),state:'done' as const,answer:'excluded result'}
+  const third={...task('Review','check','report',target,true),dependsOn:[first.id,second.id]}
+  const {read,calls}=setup({revision:2,project:'p',tasks:[first,second,third],goal:'goal',memory:''})
+  const view=render(page())
+  fireEvent.click(await screen.findByText('Проверить отправку в Codex'))
+  fireEvent.click(screen.getByLabelText('Передать шагу 3 ответ шага 2'))
+  expect(screen.queryByText('Подтвердить и отправить в Codex')).toBeNull()
+  await waitFor(()=>expect(read().tasks[2]?.shareFrom).toEqual([first.id]))
+  expect(read().tasks[2]).toMatchObject({previous:false,dependsOn:[first.id,second.id]})
+  view.unmount()
+  render(page())
+  fireEvent.click(await screen.findByText('Проверить отправку в Codex'))
+  const context=screen.getByLabelText('Подтверждение шага Codex').querySelector('.memory-preview')!.textContent
+  expect(context).toContain(first.answer)
+  expect(context).not.toContain(second.answer)
+  expect(calls).toEqual([])
+  fireEvent.click(screen.getByText('Подтвердить и отправить в Codex'))
+  await screen.findByText('Готово 3 из 3')
+  const request=vi.mocked(invoke).mock.calls.find(([cmd])=>cmd==='consult')![1] as any
+  expect(request.request.context).toBe(context)
+  expect(read().tasks[2]?.attempts?.[0]?.replySteps).toEqual([1])
+})
+
+it('clears partial sharing when the recipient changes while keeping the wait list',async()=>{
+  const first=task('A','first','report',local)
+  const second=task('B','second','report',local)
+  const third={...task('C','check','report',local),dependsOn:[first.id,second.id],shareFrom:[second.id]}
+  const {read}=setup({project:'p',tasks:[first,second,third],goal:'goal',memory:''})
+  render(page())
+  fireEvent.change(await screen.findByLabelText('Исполнитель шага 3'),{target:{value:'codex:a'}})
+  await waitFor(()=>expect(read().tasks[2]?.model.provider).toBe('codex'))
+  expect(read().tasks[2]?.shareFrom).toBeUndefined()
+  expect(read().tasks[2]).toMatchObject({previous:false,dependsOn:[first.id,second.id]})
+})
+
 it('allows a manual step without an Ollama installation, shows the Web binding and resets confirmation on edits',async()=>{
   saveLink(undefined,'p',3,{profile:'a',identity:'hash'})
   const {calls}=setup({goal:'Goal',memory:'',tasks:[]})

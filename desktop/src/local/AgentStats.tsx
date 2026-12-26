@@ -27,7 +27,7 @@ export function AgentStats({plan}:{plan:Plan}){
     <table><thead><tr><th>Модель</th><th>Попытки</th><th>Успехи</th><th>Ошибки</th><th>Секунды</th><th>Токены</th></tr></thead>
       <tbody>{rows.map(row=><tr key={row.name}>
         <td>{row.name}</td><td>{row.attempts}</td><td>{row.done}</td><td>{row.failed}</td>
-        <td>{(row.ms/1000).toFixed(1)}</td><td>{row.cloud?row.tokens.toLocaleString()+(row.unknown?' + ?':''):'—'}</td>
+        <td>{(row.ms/1000).toFixed(1)}</td><td>{row.cloud ? row.unknown===row.attempts ? 'Нет данных' : row.tokens.toLocaleString()+(row.unknown?' + ?':'') : '—'}</td>
       </tr>)}</tbody>
     </table>
     <small>До 20 последних попыток на шаг. Время завершённых попыток суммируется, в том числе при параллельной работе. «+ ?» означает неполные данные о токенах. Отмены и прерывания входят только в число попыток.</small>

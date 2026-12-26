@@ -12,7 +12,7 @@ import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
 import { duration } from '../features/Activity'
 import { generate, useDocument } from './client'
-import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, reopen, restore, states, task, waitingFor, type Plan, type Task } from './queue'
+import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, reopen, replySelection, replySources, restore, states, task, waitingFor, type Plan, type Task } from './queue'
 import { same, type LocalModel } from './routing'
 
 type Props = { project: string, models: LocalModel[], review: (text: string) => ReactNode, host?:PlanHost }
@@ -87,6 +87,8 @@ export function Agents({ project, models, review, host }: Props) {
     void save(next).catch(() => {})
   }
   function change(t: Task, patch: Partial<Task>) {
+    if (!data) return
+    if (patch.model) patch = {...patch, ...replySelection(dependencies(data,t).map(s=>s.id),[])}
     if (patch.model || patch.dependsOn || patch.input !== undefined || patch.role !== undefined ||
         patch.memory !== undefined || patch.expected !== undefined) patch = {...patch,records:undefined}
     update({ tasks: tasks.map(item => t === item ? { ...item, ...patch } : item) }, patch.input !== undefined || patch.expected !== undefined || patch.role !== undefined)
@@ -211,7 +213,7 @@ export function Agents({ project, models, review, host }: Props) {
           {pinned.map(t=><div key={t.id}>
             <strong>{t.role} · {modelLabel(t.model,host)}</strong>
             <p className="local-text memory-preview">{prompt(data,t)+resolve(t.records,t.model.name).suffix}</p>
-            {t.previous && !!waitingFor(data,t).length && <small>При запуске добавятся ответы выбранных шагов.</small>}
+            {replySources(data,t).some(dep=>dep.state!=='done') && <small>При запуске добавятся ответы отмеченных шагов.</small>}
           </div>)}
           <button className="primary" disabled={!canStart} onClick={()=>void start()}>Подтвердить и запустить очередь</button>
         </section>}
@@ -228,6 +230,9 @@ export function Agents({ project, models, review, host }: Props) {
     {tasks.map((t, i) => {
       const editable = !busy && t.state !== 'done'
       const sources = dependencies(data,t)
+      const replies = replySources(data,t)
+      const sourceIds = sources.map(s=>s.id)
+      const replyIds = replies.map(s=>s.id)
       const consumers = tasks.filter(s=>dependencies(data,s).includes(t))
       const saved = resolve(t.records,t.model.name)
       const waiting = waitingFor(data,t)
@@ -257,6 +262,7 @@ export function Agents({ project, models, review, host }: Props) {
               <p>№{a.number} · {states[a.state]} · {modelLabel(a.model,host)} · версия плана {a.revision} · {new Date(a.started).toLocaleString()}
                 {a.ended!==undefined && Number.isSafeInteger(a.ended) && a.ended>=a.started && ' · '+duration(a.ended-a.started)}
                 {a.tokens!==undefined && ' · токенов '+a.tokens}</p>
+              {a.replySteps && <small>{a.replySteps.length ? 'Для запроса выбраны ответы шагов '+a.replySteps.join(', ') : 'Без ответов других шагов'}</small>}
               <code>{a.operation}</code>
             </div>)}
           </div>
@@ -266,14 +272,13 @@ export function Agents({ project, models, review, host }: Props) {
             <input maxLength={80} value={t.role} onChange={e => change(t, {role: e.target.value})} />
           </label>
           <StepPicker model={target} models={models} host={data.limits?.localOnly?undefined:host} index={i+1} choose={model=>{
-            const switched = model.provider==='codex' || remote
-            change(t,switched ? {model,dependsOn:sources.map(s=>s.id),memory:false,previous:false} : {model})
+            change(t,{model,memory:false})
           }}/>
           {remote && blockedByBudget(data,target) && <small className="warning">{blockedByBudget(data,target)}</small>}
           {!!models.length && <div className="local-row">
             <small>{remote ? 'Локальная замена' : 'Профили Ollama'}</small>
             {Object.entries(profiles).map(([label,choice])=><button key={label} disabled={!choice || (!remote && same(choice,target))}
-              onClick={()=>choice && change(t,{model:choice,dependsOn:sources.map(s=>s.id),memory:false,previous:false})}>
+              onClick={()=>choice && change(t,{model:choice,memory:false})}>
               {label} · {choice?.name ?? 'нет модели'}
             </button>)}
           </div>}
@@ -290,7 +295,7 @@ export function Agents({ project, models, review, host }: Props) {
                 onChange={e => {
                   const ids = sources.filter(s => s.id !== dep.id).map(s => s.id)
                   if (e.target.checked) ids.push(dep.id)
-                  change(t, { dependsOn: ids, previous: !e.target.checked && !!ids.length && t.previous })
+                  change(t, replySelection(ids,replyIds))
                 }} />
               {j+1}. {dep.role}
             </label>)}
@@ -298,18 +303,29 @@ export function Agents({ project, models, review, host }: Props) {
           </fieldset>}
           <div className="local-row">
             <label><input type="checkbox" checked={t.memory} onChange={e => change(t, { memory: e.target.checked })} /> {tr('Project note')}</label>
-            {!!sources.length && <label><input type="checkbox" checked={t.previous} onChange={e =>
-              change(t, { dependsOn: sources.map(s => s.id), previous: e.target.checked })} />Передать ответы выбранных шагов</label>}
           </div>
+          {!!sources.length && <fieldset className="step-deps step-sharing">
+            <legend>Ответы в запросе · {replies.length} из {sources.length}</legend>
+            <label><input type="checkbox" checked={replies.length===sources.length}
+              ref={box=>{if(box)box.indeterminate=!!replies.length && replies.length<sources.length}}
+              onChange={e=>change(t,replySelection(sourceIds,e.target.checked ? sourceIds : []))}/>Передать ответы выбранных шагов</label>
+            {sources.length>1 && sources.map(dep=>{
+              const n=tasks.indexOf(dep)+1
+              return <label key={dep.id}><input type="checkbox" aria-label={`Передать шагу ${i+1} ответ шага ${n}`}
+                checked={replies.includes(dep)} onChange={e=>change(t,replySelection(sourceIds,
+                  e.target.checked ? [...replyIds,dep.id] : replyIds.filter(id=>id!==dep.id)))}/>{n}. {dep.role}</label>
+            })}
+            <small>Шаг дождётся всех зависимостей. В запрос попадут только отмеченные ответы.</small>
+          </fieldset>}
           <details><summary>Предпросмотр запроса</summary>
             <p className="local-text">{prompt(data, t)+saved.suffix}</p>
-            {t.previous && !!waiting.length && <small>При запуске добавятся ответы выбранных шагов.</small>}
+            {replies.some(dep=>dep.state!=='done') && <small>При запуске добавятся ответы отмеченных шагов.</small>}
           </details>
           {!!t.records?.length ? <div>
             {saved.stale ? <p role="alert" className="warning">Память изменилась или недоступна. Выберите записи заново.</p>
               : <p className="local-text memory-preview">{saved.suffix.trim()}</p>}
             <button className="plain" onClick={()=>change(t,{records:undefined})}>Снять выбор памяти</button>
-          </div> : <MemoryPicker key={JSON.stringify([target,t.role,t.input,t.expected,t.memory,t.previous,t.dependsOn])} model={t.model.name}
+          </div> : <MemoryPicker key={JSON.stringify([target,t.role,t.input,t.expected,t.memory,t.previous,t.dependsOn,t.shareFrom])} model={t.model.name}
             base={prompt(data, t)} recipient={(remote ? 'Codex' : 'Ollama')+' · '+t.role} local disabled={!valid(t) || !!error || note !== undefined}>
             {(text, memory) => <div className="local-row">
               <button onClick={()=>memory && change(t,{records:memory.records})}>Сохранить выбор для шага</button>

@@ -21,7 +21,7 @@ export function correct(tasks:Task[], t:Task, check:CheckResult):Task[] {
   if (note.length>12000) return tasks
   return reopen(tasks,t.id).map(item=>item.id!==t.id ? item : {
     ...item, state:'interrupted', error:'Проверьте текст исправления перед повтором.',
-    input:note, expected:bundle?'Исправленный JSON pultFiles':'Исправленный файл '+check.file, previous:false, memory:false,
+    input:note, expected:bundle?'Исправленный JSON pultFiles':'Исправленный файл '+check.file, previous:false, shareFrom:undefined, memory:false,
     corrections:(t.corrections ?? 0)+1,
   })
 }

@@ -21,6 +21,7 @@ function validModel(model: StepModel, project?: string) {
 
 type Attempt = {
   operation: string, number: number, revision: number, model: StepModel, tokens?: number,
+  replySteps?: number[],
   state: Exclude<keyof typeof states, 'queued'>, started: number, ended?: number,
 }
 
@@ -28,6 +29,7 @@ export type Task = {
   checks?:import('./StepChecks').CheckResult[], corrections?:number,
   id: string, role: string, input: string, expected: string, model: StepModel,
   dependsOn?: string[],
+  shareFrom?: string[],
   attempts?: Attempt[],
   records?: {id:string, version:string}[],
   state: keyof typeof states, memory: boolean, previous: boolean, answer: string, error: string,
@@ -68,6 +70,19 @@ export function dependencies(plan: Plan, item: Task) {
   const selected = item.dependsOn
   if (selected) return prior.filter(t => selected.includes(t.id))
   return item.previous ? prior.filter(t => t.state !== 'cancelled') : []
+}
+
+// Keep scheduling edges separate from the replies that enter the prompt.
+// For partial sharing, old clients see previous=false and send no replies.
+export function replySources(plan:Plan, item:Task) {
+  const deps=dependencies(plan,item)
+  return item.previous ? deps : deps.filter(t=>item.shareFrom?.includes(t.id))
+}
+
+export function replySelection(deps:string[], replies:string[]) {
+  const selected=deps.filter(id=>replies.includes(id))
+  const all=selected.length>0 && selected.length===deps.length
+  return {dependsOn:deps, previous:all, shareFrom:all || !selected.length ? undefined : selected}
 }
 
 // Completed answers form a dependency graph in plan order. Editing a
@@ -122,6 +137,8 @@ export function restore(body: string, scope?: string, active = false): Plan {
     if (!t.id) throw invalid
     if (deps !== undefined && (!Array.isArray(deps) || new Set(deps).size !== deps.length ||
       deps.some(id => !ids.has(id)))) throw 'Проверьте зависимости шага «' + t.role + '». Возможен цикл или ссылка на отсутствующий шаг.'
+    if (t.shareFrom !== undefined && (t.previous || !deps || !Array.isArray(t.shareFrom) ||
+      new Set(t.shareFrom).size!==t.shareFrom.length || t.shareFrom.some(id=>!deps.includes(id)))) throw invalid
     if (t.records !== undefined && (!project || !Array.isArray(t.records) || t.records.length > 12 ||
       t.records.some(r=>typeof r?.id !== 'string' || typeof r.version !== 'string') ||
       new Set(t.records.map(r=>r.id)).size !== t.records.length)) throw invalid
@@ -135,6 +152,8 @@ export function restore(body: string, scope?: string, active = false): Plan {
         !a || typeof a.operation !== 'string' || !Number.isSafeInteger(a.number) || a.number < 1 ||
         !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) || (a.ended !== undefined && !Number.isSafeInteger(a.ended)) ||
         !validModel(a.model,project) || !Object.hasOwn(states, a.state) ||
+        (a.replySteps!==undefined && (!Array.isArray(a.replySteps) || new Set(a.replySteps).size!==a.replySteps.length ||
+          a.replySteps.some(n=>!Number.isSafeInteger(n) || n<1 || n>12))) ||
         (a.tokens !== undefined && (!Number.isSafeInteger(a.tokens) || a.tokens<0)))) throw invalid
       if (!active) t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
     }
@@ -146,10 +165,8 @@ export function restore(body: string, scope?: string, active = false): Plan {
 export function prompt(plan: Plan, item: Task) {
   const parts = ['Роль — ' + item.role, item.input, 'Ожидаемый результат\n' + item.expected]
   if (item.memory && plan.memory.trim()) parts.push('Заметка проекта\n' + plan.memory)
-  if (item.previous) {
-    for (const prior of dependencies(plan, item)) {
-      if (prior.state === 'done') parts.push(prior.role + ' (справочный материал)\n' + prior.answer)
-    }
+  for (const prior of replySources(plan, item)) {
+    if (prior.state === 'done') parts.push(prior.role + ' (справочный материал)\n' + prior.answer)
   }
   return parts.join('\n\n')
 }
@@ -226,6 +243,7 @@ export class Queue {
     const history = current.attempts ?? []
     const operation = (model.provider === 'codex' ? '' : 'local:') + crypto.randomUUID()
     const attempt: Attempt = { operation, model, state:'running',
+      replySteps:replySources(this.plan,current).filter(t=>t.state==='done').map(t=>this.plan.tasks.indexOf(t)+1),
       number:(history.at(-1)?.number ?? 0)+1, revision:this.plan.revision ?? 0, started:Date.now() }
     const recent = history.slice(-19)
     const controller = new AbortController()

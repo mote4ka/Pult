@@ -14,6 +14,8 @@
 .plan-controls select { width: auto; margin: 0; }
 .step-deps { border: 1px solid var(--edge); border-radius: 10px; padding: 10px 14px; }
 .step-deps legend { padding-inline: 6px; color: var(--quiet); font-size: 13px; }
+.step-sharing > :is(label:first-of-type,small) { flex-basis: 100%; }
+.step-sharing label { overflow-wrap: anywhere; }
 .step-deps label { font-size: 14px; max-width: 100%; }
 .local code { color: var(--mint); }
 .local input[type=checkbox] { width: auto; margin: 0 7px 0 0; display: inline-block; accent-color: var(--mint); }
