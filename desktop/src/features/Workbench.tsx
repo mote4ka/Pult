@@ -5,6 +5,7 @@ import { tr } from '../i18n'
 import { describe, workingFolders, type Project } from '../ipc/workspace'
 import { useAgents } from '../state/agents'
 import { useStreams } from '../state/streams'
+import { FileEditor, ProjectSearch, type Undo } from './FileEditor'
 import './workbench.css'
 
 type GitView = { branch:string, head:string, stamp:string, files:string[], history:string, origin:boolean }
@@ -44,8 +45,10 @@ function Tree({ project, slot, path, selected, pick }: {
   </div>
 }
 
-export function CodeView({ text, diff }: { text:string, diff:boolean }) {
-  const [page, setPage] = useState(0)
+export function CodeView({ text, diff, line:target=0 }: { text:string, diff:boolean, line?:number }) {
+  const [page, setPage] = useState(Math.floor(Math.max(target-1,0)/500))
+  const hit=useRef<HTMLSpanElement>(null)
+  useEffect(()=>{hit.current?.scrollIntoView?.({block:'center'})},[target,page])
   const lines = text.split('\n')
   const count = Math.ceil(lines.length/500)
   return <>
@@ -55,7 +58,7 @@ export function CodeView({ text, diff }: { text:string, diff:boolean }) {
       <button disabled={page+1>=count} onClick={() => setPage(page+1)}>→</button>
     </div>}
     <pre className="work-code">{lines.slice(page*500,(page+1)*500).map((line,i) =>
-      <span className={!diff ? '' : line.startsWith('+') ? 'ins' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : ''} key={i}>
+      <span ref={page*500+i+1===target ? hit : undefined} className={!diff ? (page*500+i+1===target ? 'work-hit':'') : line.startsWith('+') ? 'ins' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : ''} key={i}>
         <i aria-hidden>{page*500+i+1}</i>{line}{'\n'}
       </span>)}</pre>
   </>
@@ -78,7 +81,21 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
   const workers = useAgents(s => !!s.tasks.length)
   const active = useStreams(s => Object.values(s.jobs).some(Boolean)) || workers
   const id = project.id
+  const scope={project:id,slot,folder:folders[slot-1]??'',policy:project.policy}
+  const [editing,setEditing]=useState(false)
+  const [line,focus]=useState(0)
+  const undo=useRef(new Map<string,Undo>())
+  const fileKey=JSON.stringify([scope,path])
+  const held=busy || editing
+  function choose(file:string,target=0){
+    if(held)return
+    if(file!==path) show(undefined)
+    pick(file)
+    focus(target)
+  }
   function reset(next:Mode) {
+    focus(0)
+    show(undefined)
     pick('')
     change(next)
     loaded(undefined)
@@ -125,17 +142,17 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
     } catch (e) { fail(describe(e)) }
     finally { lock(false) }
   }
-  return <dialog ref={ref} className="workbench" aria-label={tr('Workspace')} onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+  return <dialog ref={ref} className="workbench" aria-label={tr('Workspace')} onCancel={e => { e.preventDefault(); if (!held) close() }}>
     <header>
       <strong className="truncate">{project.name}</strong>
-      {(['files','changes','history'] as const).map(tab => <button key={tab} disabled={busy}
+      {(['files','changes','history'] as const).map(tab => <button key={tab} disabled={held}
         className="plain" aria-pressed={mode===tab} onClick={() => { if(mode!==tab) reset(tab) }}>
         {tab==='files' ? tr('Files') : tab==='changes' ? tr('Changes') : tr('Commit history')}</button>)}
-      <button className="icon ml-auto" aria-label={tr('Refresh list')} disabled={busy} onClick={() => reset(mode)}><RefreshCw /></button>
-      <button className="icon" aria-label={tr('Close')} disabled={busy} onClick={close}><X /></button>
+      <button className="icon ml-auto" aria-label={tr('Refresh list')} disabled={held} onClick={() => reset(mode)}><RefreshCw /></button>
+      <button className="icon" aria-label={tr('Close')} disabled={held} onClick={close}><X /></button>
     </header>
     {folders.length > 1 && <div className="work-branch">
-      <Folder /><select aria-label={tr("Working folder")} value={slot} disabled={busy}
+      <Folder /><select aria-label={tr("Working folder")} value={slot} disabled={held}
         className="min-w-0 mt-0" onChange={e => { setSlot(Number(e.target.value)); edit(''); reset(mode) }}>
         {folders.map((folder, i) => <option key={folder} value={i + 1}>{i + 1} · {folder}</option>)}
       </select>
@@ -148,23 +165,37 @@ export function Workbench({ project, close }: {project:Project,close:()=>void}) 
     {mode==='history' ? <div className="work-history">{git?.history.trim().split('\n').map(l =>
       <p key={l}><GitCommitHorizontal /><code>{l.slice(0,9)}</code>{l.slice(41)}</p>)}</div> :
       <div className="work-columns">
-        <nav>
-          {mode==='files' ? <Tree project={id} slot={slot} path="" selected={path} pick={pick} key={rev} /> :
+        <nav inert={held}>
+          {mode==='files' ? <>
+            <ProjectSearch scope={scope} pick={choose} disabled={held} key={JSON.stringify([scope,rev])}/>
+            <Tree project={id} slot={slot} path="" selected={path} pick={file=>choose(file)} key={rev} />
+          </> :
             git?.files.map(file => <div key={file} className="work-item">
-              <input aria-label={tr('Include {0}', file)} type="checkbox" disabled={busy} checked={chosen.includes(file)}
+              <input aria-label={tr('Include {0}', file)} type="checkbox" disabled={held} checked={chosen.includes(file)}
                 onChange={e => select(e.target.checked ? [...chosen,file] : chosen.filter(p => p!==file))} />
               <button className="plain" aria-current={file===path} title={file} onClick={() => pick(file)}>{file}</button>
             </div>)}
         </nav>
         <section>
           {path && <small title={path} className="truncate">{path}</small>}
-          {text !== undefined ? text || mode==='files' ? <CodeView key={path} text={text} diff={mode==='changes'} /> : <p>{tr('No text differences')}</p> :
+          {text !== undefined ? mode==='files' ?
+            <FileEditor key={fileKey} scope={scope} path={path} text={text} busy={busy || active} lock={lock}
+              editing={editing} setEditing={setEditing} undo={undo.current.get(fileKey)}
+              view={(value,diff)=><CodeView key={String(diff)+line} text={value} diff={diff} line={diff ? 0 : line}/>}
+              saved={next=>{
+                undo.current.delete(fileKey)
+                if(undo.current.size>=12)undo.current.delete(undo.current.keys().next().value!)
+                undo.current.set(fileKey,{before:text,after:next})
+                show(next)
+                focus(0)
+                reload(n=>n+1)
+              }}/> : text ? <CodeView key={path} text={text} diff /> : <p>{tr('No text differences')}</p> :
             !error && <div className="empty">{path || (mode==='changes' && !git) ? '…' : mode==='files' ? tr('Select a file') : tr('No changes')}</div>}
         </section>
       </div>}
     {mode==='changes' && git && <footer>
       {active ? <small>{tr('Wait for active operations to finish.')}</small> : <small>{tr('Review each selected file. Git will include all its local changes.')}</small>}
-      <input value={message} maxLength={500} disabled={busy} placeholder={tr('Commit message')} aria-label={tr('Commit message')} onChange={e => edit(e.target.value)} />
+      <input value={message} maxLength={500} disabled={held} placeholder={tr('Commit message')} aria-label={tr('Commit message')} onChange={e => edit(e.target.value)} />
       <button className="primary" disabled={busy || active || !chosen.length || !message.trim()} onClick={() => void apply(false)}>
         <Check />{tr('Commit')} ({chosen.length})</button>
     </footer>}

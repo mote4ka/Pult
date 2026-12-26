@@ -7,6 +7,7 @@ mod companion;
 mod context;
 mod context_log;
 mod domain;
+mod editor;
 mod external;
 mod files;
 mod language;
@@ -217,6 +218,9 @@ pub fn run() {
         ollama::ollama_chat,
         proxy::test_proxy,
         proxy::proxy_login,
+        editor::search_project,
+        editor::edit_project_file,
+        editor::check_project_file,
         workbench::browse_project,
         workbench::git_overview,
         workbench::git_patch,

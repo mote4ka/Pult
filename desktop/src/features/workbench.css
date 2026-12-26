@@ -42,3 +42,15 @@ dialog.workbench[open] { display: flex; flex-direction: column; }
   .topline { gap:2px; padding-inline:6px; overflow-x:auto; }
   .topline .icon { width:27px; padding:5px; }
 }
+.work-actions, .work-search form { display:flex; gap:6px; align-items:center; }
+.work-actions { padding:0 12px 8px; flex-wrap:wrap; }
+.work-actions button, .work-search button, .work-check button { font-size:13px; padding:6px 10px; }
+.work-search { padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid var(--edge); }
+.work-search input { margin:0; min-width:0; }
+.work-search small, .work-check small { display:block; font-size:12px; color:var(--dim); overflow-wrap:anywhere; margin:4px 0; }
+.work-columns textarea.work-edit { flex:1; min-height:80px; resize:none; margin:0; tab-size:4; font:13px/1.65 ui-monospace,Consolas,monospace; white-space:pre; }
+.work-check { padding:4px 16px 10px; font-size:13px; overflow:auto; max-height:40%; }
+.work-check textarea { min-height:54px; margin-bottom:6px; }
+.work-check pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-columns nav[inert] { opacity:.58; }
+.work-code .work-hit { background:var(--chosen); }

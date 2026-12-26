@@ -318,7 +318,7 @@ fn proposal(dir: &Path, r: &Record) -> Result<String> {
     Ok(text)
 }
 
-fn diff(path: &str, old: &str, new: &str) -> Result<String> {
+pub(crate) fn diff(path: &str, old: &str, new: &str) -> Result<String> {
     let path = Some(Path::new(path));
     let mut patch = git2::Patch::from_buffers(old.as_bytes(), path, new.as_bytes(), path, None)
         .map_err(|_| INVALID)?;

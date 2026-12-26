@@ -36,3 +36,37 @@ it('opens project files, marks diff lines and submits only the selected paths', 
   fireEvent.click(screen.getByText('История коммитов'))
   await screen.findByText('recorded')
 })
+
+it('searches one root, checks a draft and saves or undoes only a reviewed file',async()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  const scope={project:'p',slot:1,policy:7,folder:'root'}
+  const edit={path:'src/a.py',before:'x=1\r\n',after:'x=2\r\n'}
+  vi.mocked(invoke).mockImplementation((async(name:string,args:any)=>{
+    if(name==='browse_project')return args.listing?'[]':edit.before
+    if(name==='search_project')return {scanned:2,hits:[{path:edit.path,line:1,sample:'x=1'}]}
+    if(name==='check_project_file')return {passed:true,detail:'ok'}
+    if(name==='edit_project_file')return args.save?'ok':args.edit.before===edit.before?'-x=1\n+x=2':'-x=2\n+x=1'
+  }) as typeof invoke)
+  render(<Workbench project={{id:'p',name:'Pult',roots:['root'],policy:7} as Project} close={vi.fn()}/>)
+  fireEvent.change(screen.getByLabelText('Поиск по папке'),{target:{value:'x=1'}})
+  fireEvent.click(screen.getByText('Найти'))
+  fireEvent.click(await screen.findByText(/src\/a.py · 1/))
+  expect(invoke).toHaveBeenCalledWith('search_project',{scope,query:'x=1'})
+  fireEvent.click(await screen.findByText('Изменить файл'))
+  fireEvent.change(screen.getByLabelText('Текст файла'),{target:{value:'x=2\n'}})
+  fireEvent.click(screen.getByText('Проверить синтаксис'))
+  await screen.findByText(/Проверка пройдена/)
+  expect(invoke).toHaveBeenCalledWith('check_project_file',{scope,edit,tests:''})
+  fireEvent.click(screen.getByText('Сравнить'))
+  await screen.findByText('+x=2')
+  expect(invoke).toHaveBeenLastCalledWith('edit_project_file',{scope,edit,save:false})
+  fireEvent.click(screen.getByText('Сохранить файл'))
+  await screen.findByText('Файл сохранён.')
+  expect(invoke).toHaveBeenCalledWith('edit_project_file',{scope,edit,save:true})
+  fireEvent.click(screen.getByText('Откатить файл'))
+  fireEvent.click(screen.getByText('Сравнить'))
+  fireEvent.click(await screen.findByText('Подтвердить откат'))
+  await screen.findByText('Файл восстановлен.')
+  expect(invoke).toHaveBeenCalledWith('edit_project_file',{scope,edit:{...edit,before:edit.after,after:edit.before},save:true})
+})
