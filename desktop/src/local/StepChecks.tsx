@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { describe } from '../ipc/workspace'
 import { reopen, type Task } from './queue'
 
@@ -28,6 +28,11 @@ export function StepChecks({task, file, project, disabled, save, fix, onBusy}:{
   task:Task, file:{id:string,stamp:string,path:string}, project:string, disabled:boolean,
   save:(result:CheckResult)=>void, fix:(result:CheckResult)=>void, onBusy:(value:boolean)=>void,
 }) {
+  const mounted=useRef(false)
+  useEffect(()=>{
+    mounted.current=true
+    return ()=>{mounted.current=false}
+  },[])
   const last=task.checks?.at(-1)
   const [tests,edit]=useState(last?.file===file.path ? last.tests : '')
   const [error,fail]=useState('')
@@ -43,7 +48,7 @@ export function StepChecks({task, file, project, disabled, save, fix, onBusy}:{
     onBusy(true)
     try{
       const answer=await invoke<{passed:boolean,detail:string}|null>('check_plan_file',{project,id:file.id,stamp:file.stamp,tests})
-      if (answer) save({...answer,tests,file:file.path,attempt})
+      if (answer && mounted.current) save({...answer,tests,file:file.path,attempt})
     }catch(e){ fail(describe(e)) }
     finally{run(false);onBusy(false)}
   }

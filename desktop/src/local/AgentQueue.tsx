@@ -1,3 +1,5 @@
+import { PlanBudget } from './PlanBudget'
+import { blockedByBudget,localProfiles,usage } from './budget'
 import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
 import { StepFiles } from './StepFiles'
@@ -62,7 +64,10 @@ export function Agents({ project, models, review, host }: Props) {
   const done = tasks.filter(t => t.state === 'done')
   const running = tasks.filter(t => t.state === 'running').length
   const ready = queue.filter(t => !waitingFor(data,t).length)
+  const localBlock=blockedByBudget(data,manual)
+  const profiles=localProfiles(models)
   const valid = (t: Task) => {
+    if(blockedByBudget(data,t.model)) return false
     const memory = resolve(t.records, t.model.name)
     const target = t.model
     const available = target.provider==='codex' ? destination(host,target) : models.some(m=>same(m,target))
@@ -76,7 +81,7 @@ export function Agents({ project, models, review, host }: Props) {
     confirmClear(false)
     remove('')
     confirm(undefined)
-    const next = editPlan(data,patch)
+    const next = editPlan({...data,spent:usage(data)},patch)
     if (typing) return stage(next)
     void save(next).catch(() => {})
   }
@@ -172,6 +177,8 @@ export function Agents({ project, models, review, host }: Props) {
         <PlanDraft models={models} goal={goal} disabled={busy || !!error || note !== undefined}
           lock={lock} checkpoint={()=>save(data)} accept={tasks=>update({tasks,parallelism:2})} />
       </> : <>
+        <PlanBudget plan={data} disabled={busy} set={limits=>update({limits,spent:usage(data)})}/>
+        {localBlock && <p role="alert" className="warning">{localBlock}</p>}
         <div className="local-row plan-controls">
           <label>Одновременно
             <select disabled={busy} value={parallelism} onChange={e => update({ parallelism: Number(e.target.value) })}>
@@ -193,7 +200,7 @@ export function Agents({ project, models, review, host }: Props) {
             : !!queue.length && <button className="primary" disabled={!canStart}
               onClick={() => void start()}><Play />{pinned.length ? 'Проверить память и запустить' : 'Запустить очередь ('+queue.length+')'}</button>}
           {!busy && (clear ? <>
-            <button onClick={() => update({ goal: '', tasks: [] })}>Удалить план и ответы</button>
+            <button onClick={() => update({ goal: '', tasks: [], spent: undefined })}>Удалить план и ответы</button>
             <button className="plain" onClick={() => confirmClear(false)}>Отмена</button>
           </> : <button className="plain" onClick={() => confirmClear(true)}>Новый план</button>)}
         </div>
@@ -256,10 +263,18 @@ export function Agents({ project, models, review, host }: Props) {
           <label>Роль шага {i + 1}
             <input maxLength={80} value={t.role} onChange={e => change(t, {role: e.target.value})} />
           </label>
-          <StepPicker model={target} models={models} host={host} index={i+1} choose={model=>{
+          <StepPicker model={target} models={models} host={data.limits?.localOnly?undefined:host} index={i+1} choose={model=>{
             const switched = model.provider==='codex' || remote
             change(t,switched ? {model,dependsOn:sources.map(s=>s.id),memory:false,previous:false} : {model})
           }}/>
+          {remote && blockedByBudget(data,target) && <small className="warning">{blockedByBudget(data,target)}</small>}
+          {!!models.length && <div className="local-row">
+            <small>{remote ? 'Локальная замена' : 'Профили Ollama'}</small>
+            {Object.entries(profiles).map(([label,choice])=><button key={label} disabled={!choice || (!remote && same(choice,target))}
+              onClick={()=>choice && change(t,{model:choice,dependsOn:sources.map(s=>s.id),memory:false,previous:false})}>
+              {label} · {choice?.name ?? 'нет модели'}
+            </button>)}
+          </div>}
           <label>Входные данные
             <textarea maxLength={12000} value={t.input} onChange={e => change(t, { input: e.target.value })} />
           </label>
@@ -340,6 +355,6 @@ export function Agents({ project, models, review, host }: Props) {
     {!!tasks.length && !busy && <button disabled={tasks.length >= 12} onClick={() => {
       update({ tasks: [...tasks, task('Исполнитель', '', '', manual)] })
     }}><Plus />Добавить шаг</button>}
-    {!!done.length && !busy && review(forReview(data))}
+    {!!done.length && !busy && !data.limits?.localOnly && !data.limits?.tokens && !data.limits?.seconds && review(forReview(data))}
   </>
 }

@@ -1,3 +1,4 @@
+import { blockedByBudget, usage, validateLimits, type Limits, type Usage } from './budget'
 import { route, same, type LocalModel } from './routing'
 
 export const states = {
@@ -32,6 +33,7 @@ export type Task = {
   state: keyof typeof states, memory: boolean, previous: boolean, answer: string, error: string,
 }
 export type Plan = {
+  limits?:Limits, spent?:Usage,
   project?: string, revision?: number, parallelism?: number, goal: string, memory: string, tasks: Task[],
 }
 
@@ -96,14 +98,15 @@ export function prepareParallel(goal: string, models: LocalModel[]): Task[] {
 }
 
 export function restore(body: string, scope?: string, active = false): Plan {
-  const { goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
+  const { limits, spent, goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
+  validateLimits(limits,spent)
   const invalid = 'Не удалось прочитать очередь проекта.'
   if ((project !== undefined && (typeof project !== 'string' || (scope !== undefined && project !== scope)))
     || !Number.isSafeInteger(revision) || revision < 0) throw invalid
   if (typeof goal !== 'string' || typeof memory !== 'string' || !Array.isArray(tasks) || tasks.length > 12) throw invalid
   const ids = new Set<string>()
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4) throw invalid
-  return { goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
+  return { ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
       || typeof t.previous !== 'boolean' || !validModel(t.model,project) ||
       [t.id, t.input, t.role, t.expected, t.answer, t.error].some(s => typeof s !== 'string')) throw invalid
@@ -121,7 +124,7 @@ export function restore(body: string, scope?: string, active = false): Plan {
     if (t.attempts !== undefined) {
       if (!Array.isArray(t.attempts) || t.attempts.length > 20 || t.attempts.some(a =>
         !a || typeof a.operation !== 'string' || !Number.isSafeInteger(a.number) || a.number < 1 ||
-        !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) ||
+        !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) || (a.ended !== undefined && !Number.isSafeInteger(a.ended)) ||
         !validModel(a.model,project) || !Object.hasOwn(states, a.state) ||
         (a.tokens !== undefined && (!Number.isSafeInteger(a.tokens) || a.tokens<0)))) throw invalid
       if (!active) t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
@@ -152,6 +155,8 @@ export type CodexRun = (target: CodexModel, text: string, signal: AbortSignal, t
 type Save = (plan: Plan) => Promise<void>
 
 export class Queue {
+  private clock = Date.now()
+  private timedOut = false
   private active = new Map<string, AbortController>()
   private stopped = false
   private started = false
@@ -163,7 +168,20 @@ export class Queue {
   // Apply changes in memory synchronously so two workers never claim the same
   // task. Serialize snapshots and fail closed on the first rejected write.
   private commit(id: string, patch: Partial<Task>) {
-    const snapshot = { ...this.plan, tasks: this.plan.tasks.map(t => t.id === id ? { ...t, ...patch } : t) }
+    const previous=usage(this.plan)
+    const now=Date.now()
+    const spent={...previous,elapsed:previous.elapsed+Math.max(0,now-this.clock)}
+    this.clock=now
+    const attempt=patch.attempts?.at(-1)
+    if(attempt?.model.provider==='codex'){
+      // An interrupted process must leave a durable unknown charge.
+      if(attempt.state==='running') spent.unknown+=1
+      else if(attempt.tokens!==undefined){
+        spent.unknown=Math.max(0,spent.unknown-1)
+        spent.tokens+=attempt.tokens
+      }
+    }
+    const snapshot = { ...this.plan, spent, tasks: this.plan.tasks.map(t => t.id === id ? { ...t, ...patch } : t) }
     this.plan = snapshot
     this.writes = this.writes.then(() => this.save(snapshot)).catch(error => {
       this.stop()
@@ -209,6 +227,11 @@ export class Queue {
       let tokens: number | undefined
       try {
         controller.signal.throwIfAborted()
+        if(this.plan.limits?.seconds && usage(this.plan).elapsed+Math.max(0,Date.now()-this.clock)>=this.plan.limits.seconds*1000){
+          this.timedOut=true
+          this.stop()
+          controller.signal.throwIfAborted()
+        }
         const input = prompt(this.plan, current)
         if (!current.role.trim() || !current.input.trim() || !current.expected.trim()) throw 'Заполните роль, задачу и ожидаемый результат.'
         if (input.length > 32000) throw 'Сократите запрос или исключите предыдущие ответы.'
@@ -227,7 +250,7 @@ export class Queue {
       } catch (e) {
         const cancelled = controller.signal.aborted
         if (!cancelled) this.stopped = true
-        result = { state: cancelled ? 'cancelled' : 'failed', error: cancelled ? '' :
+        result = { state: this.timedOut ? 'interrupted' : cancelled ? 'cancelled' : 'failed', error: this.timedOut ? 'Достигнут лимит времени. Проверьте результат перед повтором.' : cancelled ? '' :
           typeof e === 'string' ? e : model.provider === 'codex' ? 'Проверьте подключение Codex.' : 'Ошибка выполнения. Проверьте Ollama.' }
       }
       await this.commit(id, { ...result, attempts:[...recent,{ ...attempt,tokens,state:result.state,ended:Date.now() }] })
@@ -242,6 +265,17 @@ export class Queue {
     this.single = only !== undefined
     const limit = this.plan.parallelism ?? 1
     if (!Number.isInteger(limit) || limit < 1 || limit > 4) throw Error('Недопустимый лимит очереди.')
+    validateLimits(this.plan.limits,this.plan.spent)
+    this.clock=Date.now()
+    const seconds=this.plan.limits?.seconds
+    const left=seconds ? seconds*1000-usage(this.plan).elapsed : undefined
+    if(left!==undefined && left<=0) return
+    const timer=left!==undefined ? setTimeout(()=>{this.timedOut=true;this.stop()},left) : undefined
+    try { await this.schedule(limit,only,cloud) }
+    finally {clearTimeout(timer)}
+  }
+
+  private async schedule(limit:number, only?:string, cloud?:CodexRun) {
     const jobs = new Set<Promise<void>>()
     for (;;) {
       while (!this.stopped && jobs.size < limit) {
@@ -249,7 +283,7 @@ export class Queue {
         // dependencies. No persisted flag grants permission to use a quota.
         const current = this.plan.tasks.find(t => t.state === 'queued' && (!only || t.id === only)
           && (t.model.provider !== 'codex' || (cloud && only === t.id))
-          && !waitingFor(this.plan, t).length)
+          && !blockedByBudget(this.plan,t.model) && !waitingFor(this.plan, t).length)
         if (!current) break
         const job = this.execute(current,cloud).catch(() => this.stop()).finally(() => jobs.delete(job))
         jobs.add(job)

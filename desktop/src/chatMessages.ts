@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Set time and Codex token thresholds for a plan or choose Ollama only.": ["Ограничьте время и расход токенов Codex в плане или выберите только Ollama.", "可设置计划的运行时间和 Codex 令牌阈值，也可仅使用 Ollama。"],
   "Check a proposed Python file offline in Docker and review failed attempts.": ["Проверяйте файл Python в Docker без сети и возвращайте ошибки исполнителю после просмотра.", "在无网络的 Docker 中检查 Python 文件并查看失败的尝试。"],
   "Review step answers as separate Git copies and apply one file at a time.": ["Сравнивайте ответы шагов в отдельных копиях Git и применяйте правки по одному файлу.", "在独立的 Git 副本中比较步骤结果，并逐个应用文件更改。"],
   "Watch a plan in another window, pause after active steps and copy selected results as Markdown.": ["Следите за планом из другого окна, ставьте очередь на паузу и копируйте выбранные ответы в Markdown.", "在另一个窗口查看计划，在当前步骤完成后暂停队列，并以 Markdown 格式复制所选结果。"],
