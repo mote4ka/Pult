@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Transfer an encrypted plan and keep both versions locally when they conflict.": ["Перенесите зашифрованный план и сохраните обе версии при конфликте.", "可传输加密计划，并在发生冲突时在本地保留两个版本。"],
   "Search a linked folder, review edits, test Python drafts and undo individual file changes.": ["В рабочей папке можно найти текст, сравнить правки, проверить Python и откатить отдельный файл.", "可搜索关联目录、对比修改、测试 Python 草稿并撤消单个文件的更改。"],
   "Set time and Codex token thresholds for a plan or choose Ollama only.": ["Ограничьте время и расход токенов Codex в плане или выберите только Ollama.", "可设置计划的运行时间和 Codex 令牌阈值，也可仅使用 Ollama。"],
   "Check a proposed Python file offline in Docker and review failed attempts.": ["Проверяйте файл Python в Docker без сети и возвращайте ошибки исполнителю после просмотра.", "在无网络的 Docker 中检查 Python 文件并查看失败的尝试。"],

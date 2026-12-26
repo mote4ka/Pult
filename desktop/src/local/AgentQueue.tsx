@@ -1,3 +1,4 @@
+import { PlanTransfer } from './PlanTransfer'
 import { PlanBudget } from './PlanBudget'
 import { blockedByBudget,localProfiles,usage } from './budget'
 import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
@@ -142,6 +143,7 @@ export function Agents({ project, models, review, host }: Props) {
         if(next.some((t,i)=>t.state!==tasks[i]?.state)) update({tasks:next})
         else void save({...data,tasks:next}).catch(()=>{})
       }} disabled={!!error || note!==undefined}/>}
+    {!busy && !error && note===undefined && <PlanTransfer key={JSON.stringify([project,data.revision])} plan={data} update={update}/>}
     <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>

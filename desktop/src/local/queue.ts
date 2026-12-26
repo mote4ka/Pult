@@ -32,7 +32,9 @@ export type Task = {
   records?: {id:string, version:string}[],
   state: keyof typeof states, memory: boolean, previous: boolean, answer: string, error: string,
 }
+export type Variant = {goal:string,tasks:Task[],parallelism?:number}
 export type Plan = {
+  alternate?:Variant,
   limits?:Limits, spent?:Usage,
   project?: string, revision?: number, parallelism?: number, goal: string, memory: string, tasks: Task[],
 }
@@ -98,7 +100,7 @@ export function prepareParallel(goal: string, models: LocalModel[]): Task[] {
 }
 
 export function restore(body: string, scope?: string, active = false): Plan {
-  const { limits, spent, goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
+  const { alternate, limits, spent, goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
   validateLimits(limits,spent)
   const invalid = 'Не удалось прочитать очередь проекта.'
   if ((project !== undefined && (typeof project !== 'string' || (scope !== undefined && project !== scope)))
@@ -106,7 +108,13 @@ export function restore(body: string, scope?: string, active = false): Plan {
   if (typeof goal !== 'string' || typeof memory !== 'string' || !Array.isArray(tasks) || tasks.length > 12) throw invalid
   const ids = new Set<string>()
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4) throw invalid
-  return { ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
+  let backup:Variant|undefined
+  if(alternate!==undefined){
+    if(!alternate || !Array.isArray(alternate.tasks) || typeof alternate.goal!=='string') throw invalid
+    const saved=restore(JSON.stringify({tasks:alternate.tasks,goal:alternate.goal,parallelism:alternate.parallelism}),project)
+    backup={goal:saved.goal,tasks:saved.tasks,parallelism:saved.parallelism}
+  }
+  return { ...(backup ? {alternate:backup}:{}), ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
       || typeof t.previous !== 'boolean' || !validModel(t.model,project) ||
       [t.id, t.input, t.role, t.expected, t.answer, t.error].some(s => typeof s !== 'string')) throw invalid
