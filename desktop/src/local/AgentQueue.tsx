@@ -1,5 +1,6 @@
 import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
+import { StepFiles } from './StepFiles'
 import { PlanProgress } from './PlanProgress'
 import { CodexPreview, StepPicker, destination, modelLabel, sendStep, type PlanHost } from './CodexStep'
 import { statusText, tr } from '../i18n'
@@ -8,7 +9,7 @@ import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
 import { duration } from '../features/Activity'
 import { generate, useDocument } from './client'
-import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, restore, states, task, waitingFor, type Plan, type Task } from './queue'
+import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, reopen, restore, states, task, waitingFor, type Plan, type Task } from './queue'
 import { same, type LocalModel } from './routing'
 
 type Props = { project: string, models: LocalModel[], review: (text: string) => ReactNode, host?:PlanHost }
@@ -20,6 +21,7 @@ export function Agents({ project, models, review, host }: Props) {
   const { data, save, stage, error, watching, runPlan, refresh } = useDocument(project, 'agents', decode)
   const resolve = useStepMemory()
   const [busy, lock] = useState(false)
+  const [revising, revise] = useState('')
   const [pausing, pause] = useState(false)
   const [clear, confirmClear] = useState(false)
   const [removing, remove] = useState('')
@@ -130,6 +132,8 @@ export function Agents({ project, models, review, host }: Props) {
       <button disabled={busy} onClick={()=>{write(undefined);confirm(undefined);confirmClear(false);remove('');refresh()}}>Загрузить сохранённую очередь</button>
     </div>}
     {!!tasks.length && <section className="local-card"><PlanProgress plan={data}/></section>}
+    {host?.project.files && !busy && <StepFiles key={JSON.stringify([project,host.project.files,host.project.policy,data.revision])}
+      project={project} folder={host.project.files} tasks={tasks} disabled={!!error || note!==undefined}/>}
     <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
@@ -300,6 +304,7 @@ export function Agents({ project, models, review, host }: Props) {
         </>}
         {t.error && <p className="warning">{statusText(t.error)}</p>}
         {t.state === 'running' && <div className="local-text">{delta[t.id] || (remote ? 'Ждём ответ Codex…' : 'Ждём ответ Ollama…')}</div>}
+        {t.state==='stale' && <details><summary>Предыдущий ответ · не передаётся</summary><Answer text={t.answer}/></details>}
         {t.state === 'done' && <>
           <Answer text={t.answer} />
           <div className="local-row">
@@ -307,6 +312,11 @@ export function Agents({ project, models, review, host }: Props) {
               write([memory, t.answer].filter(Boolean).join('\n\n'))
               document.getElementById('agent-memory')?.scrollIntoView?.({ block: 'start' })
             }}>Добавить в память</button>
+            {revising===t.id ? <>
+              <small>Этот ответ и результаты зависимых шагов станут устаревшими. Для повтора потребуется ваше решение.</small>
+              <button disabled={busy} onClick={()=>{update({tasks:reopen(tasks,t.id)}); revise('')}}>Открыть для правки</button>
+              <button className="plain" onClick={()=>revise('')}>Отмена</button>
+            </> : <button disabled={busy} onClick={()=>revise(t.id)}>Изменить задание</button>}
             <button disabled={busy || tasks.length >= 12} onClick={() => update({ tasks: [...tasks,
               task(t.role,t.input,t.expected,t.model)] })}>Повторить как новый шаг</button>
           </div>

@@ -22,6 +22,7 @@ mod reader;
 mod recovery;
 mod repository;
 mod schedules;
+mod step_files;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -207,6 +208,7 @@ pub fn run() {
         codex_web::resize_web_chat,
         local_data::local_document,
         plan_runs::begin_plan,
+        step_files::plan_files,
         plan_runs::end_plan,
         memory::project_memory,
         ollama::ollama_models,

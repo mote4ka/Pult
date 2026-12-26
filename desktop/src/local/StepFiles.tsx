@@ -1,0 +1,97 @@
+import { useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { FileDiff, GitBranch, RefreshCw } from 'lucide-react'
+import { describe } from '../ipc/workspace'
+import { CodeView } from '../features/Workbench'
+import type { Task } from './queue'
+
+type Review = {
+  id:string, step:string, path:string, branch:string, base:string, directory:string,
+  diff:string, conflict:string|null, stamp:string,
+}
+type Decision = {action:'apply'|'discard', id:string, stamp:string}
+type Request = Decision | {action:'list'} | {action:'prepare', step:string, path:string, answer:string}
+
+export function StepFiles({project, folder, tasks, disabled}:{
+  project:string, folder:string, tasks:Task[], disabled:boolean,
+}) {
+  const [files, show] = useState<Review[]>()
+  const [selection, select] = useState('')
+  const [path, name] = useState('')
+  const [pending, confirm] = useState<Decision>()
+  const [busy, lock] = useState(false)
+  const [error, fail] = useState('')
+  const [status, report] = useState('')
+  const active = useRef(false)
+  const available = tasks.filter(t=>t.state==='done' && !files?.some(f=>f.step===t.id))
+  const selected = available.find(t=>t.id===selection) ?? available[0]
+  const blocked = busy || disabled
+
+  async function send(request:Request) {
+    if (active.current || disabled) return
+    active.current=true
+    lock(true)
+    confirm(undefined)
+    fail('')
+    report('')
+    try {
+      const call=(request:Request)=>invoke<Review[]>('plan_files',{project,request})
+      const rows=await call(request)
+      if (request.action==='apply' || request.action==='discard') {
+        report(request.action==='apply' ? 'Правка применена. Проверьте изменения в Git.' : 'Копия удалена. Проект не изменён.')
+        // Removing a competing proposal may clear another step's conflict.
+        show(rows.length ? await call({action:'list'}) : [])
+      } else {
+        show(rows)
+        if (request.action==='prepare') name('')
+      }
+    } catch (e) {
+      show(undefined)
+      fail(describe(e))
+    } finally { active.current=false; lock(false) }
+  }
+  return <details className="local-card step-files" onToggle={e=>{
+    if (e.currentTarget.open) void send({action:'list'})
+    else confirm(undefined)
+  }}>
+    <summary><FileDiff size={16}/> Правки файлов {files?.length ? '· '+files.length : ''}</summary>
+    <div className="local-row">
+      <small><GitBranch size={14}/> {folder}</small>
+      <button className="plain" disabled={blocked} onClick={()=>void send({action:'list'})}><RefreshCw size={14}/> Обновить правки</button>
+    </div>
+    <small>Попросите агента вернуть полный текст одного файла. Сравнение создаёт отдельную копию из HEAD. В основной папке файл изменится только после подтверждения.</small>
+    {files && selected && <>
+      <label>Готовый ответ<select value={selected.id} disabled={blocked} onChange={e=>{select(e.target.value);name('')}}>
+        {available.map(t=><option key={t.id} value={t.id}>{tasks.indexOf(t)+1}. {t.role}</option>)}
+      </select></label>
+      <label>Файл в проекте<input value={path} disabled={blocked} placeholder="src/report.ts" maxLength={1024} onChange={e=>name(e.target.value)}/></label>
+      <button disabled={blocked || !path.trim()} onClick={()=>void send({action:'prepare',step:selected.id,path,answer:selected.answer})}>
+        Сравнить в отдельной копии
+      </button>
+    </>}
+    {error && <p role="alert" className="warning">{error}</p>}
+    {status && <small role="status">{status}</small>}
+    {files && !files.length && !selected && <small>Для сравнения нужен завершённый шаг.</small>}
+    {files?.map(file=>{
+      const task=tasks.find(t=>t.id===file.step)
+      const valid=task?.state==='done' && !file.conflict
+      return <section key={file.id}>
+        <strong>{file.path}</strong>
+        <small>{task ? task.role : 'Предыдущий план'} · {file.branch.replace(/^refs\/heads\//,'')} · {file.base.slice(0,8)}</small>
+        <small>{file.directory}</small>
+        {file.conflict && <p role="alert" className="warning">{file.conflict}</p>}
+        <CodeView text={file.diff} diff key={file.stamp}/>
+        <div className="local-row">
+          {pending?.id===file.id && pending.stamp===file.stamp ? <>
+            <span>{pending.action==='apply' ? 'Записать в проект' : 'Удалить только отдельную копию'} · {file.path}?</span>
+            <button disabled={blocked || (pending.action==='apply' && !valid)} className="primary" onClick={()=>void send(pending)}>Подтвердить</button>
+            <button disabled={blocked} onClick={()=>confirm(undefined)}>Отмена</button>
+          </> : <>
+            <button disabled={blocked || !valid} className="primary" onClick={()=>confirm({action:'apply',id:file.id,stamp:file.stamp})}>Применить файл</button>
+            <button disabled={blocked} onClick={()=>confirm({action:'discard',id:file.id,stamp:file.stamp})}>Отклонить правку</button>
+          </>}
+        </div>
+      </section>
+    })}
+  </details>
+}

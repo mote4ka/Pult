@@ -53,3 +53,10 @@
 .local .plan-report { display: grid; gap: 10px; min-width: 0; }
 .local .plan-report textarea { min-height: 160px; }
 .local article[id]:focus-visible { outline: 2px solid var(--mint); }
+.step-files summary svg { vertical-align: middle; margin-right: 5px; }
+.step-files[open] > * + * { margin-top: 10px; }
+.step-files section { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding-top: 16px; border-top: 1px solid var(--edge); }
+.step-files .work-code { max-height: 340px; background: var(--surface); border-radius: 8px; }
+.step-files small { display: block; overflow-wrap: anywhere; }
+.step-files .local-row > small { flex: 1; min-width: 150px; }
+.local .step-stale { color: var(--quiet); }

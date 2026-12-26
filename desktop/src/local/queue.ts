@@ -2,7 +2,7 @@ import { route, same, type LocalModel } from './routing'
 
 export const states = {
   queued: 'В очереди', running: 'В работе', done: 'Готово',
-  cancelled: 'Отменено', interrupted: 'Прервано', failed: 'Ошибка',
+  cancelled: 'Отменено', interrupted: 'Прервано', stale: 'Устарело', failed: 'Ошибка',
 }
 
 export type CodexModel = {
@@ -63,6 +63,21 @@ export function dependencies(plan: Plan, item: Task) {
   const selected = item.dependsOn
   if (selected) return prior.filter(t => selected.includes(t.id))
   return item.previous ? prior.filter(t => t.state !== 'cancelled') : []
+}
+
+// Completed answers form a dependency graph in plan order. Editing a
+// predecessor never reenqueues a previously confirmed request.
+export function reopen(tasks: Task[], id: string): Task[] {
+  const affected = new Set([id])
+  const plan:Plan = {tasks, goal:'', memory:''}
+  return tasks.map(t=>{
+    if (!affected.has(t.id) && !dependencies(plan,t).some(dep=>affected.has(dep.id))) return t
+    affected.add(t.id)
+    return {
+      ...t, records:undefined,
+      state:t.state==='done' ? 'stale' : t.state,
+    }
+  })
 }
 
 export function waitingFor(plan: Plan, item: Task) {

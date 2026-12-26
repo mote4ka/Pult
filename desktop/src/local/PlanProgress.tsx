@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, Circle, CircleAlert, Clock, Copy, Loader, X } from 'lucide-react'
 import { states, waitingFor, type Plan } from './queue'
 
-const icons = { queued:Circle, running:Loader, done:Check, cancelled:X, failed:CircleAlert, interrupted:CircleAlert }
+const icons = { stale:CircleAlert, queued:Circle, running:Loader, done:Check, cancelled:X, failed:CircleAlert, interrupted:CircleAlert }
 
 export function PlanProgress({plan}: {plan:Plan}) {
   const [picked, pick] = useState<string[]>([])
