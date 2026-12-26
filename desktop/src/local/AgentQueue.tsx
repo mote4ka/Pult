@@ -133,7 +133,10 @@ export function Agents({ project, models, review, host }: Props) {
     </div>}
     {!!tasks.length && <section className="local-card"><PlanProgress plan={data}/></section>}
     {host?.project.files && !busy && <StepFiles key={JSON.stringify([project,host.project.files,host.project.policy,data.revision])}
-      project={project} folder={host.project.files} tasks={tasks} disabled={!!error || note!==undefined}/>}
+      project={project} folder={host.project.files} tasks={tasks} change={next=>{
+        if(next.some((t,i)=>t.state!==tasks[i]?.state)) update({tasks:next})
+        else void save({...data,tasks:next}).catch(()=>{})
+      }} disabled={!!error || note!==undefined}/>}
     <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
@@ -230,6 +233,13 @@ export function Agents({ project, models, review, host }: Props) {
             onClick={() => runner.current ? runner.current.cancel(t.id) : change(t, { state: 'cancelled' })}>Отменить шаг</button>}
         </div>
         {!!waiting.length && t.state !== 'done' && <small>Ждёт завершения шагов {waiting.map(dep => (tasks.indexOf(dep)+1)+' · '+dep.role+' ('+states[dep.state]+')').join(', ')}</small>}
+        {!!t.checks?.length && <details>
+          <summary>Проверки · {t.checks.length}</summary>
+          {t.checks.map((check,n)=><div key={n}>
+            <strong>{check.file} · попытка {check.attempt} · {check.passed?'пройдено':'ошибка'}</strong>
+            <pre className="local-text">{check.detail}</pre>
+          </div>)}
+        </details>}
         {!!t.attempts?.length && <details>
           <summary>Попытки · {t.attempts.at(-1)?.number}</summary>
           <div className="attempts">

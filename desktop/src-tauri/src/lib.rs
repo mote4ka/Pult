@@ -22,6 +22,7 @@ mod reader;
 mod recovery;
 mod repository;
 mod schedules;
+mod step_checks;
 mod step_files;
 mod storage;
 #[cfg(test)]
@@ -209,6 +210,7 @@ pub fn run() {
         local_data::local_document,
         plan_runs::begin_plan,
         step_files::plan_files,
+        step_files::check_plan_file,
         plan_runs::end_plan,
         memory::project_memory,
         ollama::ollama_models,

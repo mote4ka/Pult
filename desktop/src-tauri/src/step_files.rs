@@ -200,6 +200,14 @@ fn check_rules(db: &rusqlite::Connection, project: &str) -> Result<()> {
     Ok(())
 }
 
+fn fingerprint(task: &Value) -> String {
+    let mut task = task.clone();
+    if let Some(fields) = task.as_object_mut() {
+        fields.remove("checks");
+    }
+    digest(&task.to_string())
+}
+
 fn saved_step<'a>(plan: &'a Value, step: &str) -> Result<&'a Value> {
     plan["tasks"]
         .as_array()
@@ -329,7 +337,7 @@ fn validated(
     head: &str,
 ) -> Result<()> {
     let step = saved_step(plan, &r.step)?;
-    if r.task != digest(&step.to_string())
+    if r.task != fingerprint(step)
         || r.policy != area.policy
         || r.base != head
         || r.branch != branch
@@ -403,7 +411,7 @@ fn step_files(store: &Store, project: &str, action: Action) -> Result<Vec<Review
             folder: identity(&area.root)?,
             policy,
             step: step.clone(),
-            task: digest(&task.to_string()),
+            task: fingerprint(task),
             path: path.clone(),
             base: head.clone(),
             branch: branch.clone(),
@@ -516,6 +524,64 @@ pub(crate) async fn plan_files(
     request: Action,
 ) -> Result<Vec<Review>> {
     crate::worker(state, move |store| step_files(&store, &project, request)).await
+}
+
+fn check_source(store: &Store, project: &str, id: &str, stamp: &str) -> Result<(String, String)> {
+    let files = step_files(store, project, Action::List)?;
+    let view = files
+        .iter()
+        .find(|f| f.id == id && f.stamp == stamp && f.conflict.is_none() && f.path.ends_with(".py"))
+        .ok_or(STALE)?;
+    let db = store.open()?;
+    if !matches!(
+        effective(&db, project)?.get(&Right::Build),
+        Some(Mode::Allow | Mode::Ask)
+    ) {
+        return Err(ACCESS);
+    }
+    let area = store.file_area(project)?.ok_or(MISSING)?;
+    let root = private_dir(store, project, &identity(&area.root)?)?;
+    let (_, r) = load(&root, project)?
+        .into_iter()
+        .find(|(key, _)| key == id)
+        .ok_or(STALE)?;
+    if digest(&json!([id, &r, view.conflict]).to_string()) != stamp {
+        return Err(STALE);
+    }
+    Ok((view.path.clone(), proposal(&root.join(id), &r)?))
+}
+
+#[tauri::command]
+pub(crate) async fn check_plan_file(
+    state: tauri::State<'_, Store>,
+    project: String,
+    id: String,
+    stamp: String,
+    tests: String,
+) -> Result<Option<crate::step_checks::Outcome>> {
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    let (path, source) = {
+        let (p, i, s) = (project.clone(), id.clone(), stamp.clone());
+        crate::worker(state.clone(), move |store| check_source(&store, &p, &i, &s)).await?
+    };
+    let mode = if tests.trim().is_empty() {
+        "Проверить синтаксис"
+    } else {
+        "Выполнить файл и тесты"
+    };
+    if AsyncMessageDialog::new().set_title("Pult · Python 3.13")
+        .set_description(format!("{mode} в локальном Docker?\n{path}\nВ контейнер поступят только предложенный файл и текст проверки. Доступ к сети и папкам компьютера отключён."))
+        .set_level(MessageLevel::Warning).set_buttons(MessageButtons::YesNo).show().await!=MessageDialogResult::Yes{return Ok(None)}
+    crate::worker(state, move |store| {
+        let _active = store.activity(false)?;
+        if check_source(&store, &project, &id, &stamp)?.1 != source {
+            return Err(STALE);
+        }
+        let result = crate::step_checks::python(&source, &tests)?;
+        check_source(&store, &project, &id, &stamp)?;
+        Ok(Some(result))
+    })
+    .await
 }
 
 #[cfg(test)]

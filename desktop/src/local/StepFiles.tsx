@@ -1,3 +1,4 @@
+import { correct, recordCheck, StepChecks, type CheckResult } from './StepChecks'
 import { useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FileDiff, GitBranch, RefreshCw } from 'lucide-react'
@@ -12,8 +13,8 @@ type Review = {
 type Decision = {action:'apply'|'discard', id:string, stamp:string}
 type Request = Decision | {action:'list'} | {action:'prepare', step:string, path:string, answer:string}
 
-export function StepFiles({project, folder, tasks, disabled}:{
-  project:string, folder:string, tasks:Task[], disabled:boolean,
+export function StepFiles({project, folder, tasks, disabled, change}:{
+  project:string, folder:string, tasks:Task[], disabled:boolean, change?:(tasks:Task[])=>void,
 }) {
   const [files, show] = useState<Review[]>()
   const [selection, select] = useState('')
@@ -27,7 +28,7 @@ export function StepFiles({project, folder, tasks, disabled}:{
   const selected = available.find(t=>t.id===selection) ?? available[0]
   const blocked = busy || disabled
 
-  async function send(request:Request) {
+  async function send(request:Request, corrected?:Task[]) {
     if (active.current || disabled) return
     active.current=true
     lock(true)
@@ -37,6 +38,7 @@ export function StepFiles({project, folder, tasks, disabled}:{
     try {
       const call=(request:Request)=>invoke<Review[]>('plan_files',{project,request})
       const rows=await call(request)
+      if (corrected && change) { change(corrected); return }
       if (request.action==='apply' || request.action==='discard') {
         report(request.action==='apply' ? 'Правка применена. Проверьте изменения в Git.' : 'Копия удалена. Проект не изменён.')
         // Removing a competing proposal may clear another step's conflict.
@@ -81,6 +83,14 @@ export function StepFiles({project, folder, tasks, disabled}:{
         <small>{file.directory}</small>
         {file.conflict && <p role="alert" className="warning">{file.conflict}</p>}
         <CodeView text={file.diff} diff key={file.stamp}/>
+        {change && valid && task && file.path.endsWith('.py') && <StepChecks
+          project={project} task={task} file={file} disabled={blocked}
+          onBusy={v=>{confirm(undefined);lock(v)}}
+          save={(check:CheckResult)=>change(tasks.map(t=>t===task?recordCheck(t,check):t))}
+          fix={check=>{
+            const next=correct(tasks,task,check)
+            if(next!==tasks) void send({action:'discard',id:file.id,stamp:file.stamp},next)
+          }} />}
         <div className="local-row">
           {pending?.id===file.id && pending.stamp===file.stamp ? <>
             <span>{pending.action==='apply' ? 'Записать в проект' : 'Удалить только отдельную копию'} · {file.path}?</span>

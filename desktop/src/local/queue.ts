@@ -24,6 +24,7 @@ type Attempt = {
 }
 
 export type Task = {
+  checks?:import('./StepChecks').CheckResult[], corrections?:number,
   id: string, role: string, input: string, expected: string, model: StepModel,
   dependsOn?: string[],
   attempts?: Attempt[],
@@ -113,6 +114,10 @@ export function restore(body: string, scope?: string, active = false): Plan {
     if (t.records !== undefined && (!project || !Array.isArray(t.records) || t.records.length > 12 ||
       t.records.some(r=>typeof r?.id !== 'string' || typeof r.version !== 'string') ||
       new Set(t.records.map(r=>r.id)).size !== t.records.length)) throw invalid
+    if (t.corrections !== undefined && (!Number.isSafeInteger(t.corrections) || t.corrections<0 || t.corrections>3)) throw invalid
+    if (t.checks !== undefined && (!Array.isArray(t.checks) || t.checks.length>6 || t.checks.some(c=>
+      typeof c?.passed!=='boolean' || !Number.isSafeInteger(c.attempt) || typeof c.file!=='string' ||
+      typeof c.tests!=='string' || c.tests.length>8192 || typeof c.detail!=='string' || c.detail.length>8192))) throw invalid
     if (t.attempts !== undefined) {
       if (!Array.isArray(t.attempts) || t.attempts.length > 20 || t.attempts.some(a =>
         !a || typeof a.operation !== 'string' || !Number.isSafeInteger(a.number) || a.number < 1 ||
