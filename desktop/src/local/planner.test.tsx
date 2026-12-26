@@ -18,6 +18,8 @@ function fixture(body = '{}') {
   let doc = {version:0,body}
   vi.mocked(invoke).mockImplementation((async (cmd:string,args:any) => {
     if (cmd==='project_memory') return [entry]
+    if (cmd === 'begin_plan') return 'plan-token'
+    if (cmd === 'end_plan') return
     if (cmd==='local_document') {
       if (args.change) {
         if (args.change[0]!==doc.version) throw 'stale'

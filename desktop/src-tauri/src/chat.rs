@@ -39,6 +39,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
+    pub(crate) plans: crate::plan_runs::Runs,
     pub(crate) workers: background::Workers,
     pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,

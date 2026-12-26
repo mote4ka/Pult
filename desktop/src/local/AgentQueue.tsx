@@ -1,10 +1,12 @@
 import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
+import { PlanProgress } from './PlanProgress'
 import { CodexPreview, StepPicker, destination, modelLabel, sendStep, type PlanHost } from './CodexStep'
 import { statusText, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
+import { duration } from '../features/Activity'
 import { generate, useDocument } from './client'
 import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, restore, states, task, waitingFor, type Plan, type Task } from './queue'
 import { same, type LocalModel } from './routing'
@@ -14,19 +16,43 @@ type Props = { project: string, models: LocalModel[], review: (text: string) => 
 export function Agents({ project, models, review, host }: Props) {
   const liveHost = useRef(host)
   useLayoutEffect(()=>{liveHost.current=host},[host])
-  const decode = useCallback((body:string)=>restore(body,project),[project])
-  const { data, save, stage, error } = useDocument(project, 'agents', decode)
+  const decode = useCallback((body:string,active:boolean)=>restore(body,project,active),[project])
+  const { data, save, stage, error, watching, runPlan, refresh } = useDocument(project, 'agents', decode)
   const resolve = useStepMemory()
   const [busy, lock] = useState(false)
+  const [pausing, pause] = useState(false)
   const [clear, confirmClear] = useState(false)
   const [removing, remove] = useState('')
   const [preview, confirm] = useState<Plan>()
   const [note, write] = useState<string>()
   const [delta, show] = useState<Record<string,string>>({})
   const runner = useRef<Queue | null>(null)
-  useEffect(() => () => runner.current?.stop(), [])
-  if (!data) return <p role="status">{error || 'Загружаем очередь…'}</p>
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; runner.current?.stop() }
+  }, [])
+  if (!data) return <p role="status">{error || 'Загружаем очередь…'}
+    {error && <button onClick={refresh}>Обновить очередь</button>}</p>
   const { goal, memory, tasks, parallelism = 1 } = data
+  if (watching) return <>
+    <section className="local-card">
+      <div className="local-row">
+        <h2>План выполняется в другом окне</h2>
+        <button className="plain" onClick={refresh}>Обновить очередь</button>
+      </div>
+      <small role="status">Здесь можно следить за шагами. Когда работа завершится, редактирование станет доступно автоматически.</small>
+      {error && <p className="warning" role="alert">{error}</p>}
+      <p className="local-text">{goal}</p>
+      <PlanProgress plan={data}/>
+    </section>
+    {tasks.map((t,i)=><article key={t.id} id={'plan-step-'+t.id} className="local-card" tabIndex={-1}>
+      <div className="local-row"><h2>{i+1}. {t.role}</h2><strong>{states[t.state]}</strong></div>
+      <small>{modelLabel(t.model,host)}</small>
+      {t.state==='done' && <Answer text={t.answer}/>}
+      {t.error && <p className="warning">{statusText(t.error)}</p>}
+    </article>)}
+  </>
   const queued = tasks.filter(t => t.state === 'queued')
   const queue = queued.filter(t=>t.model.provider!=='codex')
   const cloud = queued.filter(t=>t.model.provider==='codex')
@@ -72,31 +98,38 @@ export function Agents({ project, models, review, host }: Props) {
     const plan: Plan = retry ? { ...data, tasks: tasks.map(t => t === retry
       ? { ...t, state: 'queued', error: '', answer: '' } : t) } : data
     const group = !retry && parallelism > 1 ? { id: crypto.randomUUID(), limit: parallelism } : undefined
-    const next = new Queue(plan, models, save, (model, text, signal, id, operation) => {
-      const step = plan.tasks.find(t=>t.id===id)!
-      const memory = resolve(step.records,model.name)
-      const content = reviewed?.text ?? text + memory.suffix
-      if (memory.stale || content.length > 32000) throw 'Проверьте память и длину запроса.'
-      return generate(model, [{ role: 'user', content }], signal,
-        chunk => show(prev => ({ ...prev, [id]: (prev[id] ?? '') + chunk })), reviewed?.memory ?? memory.selection, group, {operation})
-    })
     confirmClear(false)
     remove('')
-    runner.current = next
     lock(true)
-    try {
+    await runPlan(async token => {
+      if (!mounted.current) return
+      const next = new Queue(plan, models, snapshot=>save(snapshot,token), (model, text, signal, id, operation) => {
+        const step = plan.tasks.find(t=>t.id===id)!
+        const memory = resolve(step.records,model.name)
+        const content = reviewed?.text ?? text + memory.suffix
+        if (memory.stale || content.length > 32000) throw 'Проверьте память и длину запроса.'
+        return generate(model, [{ role: 'user', content }], signal,
+          chunk => show(prev => ({ ...prev, [id]: (prev[id] ?? '') + chunk })), reviewed?.memory ?? memory.selection, group, {operation,planRun:[project,token]})
+      })
+      runner.current = next
       await next.start(retry?.id, retry && host && confirmed ? (target,text,signal,id,operation)=>{
         const memory=resolve(retry.records,target.name)
         if (id!==retry.id || memory.stale || confirmed!==text+memory.suffix) throw 'Содержимое шага изменилось.'
         return sendStep(host,()=>liveHost.current,target,{id,revision:plan.revision ?? 0},operation,confirmed,
-          memory.selection,signal,chunk=>show(prev=>({...prev,[id]:(prev[id] ?? '')+chunk})))
+          memory.selection,signal,chunk=>show(prev=>({...prev,[id]:(prev[id] ?? '')+chunk})),token)
       } : undefined)
-    }
-    catch { /* useDocument reports checkpoint failures */ }
-    finally { runner.current = null; lock(false); show({}) }
+    })
+    runner.current = null
+    lock(false)
+    pause(false)
+    show({})
   }
   return <>
-    {error && <p className="warning" role="alert">{error}</p>}
+    {error && <div className="local-card warning" role="alert">{error}
+      <small>При обновлении несохранённые изменения будут потеряны.</small>
+      <button disabled={busy} onClick={()=>{write(undefined);confirm(undefined);confirmClear(false);remove('');refresh()}}>Загрузить сохранённую очередь</button>
+    </div>}
+    {!!tasks.length && <section className="local-card"><PlanProgress plan={data}/></section>}
     <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
@@ -143,7 +176,12 @@ export function Agents({ project, models, review, host }: Props) {
         {parallelism > 1 && <small>Параллельные запросы требуют больше памяти. Ollama может выполнять их по очереди.</small>}
         <div className="local-row">
           <h2>Готово {done.length} из {tasks.length}</h2>
-          {busy ? <button onClick={() => runner.current?.stop()}><Square />Остановить очередь</button>
+          {busy ? <>
+            {!!running && !!queue.length && (pausing || runner.current?.canPause) && <button disabled={pausing} onClick={()=>{runner.current?.pause();pause(true)}}>
+              {pausing ? 'Завершаем текущие шаги…' : 'Пауза после текущих шагов'}
+            </button>}
+            <button disabled={!runner.current} onClick={() => runner.current?.stop()}><Square />Остановить очередь</button>
+          </>
             : preview === data ? <button className="plain" onClick={()=>confirm(undefined)}>Отмена проверки</button>
             : !!queue.length && <button className="primary" disabled={!canStart}
               onClick={() => void start()}><Play />{pinned.length ? 'Проверить память и запустить' : 'Запустить очередь ('+queue.length+')'}</button>}
@@ -181,10 +219,10 @@ export function Agents({ project, models, review, host }: Props) {
       const target = t.model
       const remote = target.provider==='codex'
       const content = prompt(data,t)+saved.suffix
-      return <article className="local-card" key={t.id} id={'plan-step-'+t.id}>
+      return <article className="local-card" key={t.id} id={'plan-step-'+t.id} tabIndex={-1}>
         <div className="local-row">
           <h2>{i + 1}. {t.role}</h2><strong>{t.state === 'queued' && waiting.length ? 'Ожидает' : states[t.state]}</strong>
-          {(t.state === 'queued' || (busy && t.state === 'running')) && <button className="plain"
+          {(!busy || runner.current) && (t.state === 'queued' || (busy && t.state === 'running')) && <button className="plain"
             onClick={() => runner.current ? runner.current.cancel(t.id) : change(t, { state: 'cancelled' })}>Отменить шаг</button>}
         </div>
         {!!waiting.length && t.state !== 'done' && <small>Ждёт завершения шагов {waiting.map(dep => (tasks.indexOf(dep)+1)+' · '+dep.role+' ('+states[dep.state]+')').join(', ')}</small>}
@@ -193,7 +231,9 @@ export function Agents({ project, models, review, host }: Props) {
           <div className="attempts">
             <code>{t.id}</code>
             {t.attempts.slice().reverse().map(a=><div key={a.operation}>
-              <p>№{a.number} · {states[a.state]} · {modelLabel(a.model,host)} · версия плана {a.revision} · {new Date(a.started).toLocaleString()}{a.tokens!==undefined && ' · токенов '+a.tokens}</p>
+              <p>№{a.number} · {states[a.state]} · {modelLabel(a.model,host)} · версия плана {a.revision} · {new Date(a.started).toLocaleString()}
+                {a.ended!==undefined && Number.isSafeInteger(a.ended) && a.ended>=a.started && ' · '+duration(a.ended-a.started)}
+                {a.tokens!==undefined && ' · токенов '+a.tokens}</p>
               <code>{a.operation}</code>
             </div>)}
           </div>

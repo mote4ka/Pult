@@ -12,6 +12,7 @@ use tauri::State;
 pub struct Document {
     version: i64,
     body: String,
+    active: bool,
 }
 
 // Keep the table declaration identical to earlier agents builds. Restore uses
@@ -27,6 +28,7 @@ impl Store {
         project: &str,
         section: &str,
         change: Option<(i64, String)>,
+        owner: Option<std::sync::Arc<crate::plan_runs::Lease>>,
     ) -> Result<Document> {
         let _active = self.activity(false)?;
         let mut db = self.open()?;
@@ -40,6 +42,16 @@ impl Store {
         {
             return Err(Failure("Локальный проект не найден."));
         }
+        // Check ownership in the same transaction as the snapshot. A normal
+        // editor holds a shared guard through commit. A runner holds its own
+        // exclusive guard from the first checkpoint to the last.
+        let observer = section == "agents" && owner.is_none();
+        let guard = if observer {
+            crate::plan_runs::guard(self, project, false)?
+        } else {
+            None
+        };
+        let active = observer && guard.is_none();
         let mut current = tx
             .query_row(
                 "SELECT version,body FROM local_documents WHERE project=?1 AND section=?2",
@@ -48,6 +60,7 @@ impl Store {
                     Ok(Document {
                         version: r.get(0)?,
                         body: r.get(1)?,
+                        active,
                     })
                 },
             )
@@ -55,8 +68,12 @@ impl Store {
             .unwrap_or(Document {
                 version: 0,
                 body: "{}".into(),
+                active,
             });
         if let Some((version, body)) = change {
+            if active {
+                return Err(crate::plan_runs::BUSY);
+            }
             if current.version != version {
                 return Err(Failure("Данные изменились. Откройте раздел заново."));
             }
@@ -68,6 +85,7 @@ impl Store {
             current = Document {
                 version: version + 1,
                 body,
+                active,
             };
             tx.execute("INSERT INTO local_documents(project,section,version,body) VALUES(?1,?2,?3,?4)
                 ON CONFLICT(project,section) DO UPDATE SET version=excluded.version,body=excluded.body",
@@ -81,12 +99,17 @@ impl Store {
 #[tauri::command]
 pub async fn local_document(
     state: State<'_, Store>,
+    runtime: State<'_, crate::chat::Runtime>,
     project: String,
     section: String,
     change: Option<(i64, String)>,
+    plan_run: Option<String>,
 ) -> Result<Document> {
+    let owner = plan_run
+        .map(|token| runtime.plans.hold(&token, &project))
+        .transpose()?;
     worker(state, move |db| {
-        db.local_document(&project, &section, change)
+        db.local_document(&project, &section, change, owner)
     })
     .await
 }
@@ -94,6 +117,47 @@ pub async fn local_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn another_window_can_watch_but_cannot_replace_running_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("unused"),
+        };
+        let other = store.clone();
+        let runs = crate::plan_runs::Runs::default();
+        let token = runs.begin(&store, "first".into(), "main".into()).unwrap();
+        let save = |version, body: &str| {
+            store.local_document(
+                "first",
+                "agents",
+                Some((version, body.into())),
+                Some(runs.hold(&token, "first").unwrap()),
+            )
+        };
+        save(0, r#"{"state":"running"}"#).unwrap();
+        let read = || other.local_document("first", "agents", None, None).unwrap();
+        assert!(read().active);
+        assert!(other
+            .local_document("first", "agents", Some((1, "{}".into())), None)
+            .is_err());
+        assert!(other
+            .local_document("first", "chat", Some((0, "{}".into())), None)
+            .is_ok());
+        save(1, r#"{"answer":"ok"}"#).unwrap();
+        assert!(read().active);
+        runs.detach("main");
+        let result = read();
+        assert!(!result.active);
+        assert_eq!(result.body, r#"{"answer":"ok"}"#);
+        assert!(other
+            .local_document("first", "agents", Some((1, "{}".into())), None)
+            .is_err());
+        assert!(other
+            .local_document("first", "agents", Some((2, "{}".into())), None)
+            .is_ok());
+    }
+
     #[test]
     fn restore_preserves_both_local_sections_and_handles_pre_agents_copies() {
         let dir = tempfile::tempdir().unwrap();
@@ -115,7 +179,7 @@ mod tests {
             ("agents", r#"{"tasks":["task"]}"#),
         ];
         for (section, body) in sections {
-            db.local_document("first", section, Some((0, body.into())))
+            db.local_document("first", section, Some((0, body.into())), None)
                 .unwrap();
         }
         let after = db
@@ -127,7 +191,9 @@ mod tests {
         db.restore(&before, 0).unwrap();
         for (section, _) in sections {
             assert_eq!(
-                db.local_document("first", section, None).unwrap().body,
+                db.local_document("first", section, None, None)
+                    .unwrap()
+                    .body,
                 "{}"
             );
         }
@@ -135,7 +201,9 @@ mod tests {
         db.restore(&after.id, revision).unwrap();
         for (section, body) in sections {
             assert_eq!(
-                db.local_document("first", section, None).unwrap().body,
+                db.local_document("first", section, None, None)
+                    .unwrap()
+                    .body,
                 body
             );
         }
@@ -153,17 +221,27 @@ mod tests {
             .execute("INSERT INTO projects(id,name) VALUES ('other','Other')", [])
             .unwrap();
         let body = r#"{"note":"one"}"#;
-        db.local_document("first", "chat", Some((0, body.into())))
+        db.local_document("first", "chat", Some((0, body.into())), None)
             .unwrap();
-        assert_eq!(db.local_document("first", "chat", None).unwrap().body, body);
-        assert!(db
-            .local_document("first", "chat", Some((0, "{}".into())))
-            .is_err());
-        assert_eq!(db.local_document("other", "chat", None).unwrap().version, 0);
         assert_eq!(
-            db.local_document("first", "agents", None).unwrap().version,
+            db.local_document("first", "chat", None, None).unwrap().body,
+            body
+        );
+        assert!(db
+            .local_document("first", "chat", Some((0, "{}".into())), None)
+            .is_err());
+        assert_eq!(
+            db.local_document("other", "chat", None, None)
+                .unwrap()
+                .version,
             0
         );
-        assert!(db.local_document("missing", "agents", None).is_err());
+        assert_eq!(
+            db.local_document("first", "agents", None, None)
+                .unwrap()
+                .version,
+            0
+        );
+        assert!(db.local_document("missing", "agents", None, None).is_err());
     }
 }

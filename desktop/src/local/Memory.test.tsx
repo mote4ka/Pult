@@ -35,6 +35,8 @@ it('sends only the explicitly selected decision to a single step and never check
   const checkpoints: string[] = []
   vi.mocked(invoke).mockImplementation((async (cmd: string, args: any) => {
     if (cmd === 'project_memory') return entries
+    if (cmd === 'begin_plan') return 'plan-token'
+    if (cmd === 'end_plan') return
     if (cmd === 'local_document') {
       if (args.change) checkpoints.push(args.change[1])
       return { version: 1, body }

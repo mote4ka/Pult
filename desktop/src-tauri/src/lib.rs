@@ -14,6 +14,7 @@ mod local_data;
 mod memory;
 mod ollama;
 mod permissions;
+mod plan_runs;
 mod project_tools;
 mod providers;
 mod proxy;
@@ -205,6 +206,8 @@ pub fn run() {
         codex_web::pause_web_chat,
         codex_web::resize_web_chat,
         local_data::local_document,
+        plan_runs::begin_plan,
+        plan_runs::end_plan,
         memory::project_memory,
         ollama::ollama_models,
         ollama::ollama_chat,
@@ -270,7 +273,15 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
+        .on_page_load(|view, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                view.state::<Runtime>().plans.detach(view.label());
+            }
+        })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<Runtime>().plans.detach(window.label());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<updates::Updates>().installing() {
                     api.prevent_close();

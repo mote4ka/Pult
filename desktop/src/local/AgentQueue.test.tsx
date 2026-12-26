@@ -15,6 +15,8 @@ it('keeps parallel streams separate and resumes a completed plan without resubmi
   let doc = { version:0, body:'{}' }
   vi.mocked(invoke).mockImplementation((async (cmd:string,args:any) => {
     if (cmd === 'project_memory') return []
+    if (cmd === 'begin_plan') return 'plan-token'
+    if (cmd === 'end_plan') return
     if (cmd === 'local_document') {
       if (args.change) {
         if (args.change[0] !== doc.version) throw Error('stale write')

@@ -124,7 +124,13 @@ pub(crate) async fn consult(
     request: Request,
     stream: Channel<Event>,
     plan: Option<PlanStep>,
+    plan_run: Option<String>,
 ) -> Result<String> {
+    let _lease = match (&plan, plan_run) {
+        (Some(_), Some(token)) => Some(runtime.plans.hold(&token, &request.project)?),
+        (None, None) => None,
+        _ => return Err(STALE),
+    };
     run(&state, &runtime, &consent, request, stream, plan).await
 }
 

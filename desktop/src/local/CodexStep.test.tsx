@@ -27,6 +27,8 @@ function setup(plan:Plan) {
   const calls:string[]=[]
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
     if(cmd==='project_memory') return [{id:'one',version:'v',decision:'chosen',author:'User',source:'docs',updated:1}]
+    if (cmd === 'begin_plan') return 'plan-token'
+    if (cmd === 'end_plan') return
     if(cmd==='local_document'){
       if(args.change){
         if(args.change[0]!==doc.version) throw 'stale'
@@ -71,6 +73,8 @@ it('pauses at a Codex dependency and only sends reviewed text once, then saves i
     generation:{model:'gpt',effort:'low'},fresh:true,context:preview,approval:'one-time'})
   expect(args.request.operation).toMatch(/^[a-f0-9-]{36}$/)
   expect(args.plan).toEqual({id:check.id,revision:7})
+  expect(args.planRun).toBe('plan-token')
+  expect(body()).not.toContain('plan-token')
   expect(invoke).toHaveBeenCalledWith('approve_consultation',{review:expect.objectContaining({
     context:preview,memory:{project:'p',model:'gpt',records:check.records}
   })})

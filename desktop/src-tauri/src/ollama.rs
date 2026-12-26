@@ -245,7 +245,11 @@ pub async fn ollama_chat(
     memory: Option<crate::memory::Selection>,
     group: Option<crate::chat::LocalGroup>,
     draft_plan: Option<bool>,
+    plan_run: Option<(String, String)>,
 ) -> Result<String> {
+    let _lease = plan_run
+        .map(|(project, token)| runtime.plans.hold(&token, &project))
+        .transpose()?;
     let planning = draft_plan.unwrap_or(false);
     if planning && (messages.len() != 1 || memory.is_some() || group.is_some()) {
         return Err(INVALID);

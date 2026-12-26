@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.32.5', 'Watch a plan in another window, pause after active steps and copy selected results as Markdown.'],
   ['0.32.4', 'Assign a plan step to Codex and review its input before sending.'],
   ['0.32.3', 'Draft a plan with Ollama or by hand, pin decisions to steps and review each attempt.'],
   ['0.32.2', "Pult Service keeps night tasks running after you close the app."],

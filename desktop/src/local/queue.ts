@@ -79,7 +79,7 @@ export function prepareParallel(goal: string, models: LocalModel[]): Task[] {
   ]
 }
 
-export function restore(body: string, scope?: string): Plan {
+export function restore(body: string, scope?: string, active = false): Plan {
   const { goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
   const invalid = 'Не удалось прочитать очередь проекта.'
   if ((project !== undefined && (typeof project !== 'string' || (scope !== undefined && project !== scope)))
@@ -104,10 +104,10 @@ export function restore(body: string, scope?: string): Plan {
         !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) ||
         !validModel(a.model,project) || !Object.hasOwn(states, a.state) ||
         (a.tokens !== undefined && (!Number.isSafeInteger(a.tokens) || a.tokens<0)))) throw invalid
-      t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
+      if (!active) t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
     }
     ids.add(t.id)
-    return t.state === 'running' ? { ...t, state: 'interrupted', error: 'Повторите вручную.' } : t
+    return !active && t.state === 'running' ? { ...t, state: 'interrupted', error: 'Ответ не сохранён. Проверьте попытку перед повтором.' } : t
   }) }
 }
 
@@ -135,6 +135,7 @@ export class Queue {
   private active = new Map<string, AbortController>()
   private stopped = false
   private started = false
+  private single = false
   private writes = Promise.resolve()
 
   constructor(private plan: Plan, private models: LocalModel[], private save: Save, private run: Run) {}
@@ -159,8 +160,17 @@ export class Queue {
     }
   }
 
-  stop() {
+  pause() {
+    // Let every already claimed step finish and checkpoint its result.
     this.stopped = true
+  }
+
+  get canPause() {
+    return this.started && !this.single && !this.stopped
+  }
+
+  stop() {
+    this.pause()
     for (const controller of this.active.values()) controller.abort()
   }
 
@@ -209,6 +219,7 @@ export class Queue {
   async start(only?: string, cloud?: CodexRun) {
     if (this.started) return
     this.started = true
+    this.single = only !== undefined
     const limit = this.plan.parallelism ?? 1
     if (!Number.isInteger(limit) || limit < 1 || limit > 4) throw Error('Недопустимый лимит очереди.')
     const jobs = new Set<Promise<void>>()

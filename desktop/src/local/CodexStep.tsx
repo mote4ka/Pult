@@ -50,7 +50,7 @@ export function modelLabel(target:StepModel, host?:PlanHost) {
 // Re-read the current host after each async boundary. Confirmation is never persisted.
 export async function sendStep(host:PlanHost, current:()=>PlanHost|undefined, target:CodexModel,
   step:{id:string, revision:number}, operation:string, context:string, memory:Selection|undefined,
-  signal:AbortSignal, delta:(chunk:string)=>void) {
+  signal:AbortSignal, delta:(chunk:string)=>void, planRun?:string) {
   const check=()=>{
     signal.throwIfAborted()
     const live=current()
@@ -78,7 +78,7 @@ export async function sendStep(host:PlanHost, current:()=>PlanHost|undefined, ta
   const cancel=()=>{ void invoke('cancel_turn',{operation}).catch(()=>{}) }
   signal.addEventListener('abort',cancel,{once:true})
   try {
-    const answer=await invoke<string>('consult',{stream,plan:step,request:{
+    const answer=await invoke<string>('consult',{stream,plan:step,planRun,request:{
       ...recipient,operation,approval,text:instruction,generation:{model,effort},
     }})
     signal.throwIfAborted()

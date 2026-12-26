@@ -39,7 +39,7 @@ export function conversation(rows: LocalTurn[], model: LocalModel, text: string)
 
 export async function generate(model: LocalModel, messages: Message[], signal: AbortSignal,
   onDelta: (delta: string) => void = () => {}, memory?: Selection, group?: { id: string, limit: number },
-  options?: { draftPlan?: boolean, operation?: string }) {
+  options?: { draftPlan?: boolean, operation?: string, planRun?: [string, string] }) {
   const operation = options?.operation ?? 'local:' + crypto.randomUUID()
   const stream = new Channel<string>()
   let active = true
@@ -48,7 +48,7 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   signal.throwIfAborted()
   signal.addEventListener('abort', stop)
   try {
-    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group, draftPlan: options?.draftPlan })
+    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group, draftPlan: options?.draftPlan, planRun: options?.planRun })
     signal.throwIfAborted()
     return answer
   } finally {
@@ -57,42 +57,68 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   }
 }
 
-type Document = { version: number, body: string }
+type Document = { version: number, body: string, active?: boolean }
 
 // A remount can happen before the writer from the previous view has reached
 // SQLite. Wait for that writer without sharing versions between mounted views.
 const pendingWrites = new Map<string,Promise<void>>()
 
-export function useDocument<T>(project: string, section: 'chat' | 'agents', decode: (body: string) => T) {
+export function useDocument<T>(project: string, section: 'chat' | 'agents', decode: (body: string, active: boolean) => T) {
   const [data, set] = useState<T>()
   const [error, fail] = useState('')
+  const [watching, watch] = useState(false)
+  const [revision, reload] = useState(0)
   const version = useRef(0)
   const key = section + ':' + project
   const draft = useRef<{ timer: number, value: T } | null>(null)
   useEffect(() => {
     let current = true
+    let timer: number | undefined
+    let observing = watching
+    let reading = false
     const read = async () => {
-      await pendingWrites.get(key)
-      if (!current) return
-      const doc = await invoke<Document>('local_document', { project, section, change: null })
-      if (!current) return
-      version.current = doc.version
-      set(decode(doc.body))
+      if (reading || !current) return
+      reading = true
+      clearTimeout(timer)
+      try {
+        await pendingWrites.get(key)
+        if (!current) return
+        const doc = await invoke<Document>('local_document', { project, section, change: null })
+        if (!current) return
+        const active = section === 'agents' && doc.active === true
+        const next = decode(doc.body, active)
+        version.current = doc.version
+        observing = active
+        watch(active)
+        set(next)
+        fail('')
+      } catch (e) {
+        if (current) fail(describe(e))
+      } finally {
+        reading = false
+        if (current && observing) timer = window.setTimeout(read, 2500)
+      }
     }
-    void read().catch(e => { if (current) fail(describe(e)) })
+    const wake = () => { if (observing && !document.hidden) void read() }
+    window.addEventListener('focus', wake)
+    document.addEventListener('visibilitychange', wake)
+    void read()
     return () => {
       current = false
+      clearTimeout(timer)
+      window.removeEventListener('focus', wake)
+      document.removeEventListener('visibilitychange', wake)
       if (draft.current) {
         clearTimeout(draft.current.timer)
         void persist(draft.current.value).catch(() => {})
         draft.current = null
       }
     }
-  }, [project, section, key, decode])
+  }, [project, section, key, decode, revision])
 
-  function persist(next: T) {
+  function persist(next: T, planRun?: string) {
     const result = (pendingWrites.get(key) ?? Promise.resolve()).then(async () => {
-      const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)] })
+      const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)], planRun })
       version.current = doc.version
       fail('')
     })
@@ -104,11 +130,11 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
     return result
   }
 
-  function save(next: T) {
+  function save(next: T, planRun?: string) {
     set(next)
     if (draft.current) clearTimeout(draft.current.timer)
     draft.current = null
-    return persist(next)
+    return persist(next, planRun)
   }
 
   // Coalesce typing only. Queue checkpoints and explicit actions always save immediately.
@@ -120,5 +146,27 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
       void persist(next).catch(() => {})
     }, 350) }
   }
-  return { data, save, stage, error }
+  async function runPlan(run: (token: string) => Promise<void>) {
+    if (section !== 'agents' || watching || error) return
+    let token: string | undefined
+    try {
+      // Flush the last field before reserving the project. Its pending write
+      // still belongs to the editor, not the queue.
+      if (draft.current) await save(draft.current.value)
+      await pendingWrites.get(key)
+      token = await invoke<string>('begin_plan', { project })
+      if (!token) throw 'Не удалось начать выполнение плана.'
+      await run(token)
+    } catch (e) {
+      fail(describe(e))
+    } finally {
+      if (token) await invoke('end_plan', { token }).catch(e => fail(describe(e)))
+    }
+  }
+  function refresh() {
+    if (!watching) set(undefined)
+    fail('')
+    reload(n => n + 1)
+  }
+  return { data, save, stage, error, watching, runPlan, refresh }
 }

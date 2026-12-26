@@ -42,3 +42,14 @@
 .local .cloud-steps button { justify-self: start; white-space: normal; text-align: left; }
 .local .plan-draft label { min-width: 0; max-width: 100%; }
 .local article[id] { scroll-margin-block-start: 12px; }
+.local .plan-stats h2 { margin-right: auto; }
+.plan-steps { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 7px; }
+.local .plan-steps button { display: flex; justify-content: flex-start; gap: 8px; min-width: 0; border-top: 3px solid var(--edge); background: var(--surface); border-radius: 6px; padding: 9px 10px; }
+.plan-steps svg { flex: none; }
+.plan-steps span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.local .plan-steps .step-done, .local .plan-steps .step-running { color: var(--mint); border-color: currentColor; }
+.local .plan-steps .step-interrupted, .local .plan-steps .step-failed { border-color: #df9549; }
+.local .plan-steps button:hover { border-color: currentColor; }
+.local .plan-report { display: grid; gap: 10px; min-width: 0; }
+.local .plan-report textarea { min-height: 160px; }
+.local article[id]:focus-visible { outline: 2px solid var(--mint); }
