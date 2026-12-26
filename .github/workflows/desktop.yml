@@ -147,6 +147,13 @@ jobs:
           extracted="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
           python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
+      - name: Check one offline night continuation with the packaged Mac app
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon'
+        run: |
+          cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --example agent_fixture
+          app="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          python3 scripts/test-night.py "$app/MacOS/$exe" src-tauri/target/debug/examples/agent_fixture "$RUNNER_TEMP/pult-night"
       - name: Test macOS updates with the packaged application in a disposable directory
         if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon'
         run: /bin/bash scripts/test-update-macos.sh "$PWD/Pult-macOS.zip"

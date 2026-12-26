@@ -28,6 +28,9 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Progress {
+    pub(crate) watch_quota: bool,
+    pub(crate) resume_head: Option<String>,
+    pub(crate) exhausted: Option<(String, String, i64)>,
     pub(crate) checkpoint: Option<crate::chat::checkpoint::Checkpoint>,
     pub context_info: crate::context_log::Info,
     pub partial: String,

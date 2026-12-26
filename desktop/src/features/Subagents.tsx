@@ -1,3 +1,4 @@
+import { agentDuration } from './Activity'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CircleAlert, Network, X } from 'lucide-react'
 import type { ToolAction } from '../ipc/workspace'
@@ -60,7 +61,8 @@ export function Subagents({ agents, profile }: { agents: ToolAction[], profile: 
       {agents.map((a, index) => {
         const name = nameOf(a)
         return <button type="button" key={a.id} className="subagent-circle" data-state={a.status}
-          aria-label={name + ' · ' + tr(state[a.status])} aria-expanded={active === a}
+          aria-label={[name, tr(state[a.status]), a.status !== 'running' && a.durationMs != null && agentDuration(a.durationMs)].filter(Boolean).join(' · ')}
+          aria-expanded={active === a}
           onClick={() => { select(picked === a.id ? '' : a.id); preview('') }}
           onPointerEnter={e => { if (e.pointerType !== 'touch') preview(a.id) }}
           onPointerLeave={() => preview('')}>
@@ -69,6 +71,7 @@ export function Subagents({ agents, profile }: { agents: ToolAction[], profile: 
               <span className="agent-wave">{[0,1,2,3,4].map(i =>
                 <i key={i} style={{animationDelay: '-' + (i*117 + index*235) + 'ms'}} />)}</span>}
           </span>
+          {a.status !== 'running' && a.durationMs != null && <span className="agent-badge" aria-hidden="true">{agentDuration(a.durationMs)}</span>}
           <span className="agent-index" aria-hidden="true">{index+1}</span>
         </button>
       })}
@@ -77,6 +80,7 @@ export function Subagents({ agents, profile }: { agents: ToolAction[], profile: 
       <small>{tr('Codex subagents')} · {profile}</small>
       <strong>{nameOf(active)}</strong>
       {active.detail.includes(' · ') && <span>{active.detail.split(' · ')[1]}</span>}
+      {active.status !== 'running' && active.durationMs != null && <span>{tr('Active time')} · {agentDuration(active.durationMs)}</span>}
       <span className="child-state" data-state={active.status}>{tr(state[active.status])}</span>
       <button type="button" className="icon" aria-label={tr('Close')} onClick={close}><X /></button>
     </div>}

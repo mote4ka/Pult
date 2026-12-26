@@ -2,10 +2,11 @@ import { dispatch, channelKey } from '../state/dispatch'
 import { Unified } from './Unified'
 import { readLinks, webBadge } from './webLinks'
 import { LinkAttachment } from './LinkAttachment'
+import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, UsersRound, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, UsersRound, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -101,6 +102,14 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const consultations = useConsultations(s => s.jobs.filter(j => j.scope === consultScope).length)
   useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
   const { selected: subagents, toggle: toggleSubagents } = useDelegation(consultScope)
+  const nightReady = useNight(s => s.enabled && s.online)
+  const waiting = useNight(s=>s.entries.find(entry=>entry.chat===chat.id))
+  const [armed, arm] = useState('')
+  const nightScope = JSON.stringify([consultScope,channel])
+  const overnight = !local && nightReady && !waiting && armed === nightScope
+  useEffect(() => {
+    if (armed && !overnight) arm('')
+  }, [armed, overnight])
   const composerId = useMemo(() => crypto.randomUUID(), [key])
   const rules = [project.policy, project.allowed, project.restricted, project.blocked, project.note, chat.task]
   const scope = JSON.stringify([key, rules, account?.version, seen])
@@ -285,6 +294,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     setUnsent(undefined)
     setError('')
     setBundle(noBundle)
+    arm('')
     void transmit({
       ...(subagents ? {subagents:true} : {}),
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier },
@@ -302,7 +312,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         // A preflight failure consumes the one-time grant. Offer the text for a new review.
         setUnsent({key:scope,text,context:attachment})
       }
-    }, undefined, delivered, background)
+    }, undefined, delivered, background || overnight, undefined, overnight)
   }
 
   return <div className={chat.turns || pending ? 'chat' : 'chat welcome'}
@@ -454,6 +464,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           </div>}
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
+        {waiting && <PendingNight entry={waiting}/>}
+        {overnight && <small className="subagent-tip">{tr('Background request · one continuation after quota reset within 12 h')}</small>}
         {subagents && <small className="subagent-tip">{tr('Subagents are on for this chat and use extra quota from this account.')}</small>}
         {attachEnabled && <LinkAttachment key={key} text={text} disabled={!!preparing || sending || busy}
           append={value => updateDraft({text:value})} />}
@@ -488,6 +500,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           {auto ? <small className="truncate ml-auto" title="Автоматический выбор модели">{eligible ? selection.model?.label : ''}</small>
             : <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />}
+          {nightReady && !active && !waiting && <button className="icon subagent-toggle" type="button"
+            disabled={!attachEnabled} aria-pressed={overnight} title={tr('Night mode for the next request')}
+            aria-label={tr('Night mode for the next request')} onClick={()=>arm(overnight ? '' : nightScope)}><Moon /></button>}
           <SubagentToggle selected={subagents} toggle={toggleSubagents} disabled={!attachEnabled} />
           {attachEnabled && <button className="icon consult-open" type="button" aria-label={tr('Independent subagents')}
             title={tr('Independent subagents')} onClick={() => showPanel(consultScope)}>

@@ -17,6 +17,10 @@ export function tokenCount(tokens?: number | null) {
   return tokens ? tokens.toLocaleString(locale) + tr(" tokens") : ''
 }
 
+export function agentDuration(ms: number) {
+  return ms < 1000 ? ms + ' ' + tr('ms') : duration(ms)
+}
+
 function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
   const labels = {
     read: [FileSearch, tr('Read file')], list: [FolderOpen, tr('List folder')],
@@ -35,11 +39,12 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
       {running ? <LoaderCircle className="tool-spin" /> : failed ? <XCircle /> : <Icon />}
       <span>{title}</span>
       {item.detail && item.kind !== 'plan' && <span className="tool-path truncate" title={item.detail}>{item.detail.split('\n')[0]}</span>}
+      {item.kind === 'subagent' && item.durationMs != null && !running && <small className="agent-elapsed">{agentDuration(item.durationMs)}</small>}
       <ChevronRight className="tool-caret" />
     </summary>
     <div className="tool-details">
       {item.detail && (item.kind === 'plan' || item.detail.includes('\n') || item.detail.length > 32) && <div>{item.detail}</div>}
-      <small>{[state, item.durationMs != null && item.durationMs + ' ' + tr('ms'),
+      <small>{[state, item.durationMs != null && (item.kind === 'subagent' ? agentDuration(item.durationMs) : item.durationMs + ' ' + tr('ms')),
         item.exitCode != null && tr('Exit code {0}', item.exitCode)].filter(Boolean).join(' · ')}</small>
     </div>
   </details>

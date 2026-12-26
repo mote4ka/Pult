@@ -1,9 +1,11 @@
 pub(crate) mod background;
 pub(crate) mod checkpoint;
 pub(crate) mod consultation;
+pub(crate) mod night;
 mod notice;
 pub(crate) mod queue;
 mod reconnect;
+pub(crate) mod service;
 pub(crate) mod sound;
 pub(crate) mod steer;
 pub(crate) mod telegram;
@@ -189,6 +191,8 @@ impl Runtime {
 pub struct Request {
     #[serde(default)]
     subagents: bool,
+    #[serde(default, rename = "maxSubagents")]
+    max_subagents: Option<u8>,
     chat: String,
     generation: Generation,
     project: String,
@@ -245,6 +249,9 @@ impl Request {
     }
 
     fn prompt(&self) -> Result<String> {
+        if self.max_subagents.is_some_and(|n| !(1..=8).contains(&n)) {
+            return Err(STALE);
+        }
         crate::attachments::validate(&self.attachments)?;
         if (self.text.trim().is_empty() && self.attachments.is_empty())
             || self.text.encode_utf16().count() > 32000
@@ -773,7 +780,7 @@ pub async fn send_message(
     let mut request = request;
     request.authorize_context(&approvals)?;
     let session = state.cursor(&request)?;
-    let result = run_project(&state, &runtime, request, session, stream, None).await;
+    let result = run_project(&state, &runtime, request, session, stream, None, None).await;
     sound::foreground(&state.file, result.is_ok());
     result
 }
@@ -785,6 +792,7 @@ async fn run_project(
     session: Option<String>,
     stream: Channel<Event>,
     checked: Option<Config>,
+    overnight: Option<(night::Mode, bool)>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let prompt = request.prompt()?;
@@ -795,6 +803,7 @@ async fn run_project(
         .as_ref()
         .is_some_and(|earlier| earlier.same_proxy(&cfg));
     cfg.subagents = request.subagents;
+    cfg.max_subagents = request.max_subagents.unwrap_or(4);
     cfg.diagnostics = Some(stream.clone());
     let mut client = tokio::select! {
         biased;
@@ -821,6 +830,19 @@ async fn run_project(
             runtime.prompts.clone(),
         );
     }
+    match &overnight {
+        Some((night::Mode::Watch { .. }, _)) => progress.watch_quota = true,
+        Some((mode @ night::Mode::Resume { head, .. }, _)) => {
+            if client.status.windows.is_empty()
+                || client.status.windows.iter().any(|w| w.left <= 0.0)
+            {
+                return Err(STALE);
+            }
+            night::validate(state, &request, mode, true)?;
+            progress.resume_head = Some(head.clone());
+        }
+        None => {}
+    }
     let id = state.begin(&request)?;
     progress.checkpoint = Some(checkpoint::Checkpoint::new(
         state.clone(),
@@ -829,7 +851,7 @@ async fn run_project(
         started,
     ));
     progress.inbox = Some(runtime.listen(&request, &client.status, Some(id))?);
-    if let Some(review) = request.review {
+    if let Some(review) = request.review.take() {
         progress.context_info.shared = review.shared;
     }
     progress.attachments = std::mem::take(&mut request.attachments);
@@ -841,6 +863,11 @@ async fn run_project(
     let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
     state.complete(id, &outcome, &progress, elapsed)?;
+    if let Some((mode, notify)) = &overnight {
+        if outcome.is_err() && progress.exhausted.is_some() {
+            night::defer(state, &request, &progress, mode, *notify)?;
+        }
+    }
     outcome.map(|_| ())
 }
 
@@ -850,6 +877,7 @@ mod tests {
     pub(super) fn request() -> Request {
         Request {
             subagents: false,
+            max_subagents: None,
             chat: "first".into(),
             generation: Generation {
                 service_tier: None,

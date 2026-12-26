@@ -256,7 +256,9 @@ pub(crate) async fn agent_tasks(
     crate::worker(state, move |db| {
         let tasks = list(&db)?;
         // A short Telegram turn or a model change can fall entirely between polls.
-        if let Some(previous) = revision.filter(|_| db.file.with_extension("telegram").exists()) {
+        if let Some(previous) = revision.filter(|_| {
+            db.file.with_extension("telegram").exists() || db.file.with_extension("night").exists()
+        }) {
             let workspace =
                 Connection::open_with_flags(&db.file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let revision: i64 =

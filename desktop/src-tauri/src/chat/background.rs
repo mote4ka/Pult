@@ -42,6 +42,8 @@ struct Start {
     notify: bool,
     #[serde(default)]
     remote: Option<super::telegram::Permit>,
+    #[serde(default)]
+    night: Option<super::night::Mode>,
     request: Request,
     review: Option<Review>,
 }
@@ -119,6 +121,7 @@ pub(crate) async fn start_agent(
     approvals: State<'_, Approvals>,
     stream: Channel<Value>,
     notify: Option<bool>,
+    night: Option<bool>,
 ) -> std::result::Result<(), String> {
     let mut request = request;
     let _activity = state.activity(false)?;
@@ -138,6 +141,11 @@ pub(crate) async fn start_agent(
     let start = Start {
         notify: notify.unwrap_or(false),
         remote: None,
+        night: if night == Some(true) {
+            Some(super::night::watch(&state)?)
+        } else {
+            None
+        },
         file: state.file.clone(),
         source: state.source.clone(),
         language: crate::language::label("en", "ru", "zh-CN").into(),
@@ -292,8 +300,8 @@ pub(super) async fn submit_remote(
     request.prompt()?;
     store.cursor(&request)?;
     permit.check(store, &request)?;
-    let op = request.operation.clone();
     let start = Start {
+        night: None,
         file: store.file.clone(),
         source: store.source.clone(),
         language: "ru".into(),
@@ -302,6 +310,34 @@ pub(super) async fn submit_remote(
         request,
         review: None,
     };
+    spawn_request(store, start).await
+}
+
+pub(super) async fn submit_continuation(
+    store: &Store,
+    request: Request,
+    mode: super::night::Mode,
+    language: String,
+    notify: bool,
+) -> Result<()> {
+    spawn_request(
+        store,
+        Start {
+            night: Some(mode),
+            file: store.file.clone(),
+            source: store.source.clone(),
+            language,
+            notify,
+            remote: None,
+            request,
+            review: None,
+        },
+    )
+    .await
+}
+
+async fn spawn_request(store: &Store, start: Start) -> Result<()> {
+    let op = start.request.operation.clone();
     let mut cmd = Command::new(crate::companion::prepare(store)?);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
@@ -366,6 +402,9 @@ async fn serve(mut start: Start) -> Result<()> {
     if let Some(permit) = &start.remote {
         permit.check(&db, request)?
     }
+    if let Some(mode @ super::night::Mode::Resume { .. }) = &start.night {
+        super::night::validate(&db, request, mode, false)?;
+    }
     let mut ticket = queue::Ticket::join(&db, request)?;
     let attached = Arc::new(AtomicBool::new(true));
     let (_, _, lease) = queue::endpoint(&db, &request.operation)?;
@@ -422,8 +461,23 @@ async fn serve(mut start: Start) -> Result<()> {
     if let Some(permit) = &start.remote {
         permit.check(&db, &start.request)?
     }
-    let session = db.submitted_cursor(&db.open()?, &start.request)?;
-    let turn = super::run_project(&db, &runtime, start.request, session, stream, Some(config));
+    let current = db.submitted_cursor(&db.open()?, &start.request)?;
+    let session = match &start.night {
+        Some(super::night::Mode::Resume { thread, .. }) if current.is_none() => {
+            Some(thread.clone())
+        }
+        Some(super::night::Mode::Resume { .. }) => return Err(STALE),
+        _ => current,
+    };
+    let turn = super::run_project(
+        &db,
+        &runtime,
+        start.request,
+        session,
+        stream,
+        Some(config),
+        start.night.map(|mode| (mode, start.notify)),
+    );
     tokio::pin!(turn);
     let mut replies = tokio::task::JoinSet::new();
     loop {
@@ -489,7 +543,19 @@ pub(crate) fn main() {
             start.request.project.clone(),
         )
     });
+    let continuation = matches!(start.night, Some(super::night::Mode::Resume { .. })).then(|| {
+        (
+            Store {
+                file: database.clone(),
+                source: start.source.clone(),
+            },
+            start.request.operation.clone(),
+        )
+    });
     let result = tauri::async_runtime::block_on(serve(start));
+    if let Some((store, op)) = continuation {
+        let _ = super::night::pause(&store, &op);
+    }
     if result.is_err() {
         if let Some((store, op, project)) = remote {
             super::telegram::early_failure(&store, &project, &op);

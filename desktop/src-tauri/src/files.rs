@@ -349,6 +349,18 @@ impl FileArea {
         self.grant.prompts = prompts;
     }
 
+    // A child's inspection must never refresh the parent's write precondition.
+    pub(crate) async fn child_read(
+        &mut self,
+        call: &Value,
+        stream: &tauri::ipc::Channel<crate::providers::Event>,
+    ) -> (Value, Option<i64>) {
+        let seen = std::mem::take(&mut self.seen);
+        let result = self.call(call, stream).await;
+        self.seen = seen;
+        result
+    }
+
     pub(crate) fn file_specs(full: bool) -> Value {
         let path_hint = if full {
             "Relative path with / or an absolute local path for external files the user requested. Use . for the project root."
@@ -623,11 +635,11 @@ impl FileArea {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::providers::{Client, Config, Generation, Progress};
 
-    fn fixture() -> (tempfile::TempDir, Store, std::path::PathBuf, String) {
+    pub(crate) fn fixture() -> (tempfile::TempDir, Store, std::path::PathBuf, String) {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
         let project = dir.path().join("project");

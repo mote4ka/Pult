@@ -354,6 +354,7 @@ impl Store {
             return Err(INVALID);
         }
         crate::chat::telegram::before_restore(self)?;
+        crate::chat::night::before_restore(self)?;
         tx.commit()?;
         Ok(())
     }

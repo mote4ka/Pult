@@ -359,8 +359,9 @@ async fn local_subagent_configuration() {
         event_date: None,
     };
     let mut config = Config::new(&profile, data.path()).unwrap();
-    for enabled in [true, false] {
+    for (enabled, limit) in [(true, 1), (true, 8), (false, 4)] {
         config.subagents = enabled;
+        config.max_subagents = limit;
         let mut pipe = initialize(&config, &[]).await.unwrap();
         let reply = rpc(
             &mut pipe,
@@ -373,7 +374,10 @@ async fn local_subagent_configuration() {
         .unwrap();
         let cfg = &reply["config"];
         assert_eq!(cfg["features"]["multi_agent_v2"], enabled);
-        assert_eq!(cfg["features"]["multi_agent_v2_dynamic_tools"], false);
+        assert_eq!(cfg["features"]["multi_agent_v2_dynamic_tools"], enabled);
+        if enabled {
+            assert_eq!(cfg["agents"]["max_concurrent_threads_per_session"], limit);
+        }
         assert_eq!(cfg["features"]["shell_tool"], false);
         assert_eq!(subagents_enabled(&mut pipe).await.unwrap(), enabled);
         pipe.finish().await;
@@ -390,7 +394,7 @@ async fn subagents_report_progress_without_stealing_the_parent_reply() {
         let rules = start["params"]["developerInstructions"].as_str().unwrap();
         assert!(rules.contains("Only use Codex subagent collaboration tools"));
         assert!(rules.contains("followup_task") && rules.contains("spawn_agent"));
-        assert!(rules.contains("Only the parent can call Pult project tools"));
+        assert!(rules.contains("No project tools are available to subagents"));
         assert!(!rules.contains("Never use tools"));
         server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
             "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
@@ -509,4 +513,74 @@ async fn independent_consultation_uses_a_temporary_thread_without_project_tools(
         }
     );
     assert_eq!(reply.unwrap().0, "result");
+}
+
+#[tokio::test]
+async fn subagent_two_rounds_use_the_parent_project_without_write_access() {
+    let (_dir, db, root, id) = crate::files::tests::fixture();
+    std::fs::write(root.join("child.txt"), "alpha").unwrap();
+    let mut progress = Progress {
+        files: db.file_area(&id).unwrap(),
+        ..Default::default()
+    };
+    progress
+        .files
+        .as_mut()
+        .unwrap()
+        .bind("test", "codex", Default::default());
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let child = uuid::Uuid::new_v4().to_string();
+    let (result, ()) = tokio::join!(run_with_agents(&mut pipe, &mut progress, true), async {
+        let start = server.receive("thread/start").await;
+        assert!(start["params"]["dynamicTools"].is_array());
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+            "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
+        server.receive("turn/start").await;
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        let signal = |kind: &str| {
+            json!({"method":"item/completed","params":{"threadId":THREAD,"turnId":"current","item":{
+            "type":"subAgentActivity","agentThreadId":child,"agentPath":"/root/check","kind":kind}}})
+        };
+        for (i, key, turn, tool, success) in [
+            (80, &child[..], "a", "project_read", false),
+            (81, &child, "a", "project_read", true),
+            (82, &child, "a", "project_write", false),
+            (83, &child, "b", "project_read", false),
+            (84, &child, "a", "project_exec", false),
+            (85, &child, "a", "project_read", false),
+            (86, &child, "a", "project_read", false),
+            (87, &child, "b", "project_read", true),
+            (88, THREAD, "current", "project_write", false),
+        ] {
+            match i {
+                81 | 86 => server.send(signal("started")).await,
+                85 | 88 => server.send(signal("completed")).await,
+                _ => {}
+            }
+            server.send(json!({"method":"item/tool/call","id":i,"params":{"threadId":key,"turnId":turn,"tool":tool,"arguments":{
+                "path":"child.txt","content":"new"}}})).await;
+            let mut line = String::new();
+            server.0.read_line(&mut line).await.unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], i);
+            if success {
+                assert_eq!(reply["result"]["success"], true, "{reply}");
+                assert_eq!(reply["result"]["contentItems"][0]["text"], "alpha");
+            } else if key == THREAD {
+                assert_eq!(reply["result"]["success"], false);
+            } else {
+                assert_eq!(reply["error"]["code"], -32601);
+            }
+        }
+        server.delta("current", "parent").await;
+        server.end().await;
+    });
+    assert_eq!(result.unwrap(), "parent");
+    assert_eq!(
+        std::fs::read_to_string(root.join("child.txt")).unwrap(),
+        "alpha"
+    );
 }
