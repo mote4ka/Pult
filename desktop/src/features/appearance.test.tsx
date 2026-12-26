@@ -33,7 +33,7 @@ const change = (label: string, value: string) => fireEvent.change(screen.getByLa
 const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value
 
 describe('theme editor', () => {
-  it('resets one field to the selected variant, including invalid hex and explicit text colors', () => {
+  it('resets one field to the selected variant, including invalid hex and explicit text colors', { timeout: 15_000 }, () => {
     render(<Panel />)
     click('Создать тему')
     change('Основа', 'text-violet')

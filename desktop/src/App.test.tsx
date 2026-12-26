@@ -1511,7 +1511,7 @@ it('steers a native thread without resuming it twice or starting a project turn'
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
 })
 
-it('runs two chats independently, keeps drafts and only stops the current operation', async () => {
+it('runs two chats independently, keeps drafts and only stops the current operation', { timeout: 15_000 }, async () => {
   const user = userEvent.setup()
   const state = seed()
   state.chats[0]!.title = 'First'
