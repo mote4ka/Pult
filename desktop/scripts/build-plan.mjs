@@ -36,6 +36,7 @@ export function buildPlan({ event, ref, mode, run, version, previous = '', messa
   // Check macOS 15 on the first manual run. A full rerun can use another arm64 pool.
   const testMac = Number(attempt) > 1 ? 'macos-latest' : 'macos-15'
   const os = full ? ['windows-latest', mac]
+    : manual && mode === 'Mac Universal' ? ['macos-15-intel']
     : manual && mode === 'Apple Silicon' ? [testMac] : ['windows-latest']
   return { kind, beta, full, os }
 }

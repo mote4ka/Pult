@@ -15,6 +15,7 @@ on:
           - Prepare beta draft
           - Beta Release
           - Apple Silicon
+          - Mac Universal
           - Test all platforms
         default: Windows
 
@@ -23,7 +24,7 @@ permissions:
 
 concurrency:
   # A queued Apple Silicon test does not publish or reserve a release number.
-  group: desktop-${{ github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon' && format('mac-test-{0}', github.sha) || github.event_name == 'pull_request' && github.ref || 'releases' }}
+  group: desktop-${{ github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal') && format('mac-test-{0}-{1}', github.sha, inputs.build) || github.event_name == 'pull_request' && github.ref || 'releases' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -56,7 +57,7 @@ jobs:
       PULT_BETA_BUILD: ${{ needs.plan.outputs.beta }}
     name: Pult / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 65 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,9 +81,16 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Prepare both Mac targets for a Universal test build
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          echo 'PULT_UNIVERSAL=1' >> "$GITHUB_ENV"
+          echo 'CARGO_PROFILE_DEV_DEBUG=0' >> "$GITHUB_ENV"
+          echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
       - run: cargo +stable fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo +stable clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Repeat backup and permission regressions on Apple Silicon
+      - name: Repeat backup and permission regressions on Mac
         if: runner.os == 'macOS'
         run: |
           for attempt in 1 2 3; do
@@ -90,7 +98,7 @@ jobs:
           done
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
       - name: Verify Codex Web in the main window without signing in
-        if: github.event_name == 'workflow_dispatch' && (inputs.build == 'Test all platforms' || inputs.build == 'Apple Silicon')
+        if: github.event_name == 'workflow_dispatch' && (inputs.build == 'Test all platforms' || inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
         run: cargo +stable run --locked --manifest-path src-tauri/Cargo.toml --example inline_web
       - name: Build Windows executable and per-user installer
         if: runner.os == 'Windows'
@@ -116,17 +124,27 @@ jobs:
           if-no-files-found: error
       - name: Build macOS application
         if: runner.os == 'macOS'
-        run: npm run tauri -- build --bundles app
-      - name: Verify Apple Silicon application and packaged ZIP
+        run: |
+          if [[ "${PULT_UNIVERSAL:-}" == 1 ]]; then
+            npm run tauri -- build --target universal-apple-darwin --bundles app
+            echo 'PULT_BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle/macos/Pult.app' >> "$GITHUB_ENV"
+          else
+            npm run tauri -- build --bundles app
+            echo 'PULT_BUNDLE=src-tauri/target/release/bundle/macos/Pult.app' >> "$GITHUB_ENV"
+          fi
+      - name: Verify arm64 application and packaged ZIP
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          app=src-tauri/target/release/bundle/macos/Pult.app
+          app="$PULT_BUNDLE"
           verify_app() {
             local exe
             exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")
             test -x "$1/Contents/MacOS/$exe"
             lipo "$1/Contents/MacOS/$exe" -verify_arch arm64
+            if [[ "${PULT_UNIVERSAL:-}" == 1 ]]; then
+              lipo "$1/Contents/MacOS/$exe" -verify_arch x86_64
+            fi
             codesign --verify --deep --strict "$1"
           }
           # Seal an unsigned bundle or a linker-only ad hoc signature. Keep Developer ID intact.
@@ -148,14 +166,14 @@ jobs:
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
           python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
       - name: Check one offline night continuation with the packaged Mac app
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon'
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
         run: |
           cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --example agent_fixture
           app="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           python3 scripts/test-night.py "$app/MacOS/$exe" src-tauri/target/debug/examples/agent_fixture "$RUNNER_TEMP/pult-night"
       - name: Test macOS updates with the packaged application in a disposable directory
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon'
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
         run: /bin/bash scripts/test-update-macos.sh "$PWD/Pult-macOS.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'

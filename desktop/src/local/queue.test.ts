@@ -19,9 +19,9 @@ describe('project queue', () => {
     await done
     expect(plan.tasks.map(t => t.state)).toEqual(['done', 'cancelled', 'done'])
     expect(run).toHaveBeenCalledTimes(2)
-    expect(run).toHaveBeenNthCalledWith(1, fast, expect.not.stringContaining(plan.memory), expect.anything(), plan.tasks[0]!.id)
-    expect(run).toHaveBeenNthCalledWith(2, coder, expect.stringContaining(plan.memory), expect.anything(), plan.tasks[2]!.id)
-    expect(run).toHaveBeenNthCalledWith(2, coder, expect.stringContaining('Результат'), expect.anything(), plan.tasks[2]!.id)
+    expect(run).toHaveBeenNthCalledWith(1, fast, expect.not.stringContaining(plan.memory), expect.anything(), plan.tasks[0]!.id, plan.tasks[0]!.attempts?.[0]?.operation)
+    expect(run).toHaveBeenNthCalledWith(2, coder, expect.stringContaining(plan.memory), expect.anything(), plan.tasks[2]!.id, plan.tasks[2]!.attempts?.[0]?.operation)
+    expect(run).toHaveBeenNthCalledWith(2, coder, expect.stringContaining('Результат'), expect.anything(), plan.tasks[2]!.id, plan.tasks[2]!.attempts?.[0]?.operation)
     expect(forReview(plan)).not.toContain(plan.memory)
     expect(forReview(plan)).not.toContain('Исполнитель')
     expect(prompt(plan, { ...plan.tasks[2]!, previous: false })).not.toContain('Результат')
@@ -185,5 +185,56 @@ describe('parallel local plans', () => {
     for (const deps of [[plan.tasks[1]!.id],[plan.tasks[0]!.id],['unknown'],[null],{}]) {
       expect(()=>restore(JSON.stringify({...plan,tasks:[{...plan.tasks[0],dependsOn:deps},...plan.tasks.slice(1)]}))).toThrow()
     }
+  })
+})
+
+describe('attempt checkpoints', () => {
+  it('records the actual operation and recipient before send and does not replay a lost response', async()=>{
+    const source = {...pair(),project:'p',revision:7}
+    let saved:Plan=source
+    const sent:string[]=[]
+    const run = vi.fn(async (_m:unknown,_input:string,_signal:AbortSignal,id:string,operation:string)=>{
+      const step=saved.tasks.find(t=>t.id===id)!
+      expect(step.attempts?.at(-1)).toMatchObject({operation,revision:7,model:step.model,state:'running',number:1})
+      sent.push(operation)
+      return 'OK'
+    })
+    let last=''
+    await new Queue(source,models,async next=>{
+      saved=next
+      if (next.tasks[0]?.state==='done' && next.tasks[1]?.state==='running') last=JSON.stringify(next)
+    },run).start()
+    expect(new Set(sent).size).toBe(3)
+    const recovered=restore(last,'p')
+    expect(recovered.tasks.map(t=>t.state)).toEqual(['done','interrupted','queued'])
+    expect(recovered.tasks[1]?.attempts?.[0]?.state).toBe('interrupted')
+    const retry=vi.fn(async()=> 'manually resumed')
+    const save=async (next:Plan)=>{saved=next}
+    await new Queue(recovered,models,save,retry).start()
+    expect(retry).not.toHaveBeenCalled()
+    recovered.tasks[1]!.state='queued'
+    await new Queue(recovered,models,save,retry).start()
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(saved.tasks.map(t=>t.attempts?.length)).toEqual([1,2,1])
+    const attempts=saved.tasks[1]!.attempts!
+    expect(attempts.map(a=>[a.number,a.state])).toEqual([[1,'interrupted'],[2,'done']])
+    expect(attempts[1]!.operation).not.toBe(attempts[0]!.operation)
+  })
+
+  it('two windows with the same revision cannot both send after a compare-and-swap conflict', async()=>{
+    const plan=create()
+    let version=0
+    const send=vi.fn(async()=> 'ok')
+    function windowQueue() {
+      let expected=0
+      return new Queue(plan,models,async ()=>{
+        if(expected!==version) throw Error('stale')
+        expected=++version
+      },send)
+    }
+    const a=windowQueue(),b=windowQueue()
+    const result=await Promise.allSettled([a.start(),b.start()])
+    expect(result.map(r=>r.status).sort()).toEqual(['fulfilled','rejected'])
+    expect(send).toHaveBeenCalledTimes(3)
   })
 })

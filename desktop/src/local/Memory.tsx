@@ -43,6 +43,19 @@ function useLibrary(project: string) {
 }
 
 const Library = createContext<ReturnType<typeof useLibrary> | null>(null)
+
+// A pinned choice is just a set of versioned references in this project.
+// Resolve again for review. The native sender checks the exact suffix in SQLite.
+export function useStepMemory() {
+  const { project, entries, loading, error } = useContext(Library)!
+  return (records: Reference[] | undefined, model: string) => {
+    if (!records?.length) return { suffix: '', stale: false }
+    const chosen = records.flatMap(ref => entries.filter(e => e.id === ref.id && e.version === ref.version))
+    if (loading || error || chosen.length !== records.length) return { suffix: '', stale: true }
+    const suffix = chosen.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
+    return { suffix, stale:false, selection: { project, model, records } }
+  }
+}
 export function MemoryProvider({ project, children }: { project: string, children: ReactNode }) {
   const library = useLibrary(project)
   return <Library.Provider value={library}>{children}</Library.Provider>
@@ -111,8 +124,7 @@ export function MemoryPanel({ busy }: { busy: boolean }) {
   </section>
 }
 
-// Mounted under a recipient-specific key. References live only in this view,
-// never in the saved queue, and editing a selected entry invalidates the preview.
+// Choices are transient unless the user explicitly pins them on a local step.
 export function MemoryPicker({ model, recipient, base, local, disabled, children }: {
   model: string, recipient: string, base: string, local?: boolean, disabled: boolean,
   children: (text: string, memory?: Selection) => ReactNode

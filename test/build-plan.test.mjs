@@ -21,6 +21,13 @@ test('manual Apple Silicon checks can switch arm64 images on rerun without publi
   assert.deepEqual(plan({ ...manual, attempt: '2' }).os, all)
 })
 
+test('a Universal Mac fallback is a manual check and cannot change release runners', () => {
+  const mode = 'Mac Universal'
+  assert.deepEqual(plan({...manual,mode}),{kind:'check',beta:'',full:false,os:['macos-15-intel']})
+  assert.deepEqual(plan({mode,event:'pull_request'}).os,['windows-latest'])
+  assert.deepEqual(plan({mode,ref:'refs/tags/v0.11.0'}).os,all)
+})
+
 test('a final release line opts only a main push into one parallel beta release', () => {
   const message = 'Update the app\r\n\r\nPult-Release: all\r\n'
   assert.deepEqual(plan({ message }), plan(manual))

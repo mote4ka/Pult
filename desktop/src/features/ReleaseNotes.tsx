@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.32.3', 'Draft a plan with Ollama or by hand, pin decisions to steps and review each attempt.'],
   ['0.32.2', "Pult Service keeps night tasks running after you close the app."],
   ['0.32.2', "Subagents can read project files. Set their limit in General and see active time in chat."],
   ['0.32.2', "Night mode can resume a task once after a verified quota reset on the same account."],

@@ -31,3 +31,10 @@
 .memory-list label { display: block; cursor: pointer; white-space: pre-wrap; }
 .memory-picker { grid-template-columns: minmax(0, 1fr); }
 .memory-preview { padding: 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); }
+.plan-draft { border-top: 1px solid var(--edge); padding-top: 14px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.plan-draft h2 { display: flex; align-items: center; gap: 8px; }
+.plan-draft h2 svg { color: var(--mint); }
+.plan-draft button { justify-self: start; }
+.local .attempts { display: grid; gap: 6px; font-size: 13px; }
+.local .attempts code { user-select: all; overflow-wrap: anywhere; }
+.local .local-row > button { white-space: normal; }

@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Draft a plan with Ollama or by hand, pin decisions to steps and review each attempt.": ["Составляйте план вручную или с Ollama, выбирайте решения для шагов и проверяйте журнал попыток.", "手动或使用 Ollama 起草计划，为步骤选择决策并查看每次尝试。"],
   "When an Ollama model changes, earlier messages stay visible and are left out of new requests.": ["После смены модели Ollama прежние сообщения остаются на экране и не попадают в новые запросы.", "更换 Ollama 模型后，之前的消息仍然可见，但不会发送给新模型。"],
   "Run independent Ollama agents together and let an editor wait for their replies.": ["Запускайте независимых агентов Ollama параллельно. Редактор дождётся их ответов.", "并行运行独立的 Ollama 智能体，编辑智能体将等待它们的回复。"],
   "On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.": ["На Mac переключайте разделы через меню «Переход». Подключить веб-профиль можно из списка получателей чата.", "在 Mac 上可通过“前往”菜单切换视图。在聊天收件人列表中关联网页配置。"],

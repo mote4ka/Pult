@@ -5,12 +5,25 @@ export const states = {
   cancelled: 'Отменено', interrupted: 'Прервано', failed: 'Ошибка',
 }
 
+type Attempt = {
+  operation: string, number: number, revision: number, model: LocalModel,
+  state: Exclude<keyof typeof states, 'queued'>, started: number, ended?: number,
+}
+
 export type Task = {
   id: string, role: string, input: string, expected: string, model: LocalModel,
   dependsOn?: string[],
+  attempts?: Attempt[],
+  records?: {id:string, version:string}[],
   state: keyof typeof states, memory: boolean, previous: boolean, answer: string, error: string,
 }
-export type Plan = { parallelism?: number, goal: string, memory: string, tasks: Task[] }
+export type Plan = {
+  project?: string, revision?: number, parallelism?: number, goal: string, memory: string, tasks: Task[],
+}
+
+export function editPlan(plan: Plan, patch: Partial<Plan>): Plan {
+  return { ...plan, ...patch, revision: (plan.revision ?? 0) + 1 }
+}
 
 export function task(role: string, input: string, expected: string, model: LocalModel, previous = false): Task {
   return { id: crypto.randomUUID(), role, input, expected, model, previous, memory: false, state: 'queued', error: '', answer: '' }
@@ -53,19 +66,32 @@ export function prepareParallel(goal: string, models: LocalModel[]): Task[] {
   ]
 }
 
-export function restore(body: string): Plan {
-  const { goal = '', tasks = [], memory = '', parallelism = 1 } = JSON.parse(body)
+export function restore(body: string, scope?: string): Plan {
+  const { goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
   const invalid = 'Не удалось прочитать очередь проекта.'
+  if ((project !== undefined && (typeof project !== 'string' || (scope !== undefined && project !== scope)))
+    || !Number.isSafeInteger(revision) || revision < 0) throw invalid
   if (typeof goal !== 'string' || typeof memory !== 'string' || !Array.isArray(tasks) || tasks.length > 12) throw invalid
   const ids = new Set<string>()
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4) throw invalid
-  return { goal, memory, parallelism, tasks: tasks.map((t: Task) => {
+  return { goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
       || typeof t.previous !== 'boolean' || [t.id, t.input, t.role, t.expected, t.answer, t.error,
         t.model?.name, t.model?.digest].some(s => typeof s !== 'string')) throw invalid
     const deps = t.dependsOn
-    if (!t.id || (deps !== undefined && (!Array.isArray(deps) || new Set(deps).size !== deps.length ||
-      deps.some(id => !ids.has(id))))) throw invalid
+    if (!t.id) throw invalid
+    if (deps !== undefined && (!Array.isArray(deps) || new Set(deps).size !== deps.length ||
+      deps.some(id => !ids.has(id)))) throw 'Проверьте зависимости шага «' + t.role + '». Возможен цикл или ссылка на отсутствующий шаг.'
+    if (t.records !== undefined && (!project || !Array.isArray(t.records) || t.records.length > 12 ||
+      t.records.some(r=>typeof r?.id !== 'string' || typeof r.version !== 'string') ||
+      new Set(t.records.map(r=>r.id)).size !== t.records.length)) throw invalid
+    if (t.attempts !== undefined) {
+      if (!Array.isArray(t.attempts) || t.attempts.length > 20 || t.attempts.some(a =>
+        !a || typeof a.operation !== 'string' || !Number.isSafeInteger(a.number) || a.number < 1 ||
+        !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) ||
+        typeof a.model?.name !== 'string' || typeof a.model.digest !== 'string' || !Object.hasOwn(states, a.state))) throw invalid
+      t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
+    }
     ids.add(t.id)
     return t.state === 'running' ? { ...t, state: 'interrupted', error: 'Повторите вручную.' } : t
   }) }
@@ -86,7 +112,7 @@ export function forReview(plan: Plan) {
   return [plan.goal, ...plan.tasks.filter(t => t.state === 'done').map(t => t.role + '\n' + t.answer)].join('\n\n')
 }
 
-type Run = (model: LocalModel, text: string, signal: AbortSignal, taskId: string) => Promise<string>
+type Run = (model: LocalModel, text: string, signal: AbortSignal, taskId: string, operation: string) => Promise<string>
 type Save = (plan: Plan) => Promise<void>
 
 export class Queue {
@@ -124,18 +150,22 @@ export class Queue {
 
   private async execute(current: Task) {
     const { id, model } = current
+    const history = current.attempts ?? []
+    const attempt: Attempt = { operation:'local:' + crypto.randomUUID(), model, state:'running',
+      number:(history.at(-1)?.number ?? 0)+1, revision:this.plan.revision ?? 0, started:Date.now() }
+    const recent = history.slice(-19)
     const controller = new AbortController()
     this.active.set(id, controller)
     try {
-      await this.commit(id, { state: 'running', error: '' })
-      let result: Partial<Task>
+      await this.commit(id, { state: 'running', error: '', attempts:[...recent,attempt] })
+      let result: Partial<Task> & {state:Attempt['state']}
       try {
         controller.signal.throwIfAborted()
         if (!this.models.some(m => same(m, model))) throw 'Модель изменилась. Выберите её заново.'
         const input = prompt(this.plan, current)
         if (!current.role.trim() || !current.input.trim() || !current.expected.trim()) throw 'Заполните роль, задачу и ожидаемый результат.'
         if (input.length > 32000) throw 'Сократите запрос или исключите предыдущие ответы.'
-        const answer = await this.run(model, input, controller.signal, id)
+        const answer = await this.run(model, input, controller.signal, id, attempt.operation)
         controller.signal.throwIfAborted()
         result = { state: 'done', answer }
       } catch (e) {
@@ -144,7 +174,7 @@ export class Queue {
         result = { state: cancelled ? 'cancelled' : 'failed', error: cancelled ? '' :
           typeof e === 'string' ? e : 'Ошибка выполнения. Проверьте Ollama.' }
       }
-      await this.commit(id, result)
+      await this.commit(id, { ...result, attempts:[...recent,{ ...attempt,state:result.state,ended:Date.now() }] })
     } finally {
       this.active.delete(id)
     }

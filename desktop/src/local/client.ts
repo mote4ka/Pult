@@ -38,8 +38,9 @@ export function conversation(rows: LocalTurn[], model: LocalModel, text: string)
 }
 
 export async function generate(model: LocalModel, messages: Message[], signal: AbortSignal,
-  onDelta: (delta: string) => void = () => {}, memory?: Selection, group?: { id: string, limit: number }) {
-  const operation = 'local:' + crypto.randomUUID()
+  onDelta: (delta: string) => void = () => {}, memory?: Selection, group?: { id: string, limit: number },
+  options?: { draftPlan?: boolean, operation?: string }) {
+  const operation = options?.operation ?? 'local:' + crypto.randomUUID()
   const stream = new Channel<string>()
   let active = true
   stream.onmessage = delta => { if (active && !signal.aborted) onDelta(delta) }
@@ -47,7 +48,7 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   signal.throwIfAborted()
   signal.addEventListener('abort', stop)
   try {
-    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group })
+    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group, draftPlan: options?.draftPlan })
     signal.throwIfAborted()
     return answer
   } finally {
@@ -58,20 +59,27 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
 
 type Document = { version: number, body: string }
 
-// Each instance is keyed by project. Serialize writes and reject stale windows in SQLite.
+// A remount can happen before the writer from the previous view has reached
+// SQLite. Wait for that writer without sharing versions between mounted views.
+const pendingWrites = new Map<string,Promise<void>>()
+
 export function useDocument<T>(project: string, section: 'chat' | 'agents', decode: (body: string) => T) {
   const [data, set] = useState<T>()
   const [error, fail] = useState('')
   const version = useRef(0)
-  const writes = useRef(Promise.resolve())
+  const key = section + ':' + project
   const draft = useRef<{ timer: number, value: T } | null>(null)
   useEffect(() => {
     let current = true
-    void invoke<Document>('local_document', { project, section, change: null }).then(doc => {
+    const read = async () => {
+      await pendingWrites.get(key)
+      if (!current) return
+      const doc = await invoke<Document>('local_document', { project, section, change: null })
       if (!current) return
       version.current = doc.version
       set(decode(doc.body))
-    }).catch(e => { if (current) fail(describe(e)) })
+    }
+    void read().catch(e => { if (current) fail(describe(e)) })
     return () => {
       current = false
       if (draft.current) {
@@ -80,15 +88,19 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
         draft.current = null
       }
     }
-  }, [project, section, decode])
+  }, [project, section, key, decode])
 
   function persist(next: T) {
-    const result = writes.current.then(async () => {
+    const result = (pendingWrites.get(key) ?? Promise.resolve()).then(async () => {
       const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)] })
       version.current = doc.version
       fail('')
     })
-    writes.current = result.catch(e => fail(describe(e)))
+    const settled = result.catch(e => fail(describe(e)))
+    pendingWrites.set(key, settled)
+    void settled.then(() => {
+      if (pendingWrites.get(key) === settled) pendingWrites.delete(key)
+    })
     return result
   }
 

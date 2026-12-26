@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.32.2 · Apple Silicon beta** · [Mac installation guide](desktop/README.md#обновление-на-mac) · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.32.3 · Apple Silicon beta** · [Mac installation guide](desktop/README.md#обновление-на-mac) · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Aintegration%2Fpult-031) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 Project chats show connection progress and save partial replies locally. Independent Codex subagents can use separate accounts and models. Review text before passing a result or resuming an interrupted task with another account.
 

@@ -144,7 +144,7 @@ fn frame(
     Ok(done)
 }
 
-fn payload(model: &Model, messages: &[Message], economy: bool) -> Value {
+fn payload(model: &Model, messages: &[Message], economy: bool, draft_plan: bool) -> Value {
     let mut body = json!({
         "model":model.name, "messages":messages, "stream":true, "options":{"num_predict":1024}
     });
@@ -154,12 +154,18 @@ fn payload(model: &Model, messages: &[Message], economy: bool) -> Value {
         body["keep_alive"] = json!(0);
         body["options"] = json!({"num_ctx":4096,"num_predict":512,"num_thread":2});
     }
+    if draft_plan {
+        body["format"] = serde_json::from_str(include_str!("plan.schema.json"))
+            .expect("valid bundled plan schema");
+        body["options"]["temperature"] = json!(0);
+    }
     body
 }
 
 async fn generate(
     model: Model,
     economy: bool,
+    draft_plan: bool,
     messages: Vec<Message>,
     memory: Option<(&Store, &crate::memory::Selection)>,
     mut emit: impl FnMut(&str) -> Result<()>,
@@ -197,7 +203,7 @@ async fn generate(
     }
     let mut res = checked(
         http.post(format!("{BASE}/chat"))
-            .json(&payload(&model, &messages, economy)),
+            .json(&payload(&model, &messages, economy, draft_plan)),
     )
     .await?;
     let mut answer = String::new();
@@ -238,13 +244,18 @@ pub async fn ollama_chat(
     economy: Option<bool>,
     memory: Option<crate::memory::Selection>,
     group: Option<crate::chat::LocalGroup>,
+    draft_plan: Option<bool>,
 ) -> Result<String> {
+    let planning = draft_plan.unwrap_or(false);
+    if planning && (messages.len() != 1 || memory.is_some() || group.is_some()) {
+        return Err(INVALID);
+    }
     let _active = store.activity(false)?;
     let (_guard, stop) = runtime.register_local(&operation, group)?;
     tokio::select! {
         biased;
         _=stop=>Err(Failure("Запрос остановлен.")),
-        reply=generate(model,economy.unwrap_or(true),messages,memory.as_ref().map(|m|(store.inner(),m)),|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
+        reply=generate(model,economy.unwrap_or(true),planning,messages,memory.as_ref().map(|m|(store.inner(),m)),|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
     }
 }
 
@@ -257,14 +268,22 @@ mod tests {
             name: "qwen".into(),
             digest: "a".repeat(64),
         };
-        let low = payload(&m, &[], true);
+        let low = payload(&m, &[], true, false);
         assert_eq!(low["keep_alive"], 0);
         assert_eq!(low["options"]["num_thread"], 2);
         assert_eq!(low["options"]["num_ctx"], 4096);
         assert_eq!(low["options"]["num_predict"], 512);
-        let regular = payload(&m, &[], false);
+        let regular = payload(&m, &[], false, false);
         assert!(regular.get("keep_alive").is_none());
         assert_eq!(regular["options"]["num_predict"], 1024);
+        assert!(regular.get("format").is_none());
+        let draft = payload(&m, &[], true, true);
+        assert_eq!(
+            draft["format"]["required"],
+            json!(["approach", "checks", "summary"])
+        );
+        assert_eq!(draft["options"]["temperature"], 0);
+        assert_eq!(draft["keep_alive"], 0);
     }
 
     #[test]
@@ -308,6 +327,7 @@ mod tests {
         let text = generate(
             model,
             true,
+            false,
             vec![Message {
                 role: "user".into(),
                 content: "Сколько будет 2 + 2? Ответь одной цифрой.".into(),
