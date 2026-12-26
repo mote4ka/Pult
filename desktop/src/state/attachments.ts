@@ -101,26 +101,37 @@ async function docx(data: Uint8Array) {
     Array.from(p.getElementsByTagNameNS('*', 't'), t => t.textContent).join('')).join('\n')
 }
 
-async function pdf(data: Uint8Array) {
+async function pdfPages(data: Uint8Array) {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default
   const task = pdfjs.getDocument({ data, useWorkerFetch: false, useWasm: false, disableFontFace: true, enableXfa: false })
   try {
     const doc = await task.promise
     if (doc.numPages > 100) throw new FileError('Use a PDF of up to 100 pages.')
-    let text = ''
+    const pages:string[]=[]
+    let total=0
     for (let i = 1; i <= doc.numPages; i++) {
+      let text=''
       const page = await doc.getPage(i)
       const content = await page.getTextContent()
       for (const item of content.items) {
         if ('str' in item) text += item.str + (item.hasEOL ? '\n' : ' ')
-        if (text.length > 100_000) throw new FileError('Documents exceed 100,000 characters.')
+        if (total+text.length > 100_000) throw new FileError('Documents exceed 100,000 characters.')
       }
-      text += '\n'
+      pages.push(text)
+      total+=text.length+1
       page.cleanup()
     }
-    return text
+    return pages
   } finally { await task.destroy() }
+}
+
+export async function studyPages(file: File) {
+  if(file.size>16*mib)throw new FileError('Choose files up to 16 MiB each.')
+  if(!file.size || !/\.pdf$/i.test(file.name))throw new FileError(invalid)
+  const pages=await pdfPages(await bytes(file))
+  if(!pages.some(page=>page.trim()))throw new FileError('No readable text. For scans, attach an image.')
+  return pages
 }
 
 async function prepare(file: File): Promise<Upload> {
@@ -130,7 +141,7 @@ async function prepare(file: File): Promise<Upload> {
     return image(file)
   }
   const raw = await bytes(file)
-  const text = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? await pdf(raw)
+  const text = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? (await pdfPages(raw)).join('\n')+'\n'
     : /\.docx$/i.test(file.name) ? await docx(raw) : decode(raw)
   if (!text.trim()) throw new FileError('No readable text. For scans, attach an image.')
   if (text.includes('\0')) throw new FileError(invalid)

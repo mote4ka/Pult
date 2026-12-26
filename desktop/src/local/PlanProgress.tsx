@@ -1,3 +1,4 @@
+import { AgentStats } from './AgentStats'
 import { useState } from 'react'
 import { Check, Circle, CircleAlert, Clock, Copy, Loader, X } from 'lucide-react'
 import { states, waitingFor, type Plan } from './queue'
@@ -21,6 +22,7 @@ export function PlanProgress({plan}: {plan:Plan}) {
       {!!attempts.length && <small>Попыток в журнале · {attempts.length}</small>}
       {!!measured.length && <small>Codex · {tokens.toLocaleString()} токенов · с данными {measured.length} из {attempts.filter(a=>a.model.provider==='codex').length}</small>}
     </div>
+    <AgentStats plan={plan}/>
     <nav className="plan-steps" aria-label="Перейти к шагу плана">
       {plan.tasks.map((t,i)=>{
         const waiting=t.state==='queued' && waitingFor(plan,t).length>0

@@ -68,3 +68,13 @@
 .plan-transfer small { display:block; }
 .transfer-preview { overflow:auto; max-height:310px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .transfer-preview > div { border-top:1px solid var(--edge); padding:10px 0; }
+.local details.study { display:block; }
+.study > * + * { margin-top:12px; }
+.study small, .study label, .study strong { display:block; }
+.study-notes { overflow:auto; max-height:380px; }
+.study-notes > div { border-top:1px solid var(--edge); padding:10px 0; }
+.study-page { padding:12px; margin-top:8px; background:var(--surface); border-radius:8px; user-select:text; }
+.plan-agent-totals { overflow-x:auto; }
+.plan-agent-totals table { width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
+.plan-agent-totals td, .plan-agent-totals th { padding:5px; text-align:right; }
+.plan-agent-totals :is(td,th):first-child { text-align:left; }

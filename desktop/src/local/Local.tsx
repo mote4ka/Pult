@@ -1,3 +1,4 @@
+import { Study } from './Study'
 import { MemoryProvider } from './Memory'
 import { Economy } from './Economy'
 import { Agents } from './AgentQueue'
@@ -116,6 +117,7 @@ export function Local({ project, review, host }: { project: string, review: (tex
       <button className="plain" disabled={loading} onClick={() => void refresh()}><RefreshCw />Обновить модели</button>
     </div>
     <Economy />
+    <Study key={project}/>
     {problem && <p className="warning" role="alert">{problem}</p>}
     {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите локальную модель по вашему выбору.{host && ' В очереди можно назначить шаг Codex без Ollama.'}</p>}
     <div className="local-row">
