@@ -38,3 +38,7 @@
 .local .attempts { display: grid; gap: 6px; font-size: 13px; }
 .local .attempts code { user-select: all; overflow-wrap: anywhere; }
 .local .local-row > button { white-space: normal; }
+.local .cloud-steps { display: grid; gap: 8px; padding: 14px; background: var(--surface); border-radius: 12px; }
+.local .cloud-steps button { justify-self: start; white-space: normal; text-align: left; }
+.local .plan-draft label { min-width: 0; max-width: 100%; }
+.local article[id] { scroll-margin-block-start: 12px; }

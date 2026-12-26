@@ -5,13 +5,26 @@ export const states = {
   cancelled: 'Отменено', interrupted: 'Прервано', failed: 'Ошибка',
 }
 
+export type CodexModel = {
+  provider: 'codex', profile: string, identity: string, version: string, name: string, effort: string | null,
+}
+export type StepModel = (LocalModel & {provider?: 'ollama'}) | CodexModel
+
+function validModel(model: StepModel, project?: string) {
+  if (!model || typeof model.name !== 'string') return false
+  if (model.provider === 'codex') return !!project && !!model.name &&
+    [model.profile, model.identity, model.version].every(v => typeof v === 'string' && v.length > 0) &&
+    (model.effort === null || typeof model.effort === 'string')
+  return (model.provider === undefined || model.provider === 'ollama') && typeof model.digest === 'string'
+}
+
 type Attempt = {
-  operation: string, number: number, revision: number, model: LocalModel,
+  operation: string, number: number, revision: number, model: StepModel, tokens?: number,
   state: Exclude<keyof typeof states, 'queued'>, started: number, ended?: number,
 }
 
 export type Task = {
-  id: string, role: string, input: string, expected: string, model: LocalModel,
+  id: string, role: string, input: string, expected: string, model: StepModel,
   dependsOn?: string[],
   attempts?: Attempt[],
   records?: {id:string, version:string}[],
@@ -25,7 +38,7 @@ export function editPlan(plan: Plan, patch: Partial<Plan>): Plan {
   return { ...plan, ...patch, revision: (plan.revision ?? 0) + 1 }
 }
 
-export function task(role: string, input: string, expected: string, model: LocalModel, previous = false): Task {
+export function task(role: string, input: string, expected: string, model: StepModel, previous = false): Task {
   return { id: crypto.randomUUID(), role, input, expected, model, previous, memory: false, state: 'queued', error: '', answer: '' }
 }
 
@@ -76,8 +89,8 @@ export function restore(body: string, scope?: string): Plan {
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4) throw invalid
   return { goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
-      || typeof t.previous !== 'boolean' || [t.id, t.input, t.role, t.expected, t.answer, t.error,
-        t.model?.name, t.model?.digest].some(s => typeof s !== 'string')) throw invalid
+      || typeof t.previous !== 'boolean' || !validModel(t.model,project) ||
+      [t.id, t.input, t.role, t.expected, t.answer, t.error].some(s => typeof s !== 'string')) throw invalid
     const deps = t.dependsOn
     if (!t.id) throw invalid
     if (deps !== undefined && (!Array.isArray(deps) || new Set(deps).size !== deps.length ||
@@ -89,7 +102,8 @@ export function restore(body: string, scope?: string): Plan {
       if (!Array.isArray(t.attempts) || t.attempts.length > 20 || t.attempts.some(a =>
         !a || typeof a.operation !== 'string' || !Number.isSafeInteger(a.number) || a.number < 1 ||
         !Number.isSafeInteger(a.revision) || a.revision < 0 || !Number.isSafeInteger(a.started) ||
-        typeof a.model?.name !== 'string' || typeof a.model.digest !== 'string' || !Object.hasOwn(states, a.state))) throw invalid
+        !validModel(a.model,project) || !Object.hasOwn(states, a.state) ||
+        (a.tokens !== undefined && (!Number.isSafeInteger(a.tokens) || a.tokens<0)))) throw invalid
       t.attempts = t.attempts.map(a=>a.state === 'running' ? {...a,state:'interrupted'} : a)
     }
     ids.add(t.id)
@@ -113,6 +127,8 @@ export function forReview(plan: Plan) {
 }
 
 type Run = (model: LocalModel, text: string, signal: AbortSignal, taskId: string, operation: string) => Promise<string>
+export type CodexRun = (target: CodexModel, text: string, signal: AbortSignal, taskId: string, operation: string) =>
+  Promise<{answer:string, tokens?:number}>
 type Save = (plan: Plan) => Promise<void>
 
 export class Queue {
@@ -148,10 +164,11 @@ export class Queue {
     for (const controller of this.active.values()) controller.abort()
   }
 
-  private async execute(current: Task) {
+  private async execute(current: Task, cloud?: CodexRun) {
     const { id, model } = current
     const history = current.attempts ?? []
-    const attempt: Attempt = { operation:'local:' + crypto.randomUUID(), model, state:'running',
+    const operation = (model.provider === 'codex' ? '' : 'local:') + crypto.randomUUID()
+    const attempt: Attempt = { operation, model, state:'running',
       number:(history.at(-1)?.number ?? 0)+1, revision:this.plan.revision ?? 0, started:Date.now() }
     const recent = history.slice(-19)
     const controller = new AbortController()
@@ -159,28 +176,37 @@ export class Queue {
     try {
       await this.commit(id, { state: 'running', error: '', attempts:[...recent,attempt] })
       let result: Partial<Task> & {state:Attempt['state']}
+      let tokens: number | undefined
       try {
         controller.signal.throwIfAborted()
-        if (!this.models.some(m => same(m, model))) throw 'Модель изменилась. Выберите её заново.'
         const input = prompt(this.plan, current)
         if (!current.role.trim() || !current.input.trim() || !current.expected.trim()) throw 'Заполните роль, задачу и ожидаемый результат.'
         if (input.length > 32000) throw 'Сократите запрос или исключите предыдущие ответы.'
-        const answer = await this.run(model, input, controller.signal, id, attempt.operation)
+        let answer: string
+        if (model.provider === 'codex') {
+          if (!cloud) throw 'Сначала подтвердите отправку в Codex.'
+          const response = await cloud(model,input,controller.signal,id,operation)
+          answer = response.answer
+          tokens = response.tokens
+        } else {
+          if (!this.models.some(m => same(m, model))) throw 'Модель изменилась. Выберите её заново.'
+          answer = await this.run(model, input, controller.signal, id, operation)
+        }
         controller.signal.throwIfAborted()
         result = { state: 'done', answer }
       } catch (e) {
         const cancelled = controller.signal.aborted
         if (!cancelled) this.stopped = true
         result = { state: cancelled ? 'cancelled' : 'failed', error: cancelled ? '' :
-          typeof e === 'string' ? e : 'Ошибка выполнения. Проверьте Ollama.' }
+          typeof e === 'string' ? e : model.provider === 'codex' ? 'Проверьте подключение Codex.' : 'Ошибка выполнения. Проверьте Ollama.' }
       }
-      await this.commit(id, { ...result, attempts:[...recent,{ ...attempt,state:result.state,ended:Date.now() }] })
+      await this.commit(id, { ...result, attempts:[...recent,{ ...attempt,tokens,state:result.state,ended:Date.now() }] })
     } finally {
       this.active.delete(id)
     }
   }
 
-  async start(only?: string) {
+  async start(only?: string, cloud?: CodexRun) {
     if (this.started) return
     this.started = true
     const limit = this.plan.parallelism ?? 1
@@ -188,10 +214,13 @@ export class Queue {
     const jobs = new Set<Promise<void>>()
     for (;;) {
       while (!this.stopped && jobs.size < limit) {
+        // A cloud step can only run on its own, after reviewing its resolved
+        // dependencies. No persisted flag grants permission to use a quota.
         const current = this.plan.tasks.find(t => t.state === 'queued' && (!only || t.id === only)
+          && (t.model.provider !== 'codex' || (cloud && only === t.id))
           && !waitingFor(this.plan, t).length)
         if (!current) break
-        const job = this.execute(current).catch(() => this.stop()).finally(() => jobs.delete(job))
+        const job = this.execute(current,cloud).catch(() => this.stop()).finally(() => jobs.delete(job))
         jobs.add(job)
       }
       if (!jobs.size) break

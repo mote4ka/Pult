@@ -39,6 +39,12 @@ fn main() {
             "model/list" => json!({"data":[{"model":"test","isDefault":true}]}),
             "thread/turns/list" => json!({"data":[{"id":"fixture-turn","status":"failed"}]}),
             "thread/start" | "thread/resume" => {
+                if std::path::Path::new("plan-test").is_file() {
+                    assert_eq!(method, "thread/start");
+                    assert_eq!(data["params"]["ephemeral"], true);
+                    assert_eq!(data["params"]["sandbox"], "read-only");
+                    assert!(data["params"]["dynamicTools"].is_null());
+                }
                 if method == "thread/resume" {
                     thread = data["params"]["threadId"].as_str().unwrap().to_string();
                 }

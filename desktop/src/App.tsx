@@ -321,6 +321,7 @@ function Workspace() {
   const dialogProject = dialog && 'project' in dialog && dialog.project
     ? data.projects.find(p => p.id === dialog.project) : project
   const profiles = data.profiles
+  const planHost = {project,profiles,accounts,chat:chat?.id,revision:data.revision,scope:data.draftScope,refresh:refreshUsage}
   const setup = profiles.find(p => p.id === setupId)
   const openProfileChat = async (setup: Profile) => {
     if (busy || !available(project, setup) || !accounts[setup.id]?.ready) return
@@ -455,7 +456,7 @@ function Workspace() {
         forceCodex={webProfile !== undefined || login.device?.project === project.id}
         clearRequest={() => setWebProfile(undefined)}
         suspended={!!dialog || !!preferences || workbench || draftsOpen || welcome} close={()=>setPool(false)}/>
-      : tool === 'ollama' ? <Local key={project.id} project={project.id} review={text=>
+      : tool === 'ollama' ? <Local key={project.id} project={project.id} host={planHost} review={text=>
           <CodexReview key={text} project={project} profiles={profiles} accounts={accounts} initial={text}
             choose={profile => routing.choose(project,chat,profile,false)} openChat={()=>setPool(false)} refresh={refreshUsage}/>}/>
       : local ? <LocalChat manageDrafts={manageDrafts} key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
@@ -528,7 +529,7 @@ function Workspace() {
     {ollama && <dialog key={project.id} className="ollama-dialog" aria-label="Ollama"
       ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => showOllama(false)}>
       <button className="icon" aria-label={tr('Close')} onClick={() => showOllama(false)}><X /></button>
-      <Local project={project.id} review={initial => <CodexReview key={initial} {...{ project, profiles, accounts, initial }}
+      <Local project={project.id} host={planHost} review={initial => <CodexReview key={initial} {...{ project, profiles, accounts, initial }}
         choose={profile => routing.choose(project, chat, profile, false)} refresh={refreshUsage}
         openChat={() => { showOllama(false); setPool(false) }} />} />
     </dialog>}

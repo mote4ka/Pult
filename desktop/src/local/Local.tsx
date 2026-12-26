@@ -1,6 +1,7 @@
 import { MemoryProvider } from './Memory'
 import { Economy } from './Economy'
 import { Agents } from './AgentQueue'
+import type { PlanHost } from './CodexStep'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -92,7 +93,7 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
   </>
 }
 
-export function Local({ project, review }: { project: string, review: (text: string) => ReactNode }) {
+export function Local({ project, review, host }: { project: string, review: (text: string) => ReactNode, host?:PlanHost }) {
   const [agents, toggle] = useState(false)
   const [models, list] = useState<LocalModel[]>([])
   const [problem, warn] = useState('')
@@ -116,11 +117,11 @@ export function Local({ project, review }: { project: string, review: (text: str
     </div>
     <Economy />
     {problem && <p className="warning" role="alert">{problem}</p>}
-    {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите локальную модель по вашему выбору.</p>}
+    {!loading && !models.length && <p>Нет доступных локальных моделей GGUF. Запустите <code>ollama serve</code> и установите локальную модель по вашему выбору.{host && ' В очереди можно назначить шаг Codex без Ollama.'}</p>}
     <div className="local-row">
       <button aria-pressed={!agents} onClick={() => toggle(false)}>Локальный чат</button>
       <button aria-pressed={agents} onClick={() => toggle(true)}>Очередь агентов</button>
     </div>
-    {agents ? <MemoryProvider key={project} project={project}><Agents project={project} models={models} review={review} /></MemoryProvider> : <LocalChat project={project} models={models} />}
+    {agents ? <MemoryProvider key={project} project={project}><Agents project={project} models={models} review={review} host={host} /></MemoryProvider> : <LocalChat project={project} models={models} />}
   </section>
 }

@@ -1,16 +1,19 @@
 import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
+import { CodexPreview, StepPicker, destination, modelLabel, sendStep, type PlanHost } from './CodexStep'
 import { statusText, tr } from '../i18n'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
 import { Answer } from '../features/Message'
 import { generate, useDocument } from './client'
 import { dependencies, editPlan, forReview, prepare, prepareParallel, prompt, Queue, restore, states, task, waitingFor, type Plan, type Task } from './queue'
 import { same, type LocalModel } from './routing'
 
-type Props = { project: string, models: LocalModel[], review: (text: string) => ReactNode }
+type Props = { project: string, models: LocalModel[], review: (text: string) => ReactNode, host?:PlanHost }
 
-export function Agents({ project, models, review }: Props) {
+export function Agents({ project, models, review, host }: Props) {
+  const liveHost = useRef(host)
+  useLayoutEffect(()=>{liveHost.current=host},[host])
   const decode = useCallback((body:string)=>restore(body,project),[project])
   const { data, save, stage, error } = useDocument(project, 'agents', decode)
   const resolve = useStepMemory()
@@ -24,13 +27,18 @@ export function Agents({ project, models, review }: Props) {
   useEffect(() => () => runner.current?.stop(), [])
   if (!data) return <p role="status">{error || 'Загружаем очередь…'}</p>
   const { goal, memory, tasks, parallelism = 1 } = data
-  const queue = tasks.filter(t => t.state === 'queued')
+  const queued = tasks.filter(t => t.state === 'queued')
+  const queue = queued.filter(t=>t.model.provider!=='codex')
+  const cloud = queued.filter(t=>t.model.provider==='codex')
+  const manual = models[0] ?? {name:'',digest:''}
   const done = tasks.filter(t => t.state === 'done')
   const running = tasks.filter(t => t.state === 'running').length
   const ready = queue.filter(t => !waitingFor(data,t).length)
   const valid = (t: Task) => {
     const memory = resolve(t.records, t.model.name)
-    return t.role.trim() && t.input.trim() && t.expected.trim() && models.some(m => same(m, t.model))
+    const target = t.model
+    const available = target.provider==='codex' ? destination(host,target) : models.some(m=>same(m,target))
+    return t.role.trim() && t.input.trim() && t.expected.trim() && !!available
       && !memory.stale && (prompt(data,t) + memory.suffix).length <= 32000
   }
   const pinned = queue.filter(t=>t.records?.length)
@@ -55,8 +63,10 @@ export function Agents({ project, models, review }: Props) {
       ...step, dependsOn: step.dependsOn ?? (step.previous ? steps.slice(0, index).map(t => t.id) : []),
     })) })
   }
-  async function start(retry?: Task, reviewed?: { text: string, memory: Selection }) {
+  async function start(retry?: Task, reviewed?: { text: string, memory: Selection }, confirmed?:string) {
     if (!data || runner.current || error || busy || note !== undefined || (retry ? !valid(retry) : !canStart)) return
+    if (retry && waitingFor(data,retry).length) return
+    if (retry?.model.provider==='codex' && (!host || !confirmed || reviewed)) return
     if (!retry && pinned.length && preview !== data) { confirm(data); return }
     confirm(undefined)
     const plan: Plan = retry ? { ...data, tasks: tasks.map(t => t === retry
@@ -74,7 +84,14 @@ export function Agents({ project, models, review }: Props) {
     remove('')
     runner.current = next
     lock(true)
-    try { await next.start(retry?.id) }
+    try {
+      await next.start(retry?.id, retry && host && confirmed ? (target,text,signal,id,operation)=>{
+        const memory=resolve(retry.records,target.name)
+        if (id!==retry.id || memory.stale || confirmed!==text+memory.suffix) throw 'Содержимое шага изменилось.'
+        return sendStep(host,()=>liveHost.current,target,{id,revision:plan.revision ?? 0},operation,confirmed,
+          memory.selection,signal,chunk=>show(prev=>({...prev,[id]:(prev[id] ?? '')+chunk})))
+      } : undefined)
+    }
     catch { /* useDocument reports checkpoint failures */ }
     finally { runner.current = null; lock(false); show({}) }
   }
@@ -108,9 +125,8 @@ export function Agents({ project, models, review }: Props) {
           onClick={() => create(false)}><ListChecks />Составить план</button>
         <button disabled={busy || !goal.trim() || !models.length || !!error}
           onClick={() => create(true)}>Два агента и редактор</button>
-        <button disabled={busy || !goal.trim() || !models.length || !!error} onClick={()=>{
-          if (models[0]) update({parallelism:1,tasks:[task('Исполнитель',goal,'',models[0])]})
-        }}><Plus/>Вручную</button>
+        <button disabled={busy || !goal.trim() || !!error} onClick={()=>
+          update({parallelism:1,tasks:[task('Исполнитель',goal,'',manual)]})}><Plus/>Вручную</button>
         <small>Шаблоны и ручной план создаются на устройстве без запросов к моделям.</small>
         </div>
         <PlanDraft models={models} goal={goal} disabled={busy || !!error || note !== undefined}
@@ -122,14 +138,14 @@ export function Agents({ project, models, review }: Props) {
               {[1,2,3,4].map(n => <option key={n} value={n}>{n} {n === 1 ? 'шаг' : 'шага'}</option>)}
             </select>
           </label>
-          <small role="status">В работе {running} · готовы к запуску {ready.length} · ждут {queue.length - ready.length}</small>
+          <small role="status">В работе {running} · готовы локально {ready.length} · ждут {queue.length-ready.length} · Codex {cloud.length}</small>
         </div>
         {parallelism > 1 && <small>Параллельные запросы требуют больше памяти. Ollama может выполнять их по очереди.</small>}
         <div className="local-row">
           <h2>Готово {done.length} из {tasks.length}</h2>
           {busy ? <button onClick={() => runner.current?.stop()}><Square />Остановить очередь</button>
             : preview === data ? <button className="plain" onClick={()=>confirm(undefined)}>Отмена проверки</button>
-            : <button className="primary" disabled={!canStart}
+            : !!queue.length && <button className="primary" disabled={!canStart}
               onClick={() => void start()}><Play />{pinned.length ? 'Проверить память и запустить' : 'Запустить очередь ('+queue.length+')'}</button>}
           {!busy && (clear ? <>
             <button onClick={() => update({ goal: '', tasks: [] })}>Удалить план и ответы</button>
@@ -139,7 +155,7 @@ export function Agents({ project, models, review }: Props) {
         {preview === data && !!pinned.length && <section className="plan-draft">
           <h2>Проверка памяти перед запуском</h2>
           {pinned.map(t=><div key={t.id}>
-            <strong>{t.role} · {t.model.name} · {t.model.digest.slice(0,10)}</strong>
+            <strong>{t.role} · {modelLabel(t.model,host)}</strong>
             <p className="local-text memory-preview">{prompt(data,t)+resolve(t.records,t.model.name).suffix}</p>
             {t.previous && !!waitingFor(data,t).length && <small>При запуске добавятся ответы выбранных шагов.</small>}
           </div>)}
@@ -147,7 +163,12 @@ export function Agents({ project, models, review }: Props) {
         </section>}
         <small>Версия плана {data.revision ?? 0}. Шаг может ждать только предыдущие шаги, чтобы исключить циклы. При ошибке новые шаги не запускаются. Возобновление вручную.</small>
         {!busy && !queue.every(valid) && <small className="warning">Проверьте модели, память и заполнение полей перед запуском.</small>}
-        {!busy && !!queue.length && !ready.length && <p className="warning">Нет доступных шагов. Верните в очередь прерванные шаги или измените зависимости.</p>}
+        {!!cloud.length && <p className="cloud-steps">Запуск очереди выполняет только локальные шаги. Подтвердите Codex отдельно после готовности входных данных.
+          {cloud.map(t=><button className="plain" key={t.id} onClick={()=>document.getElementById('plan-step-'+t.id)?.scrollIntoView?.({block:'start'})}>
+            {tasks.indexOf(t)+1}. {t.role} · {waitingFor(data,t).length ? 'Ждёт результаты' : valid(t) ? 'К проверке' : 'Проверьте настройки'}
+          </button>)}
+        </p>}
+        {!busy && !!queue.length && !ready.length && !cloud.length && <p className="warning">Нет доступных шагов. Верните в очередь прерванные шаги или измените зависимости.</p>}
       </>}
     </div>
     {tasks.map((t, i) => {
@@ -157,8 +178,10 @@ export function Agents({ project, models, review }: Props) {
       const saved = resolve(t.records,t.model.name)
       const waiting = waitingFor(data,t)
       const blocked = !!waiting.length || !valid(t) || !!error || note !== undefined
-      const available = models.some(m => same(m, t.model))
-      return <article className="local-card" key={t.id}>
+      const target = t.model
+      const remote = target.provider==='codex'
+      const content = prompt(data,t)+saved.suffix
+      return <article className="local-card" key={t.id} id={'plan-step-'+t.id}>
         <div className="local-row">
           <h2>{i + 1}. {t.role}</h2><strong>{t.state === 'queued' && waiting.length ? 'Ожидает' : states[t.state]}</strong>
           {(t.state === 'queued' || (busy && t.state === 'running')) && <button className="plain"
@@ -170,7 +193,7 @@ export function Agents({ project, models, review }: Props) {
           <div className="attempts">
             <code>{t.id}</code>
             {t.attempts.slice().reverse().map(a=><div key={a.operation}>
-              <p>№{a.number} · {states[a.state]} · {a.model.name} · {a.model.digest.slice(0,10)} · версия плана {a.revision} · {new Date(a.started).toLocaleString()}</p>
+              <p>№{a.number} · {states[a.state]} · {modelLabel(a.model,host)} · версия плана {a.revision} · {new Date(a.started).toLocaleString()}{a.tokens!==undefined && ' · токенов '+a.tokens}</p>
               <code>{a.operation}</code>
             </div>)}
           </div>
@@ -179,15 +202,10 @@ export function Agents({ project, models, review }: Props) {
           <label>Роль шага {i + 1}
             <input maxLength={80} value={t.role} onChange={e => change(t, {role: e.target.value})} />
           </label>
-          <label>Модель шага {i + 1}
-            <select value={available ? t.model.name : ''} onChange={e => {
-              const model = models.find(m => m.name === e.target.value)
-              if (model) change(t, { model })
-            }}>
-              {!available && <option value="" disabled>{t.model.name} · выберите модель заново</option>}
-              {models.map(m => <option key={m.name}>{m.name}</option>)}
-            </select>
-          </label>
+          <StepPicker model={target} models={models} host={host} index={i+1} choose={model=>{
+            const switched = model.provider==='codex' || remote
+            change(t,switched ? {model,dependsOn:sources.map(s=>s.id),memory:false,previous:false} : {model})
+          }}/>
           <label>Входные данные
             <textarea maxLength={12000} value={t.input} onChange={e => change(t, { input: e.target.value })} />
           </label>
@@ -220,24 +238,28 @@ export function Agents({ project, models, review }: Props) {
             {saved.stale ? <p role="alert" className="warning">Память изменилась или недоступна. Выберите записи заново.</p>
               : <p className="local-text memory-preview">{saved.suffix.trim()}</p>}
             <button className="plain" onClick={()=>change(t,{records:undefined})}>Снять выбор памяти</button>
-          </div> : <MemoryPicker key={JSON.stringify([t.model.name,t.model.digest,t.role,t.input,t.expected,t.memory,t.previous,t.dependsOn])} model={t.model.name}
-            base={prompt(data, t)} recipient={'Ollama · ' + t.role} local disabled={!valid(t) || !!error || note !== undefined}>
+          </div> : <MemoryPicker key={JSON.stringify([target,t.role,t.input,t.expected,t.memory,t.previous,t.dependsOn])} model={t.model.name}
+            base={prompt(data, t)} recipient={(remote ? 'Codex' : 'Ollama')+' · '+t.role} local disabled={!valid(t) || !!error || note !== undefined}>
             {(text, memory) => <div className="local-row">
               <button onClick={()=>memory && change(t,{records:memory.records})}>Сохранить выбор для шага</button>
-              <button disabled={blocked} className="primary" onClick={() => memory && void start(t, { text, memory })}>{tr('Confirm and run only this step')}</button>
+              {!remote && <button disabled={blocked} className="primary" onClick={() => memory && void start(t, { text, memory })}>{tr('Confirm and run only this step')}</button>}
             </div>}
           </MemoryPicker>}
+          {content.length>32000 && <p role="alert" className="warning">Сократите запрос до 32 000 символов или исключите часть контекста.</p>}
+          {remote && host && !blocked && <CodexPreview
+            key={JSON.stringify([data.revision,host.revision,host.chat,host.project.policy,target])}
+            host={host} target={target} context={content} send={()=>void start(t,undefined,content)} />}
           {consumers.length ? <small>Перед удалением снимите зависимость в шагах {consumers.map(s=>tasks.indexOf(s)+1).join(', ')}.</small>
             : removing===t.id ? <div className="local-row">
               <button onClick={()=>update({tasks:tasks.filter(s=>s.id!==t.id)})}>Подтвердить удаление шага {i+1}</button>
               <button className="plain" onClick={()=>remove('')}>Отмена</button>
             </div> : <button className="plain" onClick={()=>remove(t.id)}>Удалить шаг {i+1}</button>}
         </> : <>
-          <small>{t.model.name} · {t.expected}</small>
+          <small>{modelLabel(t.model,host)} · {t.expected}</small>
           <details><summary>Входные данные</summary><p className="local-text">{t.input}</p></details>
         </>}
         {t.error && <p className="warning">{statusText(t.error)}</p>}
-        {t.state === 'running' && <div className="local-text">{delta[t.id] || 'Ждём ответ Ollama…'}</div>}
+        {t.state === 'running' && <div className="local-text">{delta[t.id] || (remote ? 'Ждём ответ Codex…' : 'Ждём ответ Ollama…')}</div>}
         {t.state === 'done' && <>
           <Answer text={t.answer} />
           <div className="local-row">
@@ -250,13 +272,13 @@ export function Agents({ project, models, review }: Props) {
           </div>
         </>}
         {editable && t.state !== 'queued' && <div className="local-row">
-          <button disabled={blocked} onClick={() => void start(t)}>Повторить только этот шаг</button>
+          {!remote && <button disabled={blocked} onClick={() => void start(t)}>Повторить только этот шаг</button>}
           <button onClick={() => change(t, { state: 'queued', error: '' })}>Вернуть в очередь</button>
         </div>}
       </article>
     })}
-    {!!tasks.length && !busy && <button disabled={tasks.length >= 12 || !models.length} onClick={() => {
-      if (models[0]) update({ tasks: [...tasks, task('Исполнитель', '', '', models[0])] })
+    {!!tasks.length && !busy && <button disabled={tasks.length >= 12} onClick={() => {
+      update({ tasks: [...tasks, task('Исполнитель', '', '', manual)] })
     }}><Plus />Добавить шаг</button>}
     {!!done.length && !busy && review(forReview(data))}
   </>
