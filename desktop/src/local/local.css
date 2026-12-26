@@ -80,3 +80,6 @@
 .plan-agent-totals table { width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
 .plan-agent-totals td, .plan-agent-totals th { padding:5px; text-align:right; }
 .plan-agent-totals :is(td,th):first-child { text-align:left; }
+.plan-transfer .transfer-choice { display:flex; align-items:flex-start; gap:6px; padding:6px 0; }
+.plan-transfer .transfer-entry { display:block; white-space:pre-wrap; overflow-wrap:anywhere; max-height:190px; overflow:auto; user-select:text; }
+.plan-transfer .transfer-entry small { color:var(--dim); }

@@ -56,6 +56,9 @@ export function useStepMemory() {
     return { suffix, stale:false, selection: { project, model, records } }
   }
 }
+export function useTransferMemory(){
+  return useContext(Library)!
+}
 export function MemoryProvider({ project, children }: { project: string, children: ReactNode }) {
   const library = useLibrary(project)
   return <Library.Provider value={library}>{children}</Library.Provider>

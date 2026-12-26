@@ -1,3 +1,4 @@
+import type { ImportDecision } from './transfer'
 import type { Selection } from './Memory'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -116,9 +117,9 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
     }
   }, [project, section, key, decode, revision])
 
-  function persist(next: T, planRun?: string) {
+  function persist(next: T, planRun?: string, incoming?:ImportDecision[]) {
     const result = (pendingWrites.get(key) ?? Promise.resolve()).then(async () => {
-      const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)], planRun })
+      const doc = await invoke<Document>('local_document', { project, section, change: [version.current, JSON.stringify(next)], planRun, ...(incoming?.length?{memoryImport:incoming}:{}) })
       version.current = doc.version
       fail('')
     })
@@ -135,6 +136,15 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
     if (draft.current) clearTimeout(draft.current.timer)
     draft.current = null
     return persist(next, planRun)
+  }
+
+  // For a project packet show the new plan only after SQLite has committed
+  // both the checked document version and the reviewed memory entries.
+  async function importProject(next:T,incoming:ImportDecision[]){
+    if(section!=='agents' || watching || error)throw 'Обновите план перед импортом.'
+    if(draft.current)await save(draft.current.value)
+    await persist(next,undefined,incoming)
+    set(next)
   }
 
   // Coalesce typing only. Queue checkpoints and explicit actions always save immediately.
@@ -168,5 +178,5 @@ export function useDocument<T>(project: string, section: 'chat' | 'agents', deco
     fail('')
     reload(n => n + 1)
   }
-  return { data, save, stage, error, watching, runPlan, refresh }
+  return { data, save, stage, error, watching, runPlan, refresh, importProject }
 }

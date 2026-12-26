@@ -1,7 +1,8 @@
+import type { ImportDecision } from './transfer'
 import { PlanTransfer } from './PlanTransfer'
 import { PlanBudget } from './PlanBudget'
 import { blockedByBudget,localProfiles,usage } from './budget'
-import { MemoryPanel, MemoryPicker, useStepMemory, type Selection } from './Memory'
+import { MemoryPanel, MemoryPicker, useStepMemory, useTransferMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
 import { StepFiles } from './StepFiles'
 import { PlanProgress } from './PlanProgress'
@@ -21,8 +22,10 @@ export function Agents({ project, models, review, host }: Props) {
   const liveHost = useRef(host)
   useLayoutEffect(()=>{liveHost.current=host},[host])
   const decode = useCallback((body:string,active:boolean)=>restore(body,project,active),[project])
-  const { data, save, stage, error, watching, runPlan, refresh } = useDocument(project, 'agents', decode)
+  const { data, save, stage, error, watching, runPlan, refresh, importProject } = useDocument(project, 'agents', decode)
   const resolve = useStepMemory()
+  const library=useTransferMemory()
+  const [importedCount,showImport]=useState<number>()
   const [busy, lock] = useState(false)
   const [revising, revise] = useState('')
   const [pausing, pause] = useState(false)
@@ -86,6 +89,21 @@ export function Agents({ project, models, review, host }: Props) {
     if (typing) return stage(next)
     void save(next).catch(() => {})
   }
+  async function acceptProject(patch:Partial<Plan>,decisions:ImportDecision[]){
+    if(!data || runner.current || busy || error || note!==undefined || library.error || library.loading)return
+    lock(true)
+    showImport(undefined)
+    confirmClear(false)
+    confirm(undefined)
+    remove('')
+    revise('')
+    try{
+      await importProject(editPlan(data,patch),decisions)
+      if(mounted.current && await library.load())showImport(decisions.length)
+    }catch{
+      // The document hook reports the failed transaction and offers a reload.
+    }finally{lock(false)}
+  }
   function change(t: Task, patch: Partial<Task>) {
     if (!data) return
     if (patch.model) patch = {...patch, ...replySelection(dependencies(data,t).map(s=>s.id),[])}
@@ -145,7 +163,12 @@ export function Agents({ project, models, review, host }: Props) {
         if(next.some((t,i)=>t.state!==tasks[i]?.state)) update({tasks:next})
         else void save({...data,tasks:next}).catch(()=>{})
       }} disabled={!!error || note!==undefined}/>}
-    {!busy && !error && note===undefined && <PlanTransfer key={JSON.stringify([project,data.revision])} plan={data} update={update}/>}
+    {!busy && !error && note===undefined && <PlanTransfer key={JSON.stringify([project,data.revision,library.entries.map(e=>[e.id,e.version])])} plan={data} update={update}
+      entries={library.entries} unavailable={library.loading || !!library.error} receive={acceptProject}/>}
+    {importedCount!==undefined && <div className="local-row">
+      <small role="status">Импорт завершён. Выбрано записей · {importedCount}. Совпадения не дублируются.</small>
+      <button className="plain" onClick={()=>showImport(undefined)}>Скрыть</button>
+    </div>}
     <MemoryPanel busy={busy} />
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>

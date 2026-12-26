@@ -30,6 +30,20 @@ impl Store {
         change: Option<(i64, String)>,
         owner: Option<std::sync::Arc<crate::plan_runs::Lease>>,
     ) -> Result<Document> {
+        self.write_document(project, section, change, owner, None)
+    }
+
+    fn write_document(
+        &self,
+        project: &str,
+        section: &str,
+        change: Option<(i64, String)>,
+        owner: Option<std::sync::Arc<crate::plan_runs::Lease>>,
+        incoming: Option<Vec<crate::memory::Incoming>>,
+    ) -> Result<Document> {
+        if incoming.is_some() && (section != "agents" || change.is_none() || owner.is_some()) {
+            return Err(Failure("Импорт доступен только для остановленного плана."));
+        }
         let _active = self.activity(false)?;
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -82,6 +96,9 @@ impl Store {
             {
                 return Err(Failure("Данные повреждены или превышают 8 МБ."));
             }
+            if let Some(items) = incoming {
+                crate::memory::import_selected(&tx, project, &items)?;
+            }
             current = Document {
                 version: version + 1,
                 body,
@@ -104,12 +121,17 @@ pub async fn local_document(
     section: String,
     change: Option<(i64, String)>,
     plan_run: Option<String>,
+    memory_import: Option<Vec<crate::memory::Incoming>>,
 ) -> Result<Document> {
     let owner = plan_run
         .map(|token| runtime.plans.hold(&token, &project))
         .transpose()?;
     worker(state, move |db| {
-        db.local_document(&project, &section, change, owner)
+        if memory_import.is_some() {
+            db.write_document(&project, &section, change, owner, memory_import)
+        } else {
+            db.local_document(&project, &section, change, owner)
+        }
     })
     .await
 }
@@ -117,6 +139,84 @@ pub async fn local_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn memory_and_plan_import_are_one_version_checked_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("unused"),
+        };
+        let conn = db.open().unwrap();
+        let items = |seen: serde_json::Value| {
+            serde_json::from_value(serde_json::json!([
+                {"source":"manual","author":"test","decision":"a","seen":seen},
+                {"source":"manual","author":"test","decision":"b","seen":seen},
+                {"source":"manual","author":"test","decision":"a","seen":seen}
+            ]))
+            .unwrap()
+        };
+        let write = |v, seen| {
+            db.write_document(
+                "first",
+                "agents",
+                Some((v, format!(r#"{{"revision":{v}}}"#))),
+                None,
+                Some(items(seen)),
+            )
+        };
+        let count = || {
+            conn.query_row(
+                "SELECT COUNT(*) FROM project_memory WHERE project='first'",
+                [],
+                |row| row.get::<_, usize>(0),
+            )
+            .unwrap()
+        };
+        let refs = || {
+            conn.prepare("SELECT id,version FROM project_memory WHERE project='first'").unwrap()
+            .query_map([],|row|Ok(serde_json::json!({"id":row.get::<_,String>(0)?,"version":row.get::<_,String>(1)?}))).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert!(write(1, serde_json::json!([])).is_err());
+        assert_eq!(count(), 0);
+        conn.execute_batch("CREATE TRIGGER reject_document BEFORE INSERT ON local_documents BEGIN SELECT RAISE(ABORT,'full'); END;").unwrap();
+        assert!(write(0, serde_json::json!([])).is_err());
+        assert_eq!(count(), 0);
+        conn.execute_batch("DROP TRIGGER reject_document").unwrap();
+        assert_eq!(write(0, serde_json::json!([])).unwrap().version, 1);
+        assert_eq!(count(), 2);
+        let seen = serde_json::Value::Array(refs());
+        assert!(write(1, serde_json::json!([])).is_err());
+        assert_eq!(write(1, seen.clone()).unwrap().version, 2);
+        assert_eq!(count(), 2);
+        conn.execute(
+            "UPDATE project_memory SET version='other', decision='edited' WHERE decision='a'",
+            [],
+        )
+        .unwrap();
+        assert!(write(2, seen).is_err());
+        assert_eq!(
+            db.local_document("first", "agents", None, None)
+                .unwrap()
+                .version,
+            2
+        );
+        assert_eq!(
+            write(2, serde_json::Value::Array(refs())).unwrap().version,
+            3
+        );
+        assert_eq!(count(), 3);
+        assert!(db
+            .write_document(
+                "first",
+                "chat",
+                Some((0, "{}".into())),
+                None,
+                Some(items(serde_json::json!([])))
+            )
+            .is_err());
+    }
+
     #[test]
     fn another_window_can_watch_but_cannot_replace_running_work() {
         let dir = tempfile::tempdir().unwrap();

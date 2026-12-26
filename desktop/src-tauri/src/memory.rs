@@ -102,6 +102,86 @@ impl Selection {
     }
 }
 
+fn fields<'a>(
+    decision: &'a str,
+    source: &'a str,
+    author: &'a str,
+) -> Result<(&'a str, &'a str, &'a str)> {
+    let (body, src, by) = (decision.trim(), source.trim(), author.trim());
+    if [(body, 8000), (src, 300), (by, 120)]
+        .iter()
+        .any(|(value, max)| {
+            value.is_empty() || value.contains('\0') || value.encode_utf16().count() > *max
+        })
+    {
+        return Err(INVALID);
+    }
+    Ok((body, src, by))
+}
+
+// These references come exclusively from the receiving device's preview.
+// An incoming packet cannot specify an id, a version, or a target project.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Incoming {
+    decision: String,
+    source: String,
+    author: String,
+    seen: Vec<Reference>,
+}
+
+pub(crate) fn import_selected(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+    items: &[Incoming],
+) -> Result<()> {
+    if !(1..=12).contains(&items.len()) {
+        return Err(INVALID);
+    }
+    let mut pending = std::collections::BTreeSet::new();
+    let mut query=tx.prepare("SELECT id,version,decision FROM project_memory WHERE project=?1 AND source=?2 AND author=?3 AND visibility='project'")?;
+    for item in items {
+        let (body, source, author) = fields(&item.decision, &item.source, &item.author)?;
+        let mut expected = item
+            .seen
+            .iter()
+            .map(|r| (r.id.clone(), r.version.clone()))
+            .collect::<std::collections::BTreeSet<_>>();
+        if expected.len() != item.seen.len() {
+            return Err(INVALID);
+        }
+        let mut rows = query.query(params![project, source, author])?;
+        let mut exists = false;
+        while let Some(row) = rows.next()? {
+            if !expected.remove(&(row.get(0)?, row.get(1)?)) {
+                return Err(STALE);
+            }
+            exists |= row.get::<_, String>(2)? == body;
+        }
+        if !expected.is_empty() {
+            return Err(STALE);
+        }
+        if !exists {
+            pending.insert((body, source, author));
+        }
+    }
+    for (body, source, author) in pending {
+        tx.execute(
+            "INSERT INTO project_memory(project,id,version,decision,source,author,created,updated)
+            VALUES(?1,?2,?3,?4,?5,?6,unixepoch(),unixepoch())",
+            params![
+                project,
+                Uuid::new_v4().to_string(),
+                Uuid::new_v4().to_string(),
+                body,
+                source,
+                author
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 impl Store {
     fn memory(&self, project: &str, change: Option<Change>) -> Result<Vec<Entry>> {
         let _activity = self.activity(false)?;
@@ -129,17 +209,7 @@ impl Store {
                 source,
                 author,
             }) => {
-                let (body, src, by) = (decision.trim(), source.trim(), author.trim());
-                if [(body, 8000), (src, 300), (by, 120)]
-                    .iter()
-                    .any(|(field, max)| {
-                        field.is_empty()
-                            || field.contains('\0')
-                            || field.encode_utf16().count() > *max
-                    })
-                {
-                    return Err(INVALID);
-                }
+                let (body, src, by) = fields(&decision, &source, &author)?;
                 let version = Uuid::new_v4().to_string();
                 if let Some(old) = original {
                     if tx.execute("UPDATE project_memory SET decision=?1, source=?2, author=?3, version=?4, updated=unixepoch()
