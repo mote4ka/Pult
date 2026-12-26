@@ -235,6 +235,40 @@ fn answer_text(raw: &str) -> Result<&str> {
     Ok(value)
 }
 
+// Only the reserved pultFiles envelope opts into per-path extraction.
+// A plain answer is still treated as the entire contents of one file.
+fn extract(raw: &str, path: &str) -> Result<(String, bool)> {
+    let text = answer_text(raw)?;
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        if let Some(bundle) = value.get("pultFiles") {
+            let files = bundle
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 12)
+                .ok_or(INVALID)?;
+            let mut paths = std::collections::HashSet::new();
+            let mut selection = None;
+            for file in files {
+                let key = file["path"]
+                    .as_str()
+                    .filter(|p| visible(p))
+                    .ok_or(INVALID)?;
+                if !paths.insert(key.to_lowercase()) {
+                    return Err(INVALID);
+                }
+                let body = file["content"]
+                    .as_str()
+                    .filter(|s| !s.contains('\0') && s.len() <= LIMIT)
+                    .ok_or(INVALID)?;
+                if key == path {
+                    selection = Some(body.to_owned())
+                }
+            }
+            return Ok((selection.ok_or(INVALID)?, true));
+        }
+    }
+    Ok((text.to_owned(), false))
+}
+
 fn private_dir(store: &Store, project: &str, folder: &str) -> Result<PathBuf> {
     let root = store.file.with_file_name(format!(
         "step-files-{}",
@@ -342,7 +376,7 @@ fn validated(
         || r.base != head
         || r.branch != branch
         || r.folder != identity(&area.root)?
-        || digest(answer_text(step["answer"].as_str().ok_or(STALE)?)?) != r.proposed
+        || digest(&extract(step["answer"].as_str().ok_or(STALE)?, &r.path)?.0) != r.proposed
     {
         return Err(STALE);
     }
@@ -380,9 +414,15 @@ fn step_files(store: &Store, project: &str, action: Action) -> Result<Vec<Review
     let root = private_dir(store, project, &identity(&area.root)?)?;
     let mut records = load(&root, project)?;
     if let Action::Prepare { step, path, answer } = &action {
-        if !visible(path) || records.len() >= 12 || records.iter().any(|(_, r)| r.step == *step) {
+        let (proposed, multiple) = extract(answer, path)?;
+        if !visible(path)
+            || records.len() >= 12
+            || records.iter().any(|(_, r)| {
+                r.step == *step && (!multiple || r.path.to_lowercase() == path.to_lowercase())
+            })
+        {
             return Err(Failure(
-                "Проверьте путь. Допускается одна правка на шаг и до 12 копий.",
+                "Проверьте путь. Допускается одна правка на файл в шаге и до 12 копий.",
             ));
         }
         let task = saved_step(&plan, step)?;
@@ -396,8 +436,7 @@ fn step_files(store: &Store, project: &str, action: Action) -> Result<Vec<Review
             }
         }
         let original = source(&repo, &head, path)?;
-        let proposed = answer_text(answer)?;
-        if original.as_deref() == Some(proposed) {
+        if original.as_deref() == Some(proposed.as_str()) {
             return Err(Failure("Файл уже совпадает с ответом."));
         }
         let tmp = tempfile::Builder::new()
@@ -405,7 +444,7 @@ fn step_files(store: &Store, project: &str, action: Action) -> Result<Vec<Review
             .tempdir_in(&root)
             .map_err(|_| DAMAGED)?;
         let tree = tmp.path().join("tree");
-        checkout(&tree, path, &head, original.as_deref(), proposed)?;
+        checkout(&tree, path, &head, original.as_deref(), &proposed)?;
         let record = Record {
             project: project.into(),
             folder: identity(&area.root)?,
@@ -416,7 +455,7 @@ fn step_files(store: &Store, project: &str, action: Action) -> Result<Vec<Review
             base: head.clone(),
             branch: branch.clone(),
             original: original.as_deref().map(digest),
-            proposed: digest(proposed),
+            proposed: digest(&proposed),
             directory: String::new(),
             seal: seal(&tree)?,
         };
@@ -526,12 +565,15 @@ pub(crate) async fn plan_files(
     crate::worker(state, move |store| step_files(&store, &project, request)).await
 }
 
-fn check_source(store: &Store, project: &str, id: &str, stamp: &str) -> Result<(String, String)> {
+fn check_source(
+    store: &Store,
+    project: &str,
+    chosen: &[(String, String)],
+) -> Result<Vec<(String, String)>> {
+    if chosen.is_empty() || chosen.len() > 12 {
+        return Err(INVALID);
+    }
     let files = step_files(store, project, Action::List)?;
-    let view = files
-        .iter()
-        .find(|f| f.id == id && f.stamp == stamp && f.conflict.is_none() && f.path.ends_with(".py"))
-        .ok_or(STALE)?;
     let db = store.open()?;
     if !matches!(
         effective(&db, project)?.get(&Right::Build),
@@ -541,14 +583,27 @@ fn check_source(store: &Store, project: &str, id: &str, stamp: &str) -> Result<(
     }
     let area = store.file_area(project)?.ok_or(MISSING)?;
     let root = private_dir(store, project, &identity(&area.root)?)?;
-    let (_, r) = load(&root, project)?
-        .into_iter()
-        .find(|(key, _)| key == id)
-        .ok_or(STALE)?;
-    if digest(&json!([id, &r, view.conflict]).to_string()) != stamp {
-        return Err(STALE);
+    let records = load(&root, project)?;
+    let mut group = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut sources = vec![];
+    for (id, stamp) in chosen {
+        let view = files
+            .iter()
+            .find(|f| {
+                f.id == *id && f.stamp == *stamp && f.conflict.is_none() && f.path.ends_with(".py")
+            })
+            .ok_or(STALE)?;
+        if !seen.insert(id) || *group.get_or_insert(&view.step) != &view.step {
+            return Err(INVALID);
+        }
+        let (_, r) = records.iter().find(|(key, _)| key == id).ok_or(STALE)?;
+        if digest(&json!([id, &r, view.conflict]).to_string()) != *stamp {
+            return Err(STALE);
+        }
+        sources.push((view.path.clone(), proposal(&root.join(id), r)?));
     }
-    Ok((view.path.clone(), proposal(&root.join(id), &r)?))
+    Ok(sources)
 }
 
 #[tauri::command]
@@ -558,27 +613,35 @@ pub(crate) async fn check_plan_file(
     id: String,
     stamp: String,
     tests: String,
+    modules: Option<Vec<(String, String)>>,
 ) -> Result<Option<crate::step_checks::Outcome>> {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-    let (path, source) = {
-        let (p, i, s) = (project.clone(), id.clone(), stamp.clone());
-        crate::worker(state.clone(), move |store| check_source(&store, &p, &i, &s)).await?
+    let mut chosen = vec![(id, stamp)];
+    chosen.extend(modules.unwrap_or_default());
+    let sources = {
+        let (p, files) = (project.clone(), chosen.clone());
+        crate::worker(state.clone(), move |store| check_source(&store, &p, &files)).await?
     };
     let mode = if tests.trim().is_empty() {
         "Проверить синтаксис"
     } else {
-        "Выполнить файл и тесты"
+        "Выполнить первый файл и тесты"
     };
+    let paths = sources
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     if AsyncMessageDialog::new().set_title("Pult · Python 3.13")
-        .set_description(format!("{mode} в локальном Docker?\n{path}\nВ контейнер поступят только предложенный файл и текст проверки. Доступ к сети и папкам компьютера отключён."))
+        .set_description(format!("{mode} в локальном Docker?\n{paths}\nВ контейнер поступят только указанные файлы и текст проверки. Доступ к сети и папкам компьютера отключён."))
         .set_level(MessageLevel::Warning).set_buttons(MessageButtons::YesNo).show().await!=MessageDialogResult::Yes{return Ok(None)}
     crate::worker(state, move |store| {
         let _active = store.activity(false)?;
-        if check_source(&store, &project, &id, &stamp)?.1 != source {
+        if check_source(&store, &project, &chosen)? != sources {
             return Err(STALE);
         }
-        let result = crate::step_checks::python(&source, &tests)?;
-        check_source(&store, &project, &id, &stamp)?;
+        let result = crate::step_checks::python_files(&sources, &tests)?;
+        check_source(&store, &project, &chosen)?;
         Ok(Some(result))
     })
     .await
@@ -587,6 +650,52 @@ pub(crate) async fn check_plan_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundle_splits_reviewed_paths_but_never_copies_all_files_on_apply() {
+        let (_temp, store, root, p) = fixture();
+        let package=json!({"pultFiles":[{"path":"run.py","content":"from tools import add"},{"path":"tools.py","content":"def add(x,y): return x+y"}]}).to_string();
+        let body = json!({"tasks":[{"id":"a","state":"done","answer":package}]});
+        store
+            .open()
+            .unwrap()
+            .execute(
+                "UPDATE local_documents SET body=?1 WHERE project=?2",
+                [&body.to_string(), &p],
+            )
+            .unwrap();
+        let prepare = |path: &str| Action::Prepare {
+            step: "a".into(),
+            path: path.into(),
+            answer: package.clone(),
+        };
+        assert!(step_files(&store, &p, prepare("other.py")).is_err());
+        step_files(&store, &p, prepare("run.py")).unwrap();
+        let files = step_files(&store, &p, prepare("tools.py")).unwrap();
+        assert_eq!(files.len(), 2);
+        let ids = files
+            .iter()
+            .map(|f| (f.id.clone(), f.stamp.clone()))
+            .collect::<Vec<_>>();
+        let source = check_source(&store, &p, &ids).unwrap();
+        assert_eq!(source.len(), 2);
+        assert!(check_source(&store, &p, &[ids[0].clone(), ids[0].clone()]).is_err());
+        for path in ["run.py", "tools.py"] {
+            assert!(!root.join(path).exists())
+        }
+        step_files(
+            &store,
+            &p,
+            apply(files.iter().find(|f| f.path == "tools.py").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("tools.py")).unwrap(),
+            "def add(x,y): return x+y"
+        );
+        assert!(!root.join("run.py").exists());
+        assert!(check_source(&store, &p, &ids).is_err());
+        assert!(extract(r#"{"pultFiles":[{"path":"../x","content":"bad"}]}"#, "../x").is_err());
+    }
     fn fixture() -> (tempfile::TempDir, Store, PathBuf, String) {
         let (dir, store, root, project) = crate::files::tests::fixture();
         let repo = Repository::init(&root).unwrap();

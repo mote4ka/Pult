@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Review files from one answer separately and test selected Python modules together in Docker.": ["Сравнивайте файлы из одного ответа по отдельности и проверяйте выбранные модули Python вместе в Docker.", "可分别审查同一回复中的文件，并在 Docker 中一起测试选定的 Python 模块。"],
   "Review plan attempts by model and study PDF extracts with page references and flashcards.": ["Смотрите попытки по моделям и повторяйте материал PDF по цитатам и карточкам со ссылками на страницы.", "可按模型查看执行统计，使用附页码的 PDF 摘录和抽认卡复习。"],
   "Transfer an encrypted plan and keep both versions locally when they conflict.": ["Перенесите зашифрованный план и сохраните обе версии при конфликте.", "可传输加密计划，并在发生冲突时在本地保留两个版本。"],
   "Search a linked folder, review edits, test Python drafts and undo individual file changes.": ["В рабочей папке можно найти текст, сравнить правки, проверить Python и откатить отдельный файл.", "可搜索关联目录、对比修改、测试 Python 草稿并撤消单个文件的更改。"],

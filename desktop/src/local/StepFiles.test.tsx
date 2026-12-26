@@ -50,3 +50,15 @@ it('invalidates transitive results without rerunning the sibling or sharing stal
   expect(run).toHaveBeenCalledTimes(1)
   expect(plan.tasks.map(t=>t.state)).toEqual(['done','done','stale','stale'])
 })
+
+it('prepares just the selected file from a multi-file response',async()=>{
+  const answer=JSON.stringify({pultFiles:[{path:'one.py',content:'x=1'},{path:'two.py',content:'x=2'}]})
+  const send=vi.mocked(invoke).mockResolvedValue([{...file,path:'one.py'}])
+  render(<StepFiles project="p" folder="/project" tasks={[{...tasks[0]!,answer}]} disabled={false}/>)
+  fireEvent.click(screen.getByText('Правки файлов'))
+  const pick=await screen.findByLabelText('Файл из ответа')
+  expect(pick.querySelectorAll('option')).toHaveLength(2)
+  fireEvent.change(pick,{target:{value:'two.py'}})
+  fireEvent.click(screen.getByText('Сравнить в отдельной копии'))
+  await waitFor(()=>expect(send).toHaveBeenLastCalledWith('plan_files',{project:'p',request:{action:'prepare',step:file.step,path:'two.py',answer}}))
+})

@@ -128,6 +128,7 @@ export function restore(body: string, scope?: string, active = false): Plan {
     if (t.corrections !== undefined && (!Number.isSafeInteger(t.corrections) || t.corrections<0 || t.corrections>3)) throw invalid
     if (t.checks !== undefined && (!Array.isArray(t.checks) || t.checks.length>6 || t.checks.some(c=>
       typeof c?.passed!=='boolean' || !Number.isSafeInteger(c.attempt) || typeof c.file!=='string' ||
+      (c.modules!==undefined && (!Array.isArray(c.modules) || c.modules.length>11 || c.modules.some(m=>typeof m!=='string' || m.length>1024))) ||
       typeof c.tests!=='string' || c.tests.length>8192 || typeof c.detail!=='string' || c.detail.length>8192))) throw invalid
     if (t.attempts !== undefined) {
       if (!Array.isArray(t.attempts) || t.attempts.length > 20 || t.attempts.some(a =>

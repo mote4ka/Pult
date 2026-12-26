@@ -1,5 +1,5 @@
 import { correct, recordCheck, StepChecks, type CheckResult } from './StepChecks'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FileDiff, GitBranch, RefreshCw } from 'lucide-react'
 import { describe } from '../ipc/workspace'
@@ -13,6 +13,20 @@ type Review = {
 type Decision = {action:'apply'|'discard', id:string, stamp:string}
 type Request = Decision | {action:'list'} | {action:'prepare', step:string, path:string, answer:string}
 
+// Paths in a structured reply are choices for the user. Native code
+// re-reads the saved reply and validates all names and contents separately.
+export function pathsIn(answer:string):string[]|undefined{
+  const text=answer.trim().replace(/^`{3}[^\n]*\n([\s\S]*)\n`{3}$/,'$1')
+  if(!text.startsWith('{') || !text.includes('pultFiles'))return
+  try{
+    const value=JSON.parse(text)
+    if(!Object.hasOwn(value,'pultFiles'))return
+    const entries=value.pultFiles
+    if(!Array.isArray(entries) || entries.length>12 || entries.some(v=>!v || typeof v.path!=='string' || typeof v.content!=='string'))return []
+    return entries.map(v=>v.path)
+  }catch{return}
+}
+
 export function StepFiles({project, folder, tasks, disabled, change}:{
   project:string, folder:string, tasks:Task[], disabled:boolean, change?:(tasks:Task[])=>void,
 }) {
@@ -24,8 +38,16 @@ export function StepFiles({project, folder, tasks, disabled, change}:{
   const [error, fail] = useState('')
   const [status, report] = useState('')
   const active = useRef(false)
-  const available = tasks.filter(t=>t.state==='done' && !files?.some(f=>f.step===t.id))
+  const mounted=useRef(false)
+  useEffect(()=>{
+    mounted.current=true
+    return ()=>{mounted.current=false}
+  },[])
+  const available = tasks.filter(t=>t.state==='done' && (!files?.some(f=>f.step===t.id) ||
+    pathsIn(t.answer)?.some(path=>!files.some(f=>f.step===t.id && f.path===path))))
   const selected = available.find(t=>t.id===selection) ?? available[0]
+  const choices=selected && pathsIn(selected.answer)?.filter(path=>!files?.some(f=>f.step===selected.id && f.path===path))
+  const target=choices && !choices.includes(path)?'':path
   const blocked = busy || disabled
 
   async function send(request:Request, corrected?:Task[]) {
@@ -38,6 +60,7 @@ export function StepFiles({project, folder, tasks, disabled, change}:{
     try {
       const call=(request:Request)=>invoke<Review[]>('plan_files',{project,request})
       const rows=await call(request)
+      if (!mounted.current) return
       if (corrected && change) { change(corrected); return }
       if (request.action==='apply' || request.action==='discard') {
         report(request.action==='apply' ? 'Правка применена. Проверьте изменения в Git.' : 'Копия удалена. Проект не изменён.')
@@ -61,13 +84,20 @@ export function StepFiles({project, folder, tasks, disabled, change}:{
       <small><GitBranch size={14}/> {folder}</small>
       <button className="plain" disabled={blocked} onClick={()=>void send({action:'list'})}><RefreshCw size={14}/> Обновить правки</button>
     </div>
-    <small>Попросите агента вернуть полный текст одного файла. Сравнение создаёт отдельную копию из HEAD. В основной папке файл изменится только после подтверждения.</small>
+    <small>Попросите агента вернуть текст файла или JSON с несколькими файлами. Сравнение создаёт отдельную копию из HEAD. В основной папке файл изменится только после подтверждения.</small>
+    <details><summary>Формат нескольких файлов</summary>
+      <code>{JSON.stringify({pultFiles:[{path:'run.py',content:'from tools import add'},{path:'tools.py',content:'def add(x,y): return x+y'}]})}</code>
+      <small>Выберите нужные файлы по одному. Для совместной проверки Python подготовьте все нужные модули до применения правок.</small>
+    </details>
     {files && selected && <>
       <label>Готовый ответ<select value={selected.id} disabled={blocked} onChange={e=>{select(e.target.value);name('')}}>
         {available.map(t=><option key={t.id} value={t.id}>{tasks.indexOf(t)+1}. {t.role}</option>)}
       </select></label>
-      <label>Файл в проекте<input value={path} disabled={blocked} placeholder="src/report.ts" maxLength={1024} onChange={e=>name(e.target.value)}/></label>
-      <button disabled={blocked || !path.trim()} onClick={()=>void send({action:'prepare',step:selected.id,path,answer:selected.answer})}>
+      {choices ? <label>Файл из ответа<select value={target} disabled={blocked} onChange={e=>name(e.target.value)}>
+        <option value="" disabled>{choices.length?'Выберите файл':'Проверьте формат pultFiles'}</option>
+        {choices.map((choice,i)=><option key={i} value={choice}>{choice}</option>)}
+      </select></label> : <label>Файл в проекте<input value={path} disabled={blocked} placeholder="src/report.ts" maxLength={1024} onChange={e=>name(e.target.value)}/></label>}
+      <button disabled={blocked || !target.trim()} onClick={()=>void send({action:'prepare',step:selected.id,path:target,answer:selected.answer})}>
         Сравнить в отдельной копии
       </button>
     </>}
@@ -85,6 +115,7 @@ export function StepFiles({project, folder, tasks, disabled, change}:{
         <CodeView text={file.diff} diff key={file.stamp}/>
         {change && valid && task && file.path.endsWith('.py') && <StepChecks
           project={project} task={task} file={file} disabled={blocked}
+          modules={files.filter(f=>f.step===file.step && f.id!==file.id && !f.conflict && f.path.endsWith('.py'))}
           onBusy={v=>{confirm(undefined);lock(v)}}
           save={(check:CheckResult)=>change(tasks.map(t=>t===task?recordCheck(t,check):t))}
           fix={check=>{

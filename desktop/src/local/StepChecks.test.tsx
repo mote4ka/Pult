@@ -38,3 +38,14 @@ it('sends only an identified review and manual tests, never a command or file pa
   expect(send).toHaveBeenLastCalledWith('check_plan_file',{project:'p',id:'review',stamp:'s',tests:failed.tests})
   expect(fix).not.toHaveBeenCalled()
 })
+
+it('requires explicit selection of reviewed Python modules and records their paths',async()=>{
+  const send=vi.mocked(invoke).mockResolvedValue({passed:true,detail:'ok'})
+  const save=vi.fn()
+  render(<StepChecks disabled={false} task={source} file={{path:'start.py',id:'r',stamp:'s'}} project="p"
+    modules={[{id:'one',stamp:'a',path:'add.py'},{id:'two',stamp:'b',path:'other.py'}]} onBusy={()=>{}} save={save} fix={vi.fn()}/>)
+  fireEvent.click(screen.getByLabelText('add.py'))
+  fireEvent.click(screen.getByText('Проверить синтаксис'))
+  await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({file:'start.py',modules:['add.py']})))
+  expect(send).toHaveBeenCalledWith('check_plan_file',{project:'p',id:'r',stamp:'s',tests:'',modules:[['one','a']]})
+})

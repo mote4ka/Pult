@@ -1,4 +1,4 @@
-//! Single-file checks. Only the reviewed buffers enter the container on stdin.
+//! Offline Python checks. Only the reviewed buffers enter the container on stdin.
 //! No host command, executable path, volume, image or flags come from the model.
 use crate::domain::{Failure, Result};
 use serde::Serialize;
@@ -15,12 +15,20 @@ const UNAVAILABLE: Failure = Failure(
 );
 const TIMEOUT: Failure = Failure("Время проверки истекло. Повторите вручную.");
 const PROGRAM: &str = r#"import json,sys
-source, tests = json.load(sys.stdin)
-program = compile(source, 'step.py', 'exec')
+files, tests = json.load(sys.stdin)
+programs = [compile(text, path, 'exec') for path, text in files]
 if tests.strip():
     checks = compile(tests, 'checks.py', 'exec')
-    scope = {'__name__': 'step'}
-    exec(program, scope)
+    if len(files) > 1:
+        import os
+        for path, text in files:
+            dest = os.path.join('/work', path)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, 'x', encoding='utf-8') as f:
+                f.write(text)
+        sys.path[:0] = ['/work', os.path.dirname(os.path.join('/work', files[0][0]))]
+    scope = {'__name__': 'step', '__file__': files[0][0]}
+    exec(programs[0], scope)
     exec(checks, scope)
 "#;
 
@@ -50,13 +58,28 @@ fn read_log(pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>
 }
 
 pub(crate) fn python(source: &str, tests: &str) -> Result<Outcome> {
-    if tests.len() > 8192 || source.len() > 512 * 1024 || tests.contains('\0') {
+    python_files(&[("step.py".into(), source.to_owned())], tests)
+}
+
+pub(crate) fn python_files(files: &[(String, String)], tests: &str) -> Result<Outcome> {
+    if files.is_empty()
+        || files.len() > 12
+        || files.iter().any(|(path, source)| {
+            !path.ends_with(".py")
+                || path.len() > 1024
+                || !path.split('/').all(crate::files::allowed)
+                || source.contains('\0')
+        })
+        || tests.len() > 8192
+        || files.iter().map(|(_, source)| source.len()).sum::<usize>() > 512 * 1024
+        || tests.contains('\0')
+    {
         return Err(UNAVAILABLE);
     }
     let name = format!("pult-check-{}", uuid::Uuid::new_v4());
     let mut input = tempfile::tempfile().map_err(|_| UNAVAILABLE)?;
     input
-        .write_all(serde_json::json!([source, tests]).to_string().as_bytes())
+        .write_all(serde_json::json!([files, tests]).to_string().as_bytes())
         .map_err(|_| UNAVAILABLE)?;
     input.rewind().map_err(|_| UNAVAILABLE)?;
     let mut child = docker()
@@ -68,6 +91,8 @@ pub(crate) fn python(source: &str, tests: &str) -> Result<Outcome> {
             &name,
             "--network=none",
             "--read-only",
+            "--tmpfs",
+            "/work:rw,noexec,nosuid,nodev,size=8m,mode=1777",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--pids-limit=32",
@@ -149,6 +174,26 @@ mod tests {
     #[test]
     #[ignore = "requires local Docker and pinned offline Python image"]
     fn checks_broken_and_corrected_step_in_a_read_only_container() {
+        let bundle = [
+            (
+                "run.py".to_owned(),
+                "from helpers.add import add".to_owned(),
+            ),
+            (
+                "helpers/add.py".to_owned(),
+                "def add(x,y): return x+y".to_owned(),
+            ),
+        ];
+        assert!(
+            super::python_files(&bundle, "assert add(1,2)==3")
+                .unwrap()
+                .passed
+        );
+        assert!(
+            !super::python_files(&bundle, "assert add(1,2)==4")
+                .unwrap()
+                .passed
+        );
         let run = super::python;
         let tests = "assert add(2, 1) == 3";
         assert!(run("def add(a,b): return a+b", tests).unwrap().passed);
