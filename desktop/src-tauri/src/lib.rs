@@ -166,6 +166,10 @@ fn data_dir(key: &str, default: impl FnOnce() -> tauri::Result<PathBuf>) -> taur
 }
 
 pub fn run() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-service")) {
+        chat::service::main();
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pult-telegram")) {
         chat::telegram::main();
         return;
@@ -213,6 +217,7 @@ pub fn run() {
                 source: legacy.join("chat.sqlite"),
             };
             chat::telegram::startup(store.clone());
+            chat::service::startup(store.clone());
             app.manage(store);
             #[cfg(any(windows, target_os = "macos"))]
             let available = tray::install(app).is_ok();
@@ -273,6 +278,7 @@ pub fn run() {
             choose_profile,
             chat::background::start_agent,
             chat::background::attach_agent,
+            chat::night::night_status,
             chat::queue::agent_capacity,
             chat::queue::agent_tasks,
             chat::queue::cancel_agent,

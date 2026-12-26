@@ -6,6 +6,9 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.32.0', "Pult Service keeps night tasks running after you close the app."],
+  ['0.31.0', "Subagents can read project files. Set their limit in General and see active time in chat."],
+  ['0.31.0', "Night mode can resume a task once after a verified quota reset on the same account."],
   ['0.30.5', 'After a request finishes, you can back up the workspace even if a child process still has the lock file open.'],
   ['0.30.4', 'Chat tabs now share the project toolbar. Quotas refresh during tasks, and you can choose the Telegram bot language.'],
   ['0.30.3', 'Drag chat tabs to split the workspace. Subagent settings stay on for each chat and account.'],

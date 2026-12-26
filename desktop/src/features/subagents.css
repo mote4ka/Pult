@@ -85,3 +85,11 @@ dialog.consultations { width:min(660px,94vw); overflow-wrap:anywhere }
 .consult-result summary { cursor:pointer; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .consult-result details[open] summary, .consult-result pre { white-space:pre-wrap; overflow-wrap:anywhere }
 .consult-result pre { font:inherit; max-height:36vh; overflow:auto; margin:8px 0 }
+
+.agent-badge,.agent-elapsed { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.agent-badge { position:absolute; top:calc(100% + 1px); left:50%; transform:translateX(-50%); font-size:10px; line-height:14px; color:var(--ink); background:var(--surface); padding:0 3px; border-radius:4px; }
+.subagent-orbit .subagent-circles { gap:24px; padding-bottom:22px; }
+.agent-elapsed { color:var(--dim); }
+
+.pending-night { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:12px; padding:4px 8px; border-left:2px solid var(--accent); overflow-wrap:anywhere; }
+.pending-night .plain { margin-inline-start:auto; color:var(--accent); }

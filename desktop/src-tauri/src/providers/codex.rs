@@ -73,7 +73,6 @@ const OPTIONS: &[&str] = &[
     "features.apps=false",
     "features.plugins=false",
     "features.memories=false",
-    "features.multi_agent_v2_dynamic_tools=false",
     "web_search=\"disabled\"",
     "mcp_servers={}",
     "analytics.enabled=false",
@@ -130,6 +129,40 @@ fn quota_windows(snapshot: &Value) -> Vec<Window> {
             Window::new(label, &w["usedPercent"], w["resetsAt"].as_i64(), duration)
         })
         .collect()
+}
+
+// A failed turn alone cannot distinguish a quota reset from a spending cap.
+// Only a fresh, complete snapshot with a known exhausted window can arm a wake-up.
+fn wake_at(usage: &Value, at: i64) -> Option<i64> {
+    let limits = usage["rateLimitsByLimitId"]
+        .get("codex")
+        .filter(|v| v.is_object())
+        .unwrap_or(&usage["rateLimits"]);
+    if limits["spendControlReached"] == true
+        || usage["spendControlReached"] == true
+        || limits["limitId"].as_str().is_some_and(|s| s != "codex")
+    {
+        return None;
+    }
+    let mut due = None;
+    for key in ["primary", "secondary"] {
+        let w = &limits[key];
+        if w.is_null() {
+            continue;
+        }
+        let used = w["usedPercent"].as_f64()?;
+        if !(0.0..=100.0).contains(&used) {
+            return None;
+        }
+        if used == 100.0 {
+            let reset = w["resetsAt"].as_i64()?;
+            if reset <= at || reset > at + 12 * 3600 {
+                return None;
+            }
+            due = Some(due.unwrap_or(0).max(reset));
+        }
+    }
+    due
 }
 
 fn live_quota(params: &Value) -> Option<Event> {
@@ -331,7 +364,11 @@ pub(super) async fn initialize(config: &Config, servers: &[String]) -> Result<Pi
     ) {
         args.extend(["-c".into(), item]);
     }
-    for feature in ["multi_agent", "multi_agent_v2"] {
+    for feature in [
+        "multi_agent",
+        "multi_agent_v2",
+        "multi_agent_v2_dynamic_tools",
+    ] {
         args.extend([
             "-c".into(),
             format!("features.{feature}={}", config.subagents),
@@ -340,7 +377,10 @@ pub(super) async fn initialize(config: &Config, servers: &[String]) -> Result<Pi
     if config.subagents {
         args.extend([
             "-c".into(),
-            "agents.max_threads=4".into(),
+            format!(
+                "agents.max_concurrent_threads_per_session={}",
+                config.max_subagents
+            ),
             "-c".into(),
             "agents.max_depth=1".into(),
         ]);
@@ -475,7 +515,7 @@ pub(super) async fn connect(
         return Err(PROTOCOL);
     }
     if config.subagents
-        && (cfg["features"]["multi_agent_v2_dynamic_tools"] != false
+        && (cfg["features"]["multi_agent_v2_dynamic_tools"] != true
             || !subagents_enabled(&mut pipe).await?)
     {
         return Err(Failure("Update Codex CLI to use subagents."));
@@ -605,10 +645,15 @@ pub(super) async fn chat(
     }
     if config.subagents {
         let rules = params["developerInstructions"].as_str().unwrap_or_default();
+        let access = if progress.files.is_some() {
+            "Direct subagents may independently use project_list and project_read with relative paths, and project_git for status, diff or log. Only the parent may modify files, run commands, access external paths or use other project tools."
+        } else {
+            "No project tools are available to subagents."
+        };
         params["developerInstructions"] = json!(format!(
-            "{rules} Only the parent can call Pult project tools. Share only necessary material with subagents. Never send secrets. \
+            "{rules} {access} Share only necessary material with subagents. Never send secrets. \
              On multi-step requests, reassess delegation as new evidence, changes and test results become available. \
-             Give a suitable idle agent a focused followup_task with the new context. Use spawn_agent for a distinct independent task when capacity permits. \
+             After changes, reuse a suitable idle agent via followup_task to inspect the actual changes and test results. Include relevant evidence if the agent has no tool access. Use spawn_agent for a distinct independent task when capacity permits. \
              Keep working on independent steps while agents run. Collect relevant results before dependent decisions and summarize the findings. \
              Avoid duplicate work, idle loops and unnecessary calls."
         ));
@@ -644,6 +689,20 @@ pub(super) async fn chat(
         || !same_dir(&result["cwd"], &config.cwd)
     {
         return Err(PROTOCOL);
+    }
+    if let Some(head) = &progress.resume_head {
+        let history = rpc(
+            pipe,
+            28,
+            "thread/turns/list",
+            json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),
+            STALE,
+        )
+        .await?;
+        let last = &history["data"][0];
+        if last["id"] != *head || last["status"] != "failed" {
+            return Err(STALE);
+        }
     }
     // CLI 0.168 ignores multiAgentMode. Carry the explicit one-turn choice in
     // the user input, including on resume, without changing model or effort.
@@ -717,10 +776,19 @@ pub(super) async fn chat(
             continue;
         }
         let activity = turn_activity(&msg, thread, &turn);
+        let child_read = config.subagents
+            && progress.files.is_some()
+            && msg["method"] == "item/tool/call"
+            && msg.get("id").is_some()
+            && msg["params"]["threadId"] != thread
+            && turn
+                .as_str()
+                .is_some_and(|id| roster.allow(&msg["params"], id));
         if pipe
             .reject_unsupported(
                 &msg,
-                progress.files.is_some() && activity && msg["params"]["turnId"] == turn,
+                child_read
+                    || (progress.files.is_some() && activity && msg["params"]["turnId"] == turn),
             )
             .await?
         {
@@ -755,7 +823,11 @@ pub(super) async fn chat(
             emit(progress, Event::Action(action.clone()))?;
             let started = std::time::Instant::now();
             let files = progress.files.as_mut().ok_or(PROTOCOL)?;
-            let (response, code) = files.call(p, stream).await;
+            let (response, code) = if child_read {
+                files.child_read(p, stream).await
+            } else {
+                files.call(p, stream).await
+            };
             action.change = files.change.take();
             idle = Instant::now() + IDLE;
             action.exit_code = code;
@@ -848,7 +920,35 @@ pub(super) async fn chat(
                 }
             }
             "turn/completed" if p["turn"]["id"] == turn => {
+                for child in roster.finish() {
+                    emit(progress, Event::Action(child))?;
+                }
                 if p["turn"]["status"] != "completed" {
+                    if progress.watch_quota
+                        && p["turn"]["status"] == "failed"
+                        && p["turn"]["error"]["codexErrorInfo"] == "usageLimitExceeded"
+                        && pending.is_none()
+                    {
+                        let usage = rpc(
+                            pipe,
+                            29,
+                            "account/rateLimits/read",
+                            json!({"excludeResetCreditDetails":true}),
+                            Failure(NO_USAGE),
+                        )
+                        .await;
+                        if let Some(due) = pipe
+                            .verified_usage(usage)
+                            .ok()
+                            .and_then(|u| wake_at(&u, now()))
+                        {
+                            progress.exhausted = Some((
+                                thread.to_owned(),
+                                turn.as_str().ok_or(INCOMPLETE)?.to_owned(),
+                                due,
+                            ));
+                        }
+                    }
                     return Err(turn_failure(&p["turn"]["error"]));
                 }
                 let answer = if final_text.is_empty() {
@@ -864,6 +964,20 @@ pub(super) async fn chat(
             _ => {}
         }
     }
+}
+
+#[test]
+fn night_wait_requires_a_real_reset_and_respects_both_windows() {
+    let mut usage = json!({"rateLimits":{"primary":{"usedPercent":100,"resetsAt":200},"secondary":{"usedPercent":100,"resetsAt":300}}});
+    assert_eq!(wake_at(&usage, 100), Some(300));
+    usage["rateLimits"]["secondary"]["resetsAt"] = json!(999999);
+    assert_eq!(wake_at(&usage, 100), None);
+    usage["rateLimits"]["secondary"] = Value::Null;
+    assert_eq!(wake_at(&usage, 100), Some(200));
+    assert_eq!(wake_at(&usage, 210), None);
+    usage["rateLimits"]["spendControlReached"] = json!(true);
+    assert_eq!(wake_at(&usage, 100), None);
+    assert_eq!(wake_at(&json!({"ordinaryUsageAllowed":false}), 100), None);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "pult-desktop"
-version = "0.30.5"
+version = "0.32.0"
 description = "Local desktop workspace for Pult"
 edition = "2021"
 publish = false

@@ -12,7 +12,7 @@ fn main() {
         println!("codex 0.1.0");
         return;
     }
-    let thread = uuid::Uuid::new_v4().to_string();
+    let mut thread = uuid::Uuid::new_v4().to_string();
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let data: Value = serde_json::from_str(&line).unwrap();
         let method = data["method"].as_str().unwrap_or("");
@@ -25,11 +25,23 @@ fn main() {
             "account/read" => {
                 json!({"userId":"fixture","account":{"type":"chatgpt","planType":"plus"}})
             }
+            "account/rateLimits/read" if data["id"] == 29 => {
+                let reset = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    + 2;
+                json!({"ordinaryUsageAllowed":false,"rateLimits":{"primary":{"usedPercent":100,"resetsAt":reset}}})
+            }
             "account/rateLimits/read" => {
                 json!({"ordinaryUsageAllowed":true,"rateLimits":{"primary":{"usedPercent":10}}})
             }
             "model/list" => json!({"data":[{"model":"test","isDefault":true}]}),
-            "thread/start" => {
+            "thread/turns/list" => json!({"data":[{"id":"fixture-turn","status":"failed"}]}),
+            "thread/start" | "thread/resume" => {
+                if method == "thread/resume" {
+                    thread = data["params"]["threadId"].as_str().unwrap().to_string();
+                }
                 json!({"thread":{"id":thread},"model":"test","modelProvider":"openai",
                 "sandbox":{"type":"readOnly"},"cwd":data["params"]["cwd"]})
             }
@@ -43,6 +55,23 @@ fn main() {
             emit(json!({"method":"item/agentMessage/delta","params":{
                 "threadId":thread,"turnId":"fixture-turn","delta":"offline "
             }}));
+            if std::path::Path::new("night-test").is_file() {
+                let mut log = std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open("starts.jsonl")
+                    .unwrap();
+                let text = &data["params"]["input"][0]["text"];
+                writeln!(log, "{}", json!([thread, text])).unwrap();
+                if text == "night-fixture" {
+                    emit(
+                        json!({"method":"turn/completed","params":{"threadId":thread,
+                            "turn":{"id":"fixture-turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}
+                        }}),
+                    );
+                    continue;
+                }
+            }
             let id = thread.clone();
             std::thread::spawn(move || {
                 // A file barrier lets the test deliberately fill both slots.

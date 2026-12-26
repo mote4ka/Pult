@@ -19,6 +19,7 @@ pub const RULES:&str="Reply in the user's language. Never use tools, access the 
 pub struct Config {
     pub(crate) diagnostics: Option<tauri::ipc::Channel<super::Event>>,
     pub(crate) subagents: bool,
+    pub(crate) max_subagents: u8,
     pub(crate) ephemeral: bool,
     pub(crate) checked_proxy: bool,
     pub dir: PathBuf,
@@ -74,6 +75,7 @@ impl Config {
             diagnostics: None,
             proxy: None,
             subagents: false,
+            max_subagents: 4,
             ephemeral: false,
             checked_proxy: false,
         })

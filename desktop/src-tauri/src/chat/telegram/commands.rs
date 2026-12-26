@@ -722,6 +722,7 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
         revision: s.revision,
         fresh: false,
         subagents: false,
+        max_subagents: None,
         attachments: vec![],
         context: String::new(),
         approval: None,

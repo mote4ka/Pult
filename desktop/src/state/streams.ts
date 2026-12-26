@@ -1,3 +1,4 @@
+import { subagentLimit } from './subagentLimit'
 import { publishQuota, type QuotaUpdate } from './liveQuota'
 import type { Prompt } from './agentPermissions'
 import { useEffect } from 'react'
@@ -273,7 +274,7 @@ export async function followAgent(task: { operation: string, chat: string, profi
   }
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation: string = crypto.randomUUID()) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation: string = crypto.randomUUID(), night = false) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   background = background && localHead === undefined
@@ -301,9 +302,9 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
       if (event.kind === 'accepted') acknowledge()
       progress(id, operation, event)
     }
-    const args = { stream, request: { ...request, operation } }
+    const args = { stream, request: { ...request, ...(request.subagents && { maxSubagents: subagentLimit() }), operation } }
     if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
-    else if (background) await invoke('start_agent', { ...args, notify: localStorage.getItem('pult.agent.notices') === 'true' })
+    else if (background) await invoke('start_agent', { ...args, ...(night && { night:true }), notify: localStorage.getItem('pult.agent.notices') === 'true' })
     else await invoke('send_message', args)
     acknowledge()
   } catch (e) {

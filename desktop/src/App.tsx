@@ -1,3 +1,4 @@
+import { useNightStatus } from './features/NightMode'
 import { Schedules } from './features/Schedules'
 import { Local } from './local/Local'
 import { CodexReview } from './local/CodexReview'
@@ -109,6 +110,7 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
 }
 
 export default function App() {
+  useNightStatus()
   useLanguage()
   return <ContextMenus><AccountSuggestions><Workspace /></AccountSuggestions></ContextMenus>
 }

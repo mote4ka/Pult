@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { useNight } from './features/NightMode'
+import { saveSubagentLimit, subagentLimit } from './state/subagentLimit'
 import { useConsultations } from './state/consultations'
 import { useStreams } from './state/streams'
 import { Answer } from './features/Message'
@@ -38,6 +40,7 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.setItem('theme', 'standard')
   localStorage.setItem('pult.release.seen', import.meta.env.VITE_PULT_VERSION)
+  useNight.setState({enabled:false, online:false, entries:[], error:''})
   useConsultations.setState({jobs:[]})
   useStreams.setState({ jobs: {}, status: {}, errors: {}, views: {} })
   useWorkspace.setState({ data: null, busy: false, error: '', projectId: '', chatId: '' })
@@ -2544,7 +2547,7 @@ it('keeps histories and drafts isolated when working in two chats', async () => 
 })
 
 describe('Project message queue', () => {
-  async function runningChat(delegating = false, dependency?: boolean) {
+  async function runningChat(delegating = false, dependency?: boolean, overnight = false) {
     let state: Snapshot = { ...seed(), draftScope: 'queue-tests' }
     if (dependency !== undefined) {
       state.chats[0]!.title = 'Primary'
@@ -2561,16 +2564,18 @@ describe('Project message queue', () => {
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
       if (cmd === 'workspace') return state
       if (cmd === 'agent_tasks') return []
+      if (cmd === 'night_status') return { enabled:overnight, online:overnight, entries:[] }
       if (cmd === 'tasks_succeeded') return dependency
       if (cmd === 'inspect_profile' && args.profile === 'a' && checking) await checking
       if (cmd === 'inspect_profile') return { models: [{ id:'m', label:'Test model', default:true, efforts:[], preferred:null }],
         ready:true, version:'1', identity:args.profile === 'a' ? identity : 'second', user:'user', plan:'Pro', windows:[] }
       if (cmd === 'history') return args.chat === 'atlas' ? rows.slice() : []
-      if (cmd === 'send_message') {
+      if (cmd === 'send_message' || cmd === 'start_agent') {
         requests.push(args.request)
         if (rejectNext) { rejectNext = false; throw 'Rejected before startup' }
         report = (id, status) => args.stream.onmessage({ kind: 'action', value: {
           id: 'subagent:' + id, kind: 'subagent', status, detail: 'Agent ' + id + ' · m',
+          durationMs: status === 'running' ? null : 65000,
         } })
         args.stream.onmessage({kind:'accepted'})
         return new Promise<void>((resolve, reject) => {
@@ -2591,6 +2596,7 @@ describe('Project message queue', () => {
     const field = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
     const type = (value:string) => fireEvent.change(field, {target:{value}})
     type('First')
+    if (overnight) fireEvent.click(await screen.findByRole('button', { name: 'Ночной режим для следующего запроса' }))
     if (delegating) fireEvent.click(screen.getByRole('button', { name: 'Субагенты Codex' }))
     fireEvent.keyDown(field, {key:'Enter'})
     await screen.findByLabelText('Остановить')
@@ -2641,8 +2647,33 @@ describe('Project message queue', () => {
     }
   })
 
+  it('only arms one request for background continuation, even with a queued message', async () => {
+    const run = await runningChat(false, undefined, true)
+    expect(invoke).toHaveBeenCalledWith('start_agent', expect.objectContaining({night:true}))
+    run.queue('Normal')
+    await run.finish()
+    await waitFor(() => expect(run.requests).toHaveLength(2))
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'start_agent')).toHaveLength(1)
+    expect(run.requests[1].text).toBe('Normal')
+    await run.finish()
+    await screen.findByText('Reply 2')
+    expect(screen.getByRole('button', { name: 'Ночной режим для следующего запроса' }).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('restores a valid child limit and ignores invalid settings', () => {
+    for (const bad of ['', 'NaN', '0', '2.5', '9']) {
+      localStorage.setItem('pult.subagents.max', bad)
+      expect(subagentLimit()).toBe(4)
+    }
+    saveSubagentLimit(1)
+    saveSubagentLimit(9)
+    expect(subagentLimit()).toBe(1)
+  })
+
   it('shows only reported children, updates each circle in place and keeps delegation on until explicitly turned off', async () => {
+    saveSubagentLimit(8)
     const run = await runningChat(true)
+    expect(run.requests[0].maxSubagents).toBe(8)
     const group = { name: 'Субагенты Codex' }
     expect(run.requests[0].subagents).toBe(true)
     expect(screen.getByRole('button', group).getAttribute('aria-pressed')).toBe('true')
@@ -2657,6 +2688,8 @@ describe('Project message queue', () => {
     run.report('1','done')
     run.report('2','failed')
     expect(first.getAttribute('data-state')).toBe('done')
+    expect(orbit.getByRole('status').textContent).toContain('Активное время · 01:05')
+    expect(first.querySelector('.agent-badge')?.textContent).toBe('01:05')
     expect(first.querySelector('.agent-wave')).toBeNull()
     expect(orbit.getByRole('button', { name: /Agent 2/ }).getAttribute('data-state')).toBe('failed')
     fireEvent.keyDown(document, { key:'Escape' })
@@ -2667,17 +2700,20 @@ describe('Project message queue', () => {
     expect(first.getAttribute('data-state')).toBe('running')
     expect(first.querySelector('.agent-wave')).not.toBeNull()
     expect(orbit.getAllByRole('button')).toHaveLength(3)
+    saveSubagentLimit(2)
     run.queue('Also delegated')
     fireEvent.click(screen.getByRole('button', group))
     expect(screen.getByRole('button', group).getAttribute('aria-pressed')).toBe('false')
     await run.finish()
     await waitFor(() => expect(run.requests).toHaveLength(2))
     expect(run.requests[1].subagents).toBe(true)
+    expect(run.requests[1].maxSubagents).toBe(2)
     expect(screen.queryByRole('group', group)).toBeNull()
     run.queue('Ordinary')
     await run.finish()
     await waitFor(() => expect(run.requests).toHaveLength(3))
     expect(run.requests[2].subagents).toBeUndefined()
+    expect(run.requests[2].maxSubagents).toBeUndefined()
     await run.finish()
     await screen.findByText('Reply 3')
   })

@@ -126,6 +126,7 @@ async fn two_profile_handoff() {
         };
         let mut r = Request {
             subagents: false,
+            max_subagents: None,
             project: "first".into(),
             chat: "first".into(),
             generation: generation.clone(),

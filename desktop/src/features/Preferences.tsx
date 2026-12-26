@@ -1,3 +1,5 @@
+import { NightPreferences } from './NightMode'
+import { saveSubagentLimit, subagentLimit } from '../state/subagentLimit'
 import { setCapacity, useAgents } from '../state/agents'
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
@@ -87,6 +89,7 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
     disabled={pending} aria-label={tr('Manage drafts')} onClick={manageDrafts}>{tr('Manage drafts')}<span>{book.drafts.length}</span></button>
   const [editing, setEditing] = useState(false)
   const nav = useRef<HTMLElement>(null)
+  const [maxChildren, setMaxChildren] = useState(subagentLimit)
   const capacity = useAgents(s => s.capacity)
   const [notices, setNotices] = useState(() => localStorage.getItem('pult.agent.notices') === 'true')
   const ref = useRef<HTMLDialogElement>(null)
@@ -153,6 +156,17 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
               localStorage.setItem('pult.agent.notices', String(e.currentTarget.checked))
               setNotices(e.currentTarget.checked)
             }} />{tr('Notify me when a background agent finishes')}</label>
+            <label className="prefs-language">{tr('Maximum concurrent subagents')}
+              <select value={maxChildren} onChange={e => {
+                const value = Number(e.currentTarget.value)
+                saveSubagentLimit(value)
+                setMaxChildren(value)
+              }}>
+                {[1,2,3,4,5,6,7,8].map(n => <option key={n}>{n}</option>)}
+              </select>
+            </label>
+            <small>{tr('Per Codex task. Changes apply to the next request.')}</small>
+            <NightPreferences />
             <h4>{tr("Model and reasoning effort")}</h4>
             {option('classicPicker', tr('Use the classic model selector'))}
             <small>{tr('Turn this off to adjust reasoning with the Codex slider.')}</small>
