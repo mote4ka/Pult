@@ -111,7 +111,11 @@ jobs:
         working-directory: .
       - run: npm ci
       - run: npm run check
+      # Intel hosted Macs can exceed Vitest's 5s limit during full App renders.
       - run: npm test
+        if: matrix.os != 'macos-15-intel'
+      - run: npm test -- --testTimeout=30000
+        if: matrix.os == 'macos-15-intel'
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Prepare both Mac targets for a Universal test build
         if: matrix.os == 'macos-15-intel'
