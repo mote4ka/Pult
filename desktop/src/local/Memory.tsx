@@ -2,11 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { invoke } from '@tauri-apps/api/core'
 import { BookOpen, Plus, RefreshCw } from 'lucide-react'
 import { locale, statusText, tr } from '../i18n'
+import { LocalSummary } from './LocalSummary'
 
-type Fields = { decision: string, source: string, author: string }
+export type MemoryDraft = { decision: string, source: string, author: string }
 type Reference = { id: string, version: string }
-export type Entry = Fields & Reference & { created: number, updated: number, visibility: 'project' }
-type Change = ({ type: 'save', original?: Reference } & Fields) | { type: 'delete', original: Reference }
+export type Entry = MemoryDraft & Reference & { created: number, updated: number, visibility: 'project' }
+type Change = ({ type: 'save', original?: Reference } & MemoryDraft) | { type: 'delete', original: Reference }
 export type Selection = { project: string, model: string, records: Reference[], all?: boolean }
 
 function reference({ id, version }: Reference) { return { id, version } }
@@ -74,18 +75,20 @@ export function MemoryProvider({ project, children }: { project: string, childre
   return <Library.Provider value={library}>{children}</Library.Provider>
 }
 
-export function MemoryPanel({ busy, capture, onContinue, pick, children }: {
+export function MemoryPanel({ busy, capture, initial, onContinue, pick, children }: {
+  initial?: MemoryDraft,
   busy: boolean, capture?: string, onContinue?: (entry: Entry | undefined) => void, pick?: (entry: Entry) => ReactNode, children?: ReactNode
 }) {
   const { entries, loading, error, load } = useContext(Library)!
   const [query, search] = useState('')
-  const [draft, edit] = useState<Fields & { original?: Reference }>()
+  const [draft, edit] = useState<(MemoryDraft & { original?: Reference }) | undefined>(initial)
+  const [summarizing,hold] = useState(false)
   const [next, setNext] = useState('')
   const summary = !!capture && !!draft && !draft.original
   const body = (draft?.decision.trim() ?? '') +
     (summary && next.trim() ? '\n\n' + tr('Next step') + '\n' + next.trim() : '')
   const [removing, remove] = useState<Reference>()
-  const locked = busy || loading
+  const locked = busy || loading || summarizing
   const cannotSave = locked || body.length>8000 || !draft?.decision.trim() || !draft.source.trim() || !draft.author.trim()
   const [unresolved, setUnresolved] = useState(false)
   const items = entries.filter(entry => matches(entry, query))
@@ -125,9 +128,11 @@ export function MemoryPanel({ busy, capture, onContinue, pick, children }: {
         setUnresolved(matches.length !== 1)
       }
     }}>
-      <label>{summary ? tr('Work summary') : tr('Decision')}<textarea autoFocus required maxLength={8000} value={draft.decision}
+      <label>{summary ? tr('Work summary') : tr('Decision')}<textarea autoFocus required maxLength={summary ? undefined : 8000} value={draft.decision}
         placeholder={summary ? tr('Paste the result or describe what is done.') : undefined}
         disabled={locked} onChange={e => edit({ ...draft, decision: e.target.value })} /></label>
+      {summary && !!draft.decision.trim() && <LocalSummary text={draft.decision} disabled={busy || loading}
+        hold={hold} apply={decision=>edit({...draft,decision})}/>}
       {summary && <label className="memory-next">{tr('Next step')}<textarea maxLength={8000} value={next}
         disabled={locked} onChange={e => setNext(e.target.value)}/></label>}
       <label>{tr('Source')}<input required maxLength={300} value={draft.source} disabled={locked}
@@ -142,6 +147,7 @@ export function MemoryPanel({ busy, capture, onContinue, pick, children }: {
         <button type="button" disabled={locked} onClick={() => edit(undefined)}>{tr('Cancel')}</button>
         {summary && <small className={body.length>8000?'warning':''}>{body.length} / 8000</small>}
       </div>
+      {summary && body.length>8000 && <small className="memory-next warning">{tr('Shorten the summary and next step to 8,000 characters before saving.')}</small>}
     </form>}
     {!!entries.length && !(capture && draft) && <>
       <input type="search" value={query} placeholder={tr('Search decisions, sources and authors')}

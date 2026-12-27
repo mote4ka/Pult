@@ -2,12 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, BookOpen, Copy, X } from 'lucide-react'
 import { tr } from '../i18n'
-import { MemoryPanel, MemoryProvider, useProjectMemory, type Entry } from '../local/Memory'
+import { MemoryPanel, MemoryProvider, useProjectMemory, type Entry, type MemoryDraft } from '../local/Memory'
 import { possibleSecret } from '../local/transfer'
 import { estimateSharedTokens } from '../state/contextBudget'
 import './webMemory.css'
 
 type Props = {
+  initial?:MemoryDraft,
   project:string, name?:string, slots:number[], active?:number, disabled:boolean,
   close:()=>void, visit:(slot:number)=>void
 }
@@ -23,7 +24,8 @@ function current(chosen:Entry[], entries:Entry[]) {
     row.decision===e.decision && row.source===e.source && row.author===e.author))
 }
 
-function Panel({name,slots,active,disabled,close,visit}:Props) {
+function Panel({name,slots,active,disabled,close,visit,initial}:Props) {
+  const [draft,seed]=useState(initial)
   const {entries,loading,error,load}=useProjectMemory()
   const dialog=useRef<HTMLDialogElement>(null)
   const [chosen,select]=useState<Entry[]>([])
@@ -111,7 +113,8 @@ function Panel({name,slots,active,disabled,close,visit}:Props) {
         {status && <small role="status">{status}</small>}
       </>}
       <button className="plain" disabled={copying} onClick={dismiss}>{tr('Change selection')}</button>
-    </div> : <MemoryPanel busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} onContinue={entry=>{
+    </div> : <MemoryPanel initial={draft} busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} onContinue={entry=>{
+      seed(undefined)
       if (!entry) { select([]); return }
       select([entry])
       pick(slots.find(slot=>slot!==active) ?? slots[0]!)

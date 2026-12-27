@@ -37,3 +37,9 @@ dialog.web-memory {
 .web-memory .web-review textarea { height:32vh; font-size:13px; line-height:1.6; user-select:text; }
 .web-memory .web-review > button { justify-self:start; }
 .web-memory .memory-edit .local-row { flex-wrap:wrap; }
+.local-summary { grid-column:1/-1; display:grid; min-width:0; gap:6px; }
+.local-summary select { width:auto; max-width:100%; margin:0; padding:6px; }
+.local-summary button { padding:5px 8px; }
+.local-summary .plain:first-child { color:var(--mint); margin-left:0; }
+.local-summary textarea[readonly] { border-color:var(--mint); min-height:125px; }
+.web-memory .memory-edit:has(.local-summary) { gap:8px; }

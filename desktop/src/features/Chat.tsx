@@ -3,6 +3,8 @@ import { Unified } from './Unified'
 import { readLinks, webBadge, webTabs } from './webLinks'
 import { remembered } from './CodexWeb'
 import { WebAccounts } from './WebAccounts'
+import { WebMemory } from './WebMemory'
+import type { Turn } from '../ipc/workspace'
 import { LinkAttachment } from './LinkAttachment'
 import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
@@ -65,6 +67,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     } catch { return '' }
   })
   const [locked,lock] = useState(false)
+  const [reply,rememberReply] = useState<Turn>()
   function switchChannel(next:'auto'|'local'|'') {
     setChannel(next)
     try { localStorage.setItem(channelPreference,next) } catch { /* Session only. */ }
@@ -383,6 +386,9 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       {!local && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
+    {reply && <WebMemory project={project.id} name={project.name} slots={slots} disabled={busy}
+      initial={{decision:reply.answer,author:reply.model?.slice(0,120) || 'Pult',source:tr('Chat reply #{0}',reply.id)}}
+      visit={connectWeb} close={()=>rememberReply(undefined)}/>}
     <WebAccounts project={project.id} projectName={project.name} slots={slots} links={links} profiles={choices.filter(p=>!project.blocked.includes(p.id))} accounts={accounts}
       recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
       disabled={active || busy || loading || locked || !!preparing || !!target}
@@ -416,7 +422,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         {rows.map((t, i) => <Fragment key={t.id}>
           {i > 0 && rows[i - 1]!.profile !== t.profile &&
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
-          <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
+          <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id}
+            capture={!active && !locked && !busy && !preparing && !target ? rememberReply : undefined}/>
         </Fragment>)}
         {interrupted && !local && !active && !attachment &&
           <div className="resume-request">

@@ -1816,6 +1816,27 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('captures a finished chat reply in project memory without its question or hidden context',async()=>{
+    const state=seed()
+    state.chats[0]!.turns=1
+    mock(state,cmd=>{
+      if(cmd==='inspect_profile') return signedIn
+      if(cmd==='history') return [{id:33,text:'Private question',profile:'a',cursor:'a',
+        state:'done',context:'Private context',model:'test-model',answer:'Export ready'}]
+      if(cmd==='project_memory') return []
+    })
+    render(<App/>)
+    fireEvent.click(await screen.findByLabelText('Сохранить ответ в память проекта'))
+    expect((screen.getByLabelText('Итог работы') as HTMLTextAreaElement).value).toBe('Export ready')
+    const save=screen.getByText('Сохранить') as HTMLButtonElement
+    await waitFor(()=>expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('project_memory',{project:'atlas',change:{
+      type:'save',decision:'Export ready',source:'Ответ в чате №33',author:'test-model'
+    }}))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('ollama_'))).toBe(false)
+  })
+
   it('links the chosen Web slot to one verified recipient and keeps the device login local', async () => {
     const state = seed()
     state.draftScope = 'db1'

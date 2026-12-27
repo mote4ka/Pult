@@ -5,7 +5,7 @@ import { WebAccounts } from './WebAccounts'
 import { WebChats } from './WebChats'
 import type { Entry } from '../local/Memory'
 
-vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
+vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),Channel:class {}}))
 const visit=vi.fn()
 const clipboard={writeText:vi.fn()}
 const row=(id:string,decision=id):Entry=>({
@@ -42,6 +42,79 @@ beforeEach(()=>{
   }) as typeof invoke)
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+
+async function summaryForm(value:string) {
+  render(tabs('p',1))
+  await open()
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value}})
+  fireEvent.change(screen.getByLabelText('Следующий шаг'),{target:{value:'Private step'}})
+  vi.mocked(invoke).mockResolvedValueOnce([{name:'qwen',digest:'v1'}])
+  click('Сократить в Ollama')
+  return (await screen.findByText('Создать краткий итог')).closest('button')!
+}
+
+it('summarizes only the visible draft, reviews and restores a long original without saving',async()=>{
+  const original='Long answer '.repeat(800)
+  const create=await summaryForm(original)
+  for (let i=1;i<=4;i++) vi.mocked(invoke).mockResolvedValueOnce('Part '+i)
+  fireEvent.click(create)
+  await screen.findByText('Применить итог')
+  const calls=vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='ollama_chat')
+  expect(calls).toHaveLength(4)
+  expect(calls.map(([,args])=>{
+    const {messages}=args as {messages:{role:string,content:string}[]}
+    expect(messages).toEqual([{role:'user',content:expect.any(String)}])
+    return JSON.parse(messages[0]!.content.split('\n\n').at(-1)!)
+  }).join('')).toBe(original)
+  expect(JSON.stringify(calls)).not.toMatch(/Private step|Private note|Selected note|Web 1/)
+  expect((screen.getByLabelText('Итог работы') as HTMLTextAreaElement).value).toBe(original)
+  const save=screen.getByText('Сохранить') as HTMLButtonElement
+  expect(save.disabled).toBe(true)
+  click('Применить итог')
+  expect(save.disabled).toBe(false)
+  expect((screen.getByLabelText('Итог работы') as HTMLTextAreaElement).value).toBe('Part 1\n\nPart 2\n\nPart 3\n\nPart 4')
+  click('Вернуть оригинал')
+  expect((screen.getByLabelText('Итог работы') as HTMLTextAreaElement).value).toBe(original)
+  expect(save.disabled).toBe(true)
+  expect(entries).toHaveLength(2)
+})
+
+it('keeps the original if the model just expands it',async()=>{
+  const create=await summaryForm('Already short')
+  vi.mocked(invoke).mockResolvedValueOnce('A longer answer with extra words')
+  fireEvent.click(create)
+  await screen.findByText(/Модель не сократила текст/)
+  expect(screen.getByDisplayValue('Already short')).toBeDefined()
+  expect(screen.queryByText('Применить итог')).toBeNull()
+})
+
+it('cancels the summary operation and ignores a late reply',async()=>{
+  const create=await summaryForm('Original')
+  let finish!:(result:string)=>void
+  vi.mocked(invoke).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  fireEvent.click(create)
+  const operation=(vi.mocked(invoke).mock.calls.at(-1)![1] as any).operation
+  click('Остановить')
+  expect(invoke).toHaveBeenCalledWith('cancel_turn',{operation})
+  finish('Late result')
+  await waitFor(()=>expect((screen.getByText('Сохранить') as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByText('Применить итог')).toBeNull()
+  expect(screen.getByDisplayValue('Original')).toBeDefined()
+})
+
+it('blocks a possible secret and keeps the original editable after an Ollama failure',async()=>{
+  const create=await summaryForm('api_key=example')
+  expect(create.disabled).toBe(true)
+  expect(invoke).not.toHaveBeenCalledWith('ollama_chat',expect.anything())
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'Safe text'}})
+  vi.mocked(invoke).mockRejectedValueOnce(Error('offline'))
+  fireEvent.click(create)
+  await screen.findByText(/Не удалось получить итог/)
+  click('Сохранить')
+  await screen.findByLabelText(/Safe text/)
+  expect(entries[0]?.decision).toBe('Safe text\n\nСледующий шаг\nPrivate step')
+})
 
 it('opens memory on demand, writes a summary to the agent store and reads it from a different Web slot',async()=>{
   const view=render(tabs('p',1))

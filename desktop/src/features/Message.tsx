@@ -1,7 +1,7 @@
 import { locale, statusText, tr, useLanguage } from '../i18n'
 import { Fragment, lazy, memo, Suspense, useState } from 'react'
 import { splitTimeline } from '../state/timeline'
-import { Check, Copy } from 'lucide-react'
+import { BookPlus, Check, Copy } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
 import { letterBlocks, Lettering } from './Lettering'
 import gfm from 'remark-gfm'
@@ -47,7 +47,9 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
   </Lettering></div>
 }
 
-export const Message = memo(function Message({ turn: t, name, running }: { turn: Turn, name: string, running?: boolean }) {
+export const Message = memo(function Message({ turn: t, name, running, capture }: {
+  turn: Turn, name: string, running?: boolean, capture?: (turn: Turn) => void
+}) {
   useLanguage()
   const menu = useMenu()
   const timeline = splitTimeline(t)
@@ -73,6 +75,9 @@ export const Message = memo(function Message({ turn: t, name, running }: { turn:
       {!running && t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">
         {t.answer && <CopyText value={t.answer} label={tr("Copy reply")} />}
+        {capture && !running && t.state==='done' && !!t.answer.trim() &&
+          <button className="icon copy" title={tr('Save reply to project memory')}
+            aria-label={tr('Save reply to project memory')} onClick={()=>capture(t)}><BookPlus/></button>}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>
         {t.elapsed != null && <small className="task-stats" title={tr("Duration and token count reported by Codex, including input context")}>
           <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
