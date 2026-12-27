@@ -111,7 +111,13 @@ function Panel({name,slots,active,disabled,close,visit}:Props) {
         {status && <small role="status">{status}</small>}
       </>}
       <button className="plain" disabled={copying} onClick={dismiss}>{tr('Change selection')}</button>
-    </div> : <MemoryPanel busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} pick={entry=>{
+    </div> : <MemoryPanel busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} onContinue={entry=>{
+      if (!entry) { select([]); return }
+      select([entry])
+      pick(slots.find(slot=>slot!==active) ?? slots[0]!)
+      report('')
+      review(true)
+    }} pick={entry=>{
       const marked=chosen.some(e=>e.id===entry.id)
       return <label className="web-entry">
         <input type="checkbox" checked={marked} disabled={busy || (!marked && chosen.length>=12)}

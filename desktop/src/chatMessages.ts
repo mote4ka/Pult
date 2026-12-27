@@ -4,6 +4,8 @@ export const chatMessages = {
   "Shared memory": ["Общая память", "共享记忆"],
   "Work summary": ["Итог работы", "工作总结"],
   "This entry will be available to Web accounts and agents in this project.": ["Запись будет доступна в Pult для всех веб-профилей и агентов этого проекта.", "此记录将在 Pult 中供该项目的所有网页账号和智能体使用。"],
+  "Save and continue": ["Сохранить и продолжить", "保存并继续"],
+  "Summary saved. Select the entry manually to continue.": ["Итог сохранён. Чтобы продолжить, выберите запись вручную.", "总结已保存。请手动选择记录以继续。"],
   "Save summary": ["Сохранить итог", "保存总结"],
   "Paste the result or describe what is done.": ["Вставьте результат или опишите, что сделано.", "粘贴结果或描述已完成的工作。"],
   "Discard unsaved changes": ["Закрыть без сохранения", "放弃更改并关闭"],

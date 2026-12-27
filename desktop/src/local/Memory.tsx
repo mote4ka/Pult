@@ -64,8 +64,8 @@ export function MemoryProvider({ project, children }: { project: string, childre
   return <Library.Provider value={library}>{children}</Library.Provider>
 }
 
-export function MemoryPanel({ busy, capture, pick, children }: {
-  busy: boolean, capture?: string, pick?: (entry: Entry) => ReactNode, children?: ReactNode
+export function MemoryPanel({ busy, capture, onContinue, pick, children }: {
+  busy: boolean, capture?: string, onContinue?: (entry: Entry | undefined) => void, pick?: (entry: Entry) => ReactNode, children?: ReactNode
 }) {
   const { entries, loading, error, load } = useContext(Library)!
   const [query, search] = useState('')
@@ -76,6 +76,8 @@ export function MemoryPanel({ busy, capture, pick, children }: {
     (summary && next.trim() ? '\n\n' + tr('Next step') + '\n' + next.trim() : '')
   const [removing, remove] = useState<Reference>()
   const locked = busy || loading
+  const cannotSave = locked || body.length>8000 || !draft?.decision.trim() || !draft.source.trim() || !draft.author.trim()
+  const [unresolved, setUnresolved] = useState(false)
   const items = entries.filter(entry => matches(entry, query))
   return <section className="local-card memory-panel">
     {!(capture && draft) && <div className="local-row">
@@ -86,6 +88,7 @@ export function MemoryPanel({ busy, capture, pick, children }: {
       }}><RefreshCw /></button>
       <button disabled={locked || !!draft} onClick={() => {
         remove(undefined)
+        setUnresolved(false)
         setNext('')
         edit({ decision: '', source: capture ? tr('Work summary') : '', author: capture ?? '' })
       }}><Plus />{capture ? tr('Save summary') : tr('Add decision')}</button>
@@ -93,12 +96,23 @@ export function MemoryPanel({ busy, capture, pick, children }: {
     <small>{capture && draft ? tr('This entry will be available to Web accounts and agents in this project.') :
       tr('Only in this project. Choose entries separately for each request.')}</small>
     {error && <p role="alert" className="warning">{error}</p>}
+    {unresolved && <small role="alert">{tr('Summary saved. Select the entry manually to continue.')}</small>}
     {draft && <form className="memory-edit" onSubmit={async e => {
       e.preventDefault()
-      if (!locked && body.length<=8000 && await load({ type: 'save', ...draft, decision:body })) {
-        edit(undefined)
-        setNext('')
-        search('')
+      if (cannotSave || !draft) return
+      const submitter = (e.nativeEvent as SubmitEvent).submitter
+      const continueWork = summary && submitter?.getAttribute('value') === 'continue'
+      const saved = await load({ type: 'save', ...draft, decision:body })
+      if (!saved) return
+      edit(undefined)
+      setNext('')
+      search('')
+      if (continueWork && onContinue) {
+        // The store returns the whole project. Never assume the first row is ours.
+        const matches = saved.filter(row => row.decision === body && row.source === draft.source.trim() &&
+          row.author === draft.author.trim() && !entries.some(old => old.id === row.id))
+        onContinue(matches.length === 1 ? matches[0] : undefined)
+        setUnresolved(matches.length !== 1)
       }
     }}>
       <label>{summary ? tr('Work summary') : tr('Decision')}<textarea autoFocus required maxLength={8000} value={draft.decision}
@@ -111,7 +125,10 @@ export function MemoryPanel({ busy, capture, pick, children }: {
       <label>{tr('Author')}<input required maxLength={120} value={draft.author} disabled={locked}
         onChange={e => edit({ ...draft, author: e.target.value })} /></label>
       <div className="local-row">
-        <button className="primary" disabled={locked || body.length>8000 || !draft.decision.trim() || !draft.source.trim() || !draft.author.trim()}>{tr('Save')}</button>
+        <button className="primary" disabled={cannotSave}>{tr('Save')}</button>
+        {summary && onContinue && <button type="submit" value="continue" disabled={cannotSave}>
+          {tr('Save and continue')}
+        </button>}
         <button type="button" disabled={locked} onClick={() => edit(undefined)}>{tr('Cancel')}</button>
         {summary && <small className={body.length>8000?'warning':''}>{body.length} / 8000</small>}
       </div>

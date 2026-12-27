@@ -138,3 +138,33 @@ it('hides the native website during review and resumes the same slot on dismissa
   await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([cmd,args])=>cmd==='web_chat' && (args as {slot:number}).slot===2)).toHaveLength(2))
   expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain('Selected note')
 })
+
+it('reviews only the new summary before handing work to another account',async()=>{
+  render(tabs('p',1))
+  await open()
+  fireEvent.click(screen.getByLabelText('Private note'))
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'Export ready'}})
+  fireEvent.change(screen.getByLabelText('Следующий шаг'),{target:{value:'Verify CSV'}})
+  click('Сохранить и продолжить')
+  const body=(await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value
+  expect(body).toContain('[Итог работы · Web 1]\nExport ready\n\nСледующий шаг\nVerify CSV')
+  expect(body).not.toContain('Private note')
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  expect(visit).not.toHaveBeenCalled()
+  click('Скопировать и открыть Web 2')
+  await waitFor(()=>expect(visit).toHaveBeenCalledWith(2))
+  expect(clipboard.writeText).toHaveBeenCalledWith(body)
+})
+
+it('requires manual selection when two identical new summaries appear together',async()=>{
+  render(tabs('p',2))
+  await open()
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'Parallel'}})
+  entries=[...entries,{...row('other','Parallel'),source:'Итог работы',author:'Web 2'}]
+  click('Сохранить и продолжить')
+  await screen.findByText(/Итог сохранён/)
+  expect(screen.queryByLabelText('Предпросмотр памяти')).toBeNull()
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+})

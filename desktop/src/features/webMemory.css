@@ -36,3 +36,4 @@ dialog.web-memory {
 .web-memory .web-review select { width:auto; margin:0; padding:6px; }
 .web-memory .web-review textarea { height:32vh; font-size:13px; line-height:1.6; user-select:text; }
 .web-memory .web-review > button { justify-self:start; }
+.web-memory .memory-edit .local-row { flex-wrap:wrap; }
