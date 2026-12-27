@@ -28,6 +28,7 @@ type Attempt = {
 export type Task = {
   checks?:import('./StepChecks').CheckResult[], corrections?:number,
   id: string, role: string, input: string, expected: string, model: StepModel,
+  manualModel?: boolean,
   dependsOn?: string[],
   shareFrom?: string[],
   attempts?: Attempt[],
@@ -131,6 +132,7 @@ export function restore(body: string, scope?: string, active = false): Plan {
   }
   return { ...(backup ? {alternate:backup}:{}), ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
+      || (t.manualModel!==undefined && typeof t.manualModel!=='boolean')
       || typeof t.previous !== 'boolean' || !validModel(t.model,project) ||
       [t.id, t.input, t.role, t.expected, t.answer, t.error].some(s => typeof s !== 'string')) throw invalid
     const deps = t.dependsOn

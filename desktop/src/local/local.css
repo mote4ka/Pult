@@ -83,3 +83,12 @@
 .plan-transfer .transfer-choice { display:flex; align-items:flex-start; gap:6px; padding:6px 0; }
 .plan-transfer .transfer-entry { display:block; white-space:pre-wrap; overflow-wrap:anywhere; max-height:190px; overflow:auto; user-select:text; }
 .plan-transfer .transfer-entry small { color:var(--dim); }
+.plan-routing { display:grid; gap:12px; margin-top:10px; grid-template-columns:minmax(0,1fr); }
+.plan-routing .local-row > label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:14px; }
+.plan-routing select { margin:0; width:auto; }
+.routing-list { display:grid; gap:6px; max-height:380px; overflow:auto; }
+.routing-list > label { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px; align-items:baseline; background:var(--surface); padding:12px; border:1px solid var(--edge); border-radius:10px; }
+.routing-list > label.picked { border-color:var(--mint); }
+.routing-list > label > span { display:grid; gap:5px; font-size:14px; overflow-wrap:anywhere; }
+.routing-choice { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; }
+.routing-choice > strong { min-width:0; }

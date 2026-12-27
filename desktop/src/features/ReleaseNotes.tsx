@@ -6,6 +6,7 @@ import mark from '../../mark.svg'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.36.5', 'Match plan steps to local models and review optional Codex suggestions against your budget.'],
   ['0.36.4', "Choose decisions and notes for an encrypted transfer and review conflicts before saving."],
   ['0.36.3', 'Choose which replies a step receives and copy a diagnostic log without message text.'],
   ['0.36.2', "Review files from one answer separately and test selected Python modules together in Docker."],

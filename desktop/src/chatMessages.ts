@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Match plan steps to local models and review optional Codex suggestions against your budget.": ["Подберите локальные модели для шагов плана и проверьте предложения Codex с учётом бюджета.", "为计划步骤匹配本地模型，并根据预算查看可选的 Codex 建议。"],
   "Choose decisions and notes for an encrypted transfer and review conflicts before saving.": ["Выберите решения и заметки для зашифрованного переноса и сравните версии до сохранения.", "可选择要加密传输的决策和备注，并在保存前核对冲突。"],
   "Choose which replies a step receives and copy a diagnostic log without message text.": ["Выбирайте ответы для каждого шага и копируйте журнал диагностики без текста переписки.", "选择每个步骤接收的回复，并复制不含消息内容的诊断日志。"],
   "Review files from one answer separately and test selected Python modules together in Docker.": ["Сравнивайте файлы из одного ответа по отдельности и проверяйте выбранные модули Python вместе в Docker.", "可分别审查同一回复中的文件，并在 Docker 中一起测试选定的 Python 模块。"],

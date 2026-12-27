@@ -1,8 +1,14 @@
 import type { Conversation, Profile, Project, Turn } from '../ipc/workspace'
 import { classify, followsUp, type LocalModel } from '../local/routing'
 import { generation } from '../features/ModelPicker'
-import type { Accounts } from '../features/Usage'
+import type { Accounts, Model } from '../features/Usage'
 import { available } from './workspace'
+
+export function preferredCodexModel(models:Model[], coding:boolean) {
+  const fast = /mini|fast|instant|spark/i
+  return models.find(m => coding
+    ? /codex|reasoning/i.test(m.id) && !fast.test(m.id) : fast.test(m.id))
+}
 
 // Auto considers only verified CLI identities. A website has no local send
 // channel and Ollama is always an explicit choice, even when all quotas expire.
@@ -19,9 +25,7 @@ export function dispatch(text: string, project: Project, chat: Conversation, pro
     const models = account.models.filter(m => !images || m.images !== false)
     const continuation = follow?.profile === profile.id && follow.cursor === account.identity
     const previous = continuation && models.find(m => m.id === follow.model)
-    const fast = /mini|fast|instant|spark/i
-    const preferred = previous || models.find(m => coding
-      ? /codex|reasoning/i.test(m.id) && !fast.test(m.id) : fast.test(m.id))
+    const preferred = previous || preferredCodexModel(models,coding)
     const selected = generation({id:chat.id,model:null,effort:null},preferred ? [preferred] : models)
     if (!selected.allowed || !selected.model) return []
     const priority = profile.id === current ? 4 : continuation ? 3 : profile.id === project.pinned ? 2 : 1

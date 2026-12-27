@@ -4,6 +4,7 @@ import { Usage, recipient, type Accounts, type Status } from '../features/Usage'
 import { effortName } from '../features/ModelPicker'
 import { readLinks, webBadge } from '../features/webLinks'
 import { available } from '../state/workspace'
+import { preferredCodexModel } from '../state/dispatch'
 import { publishQuota } from '../state/liveQuota'
 import type { Progress } from '../state/streams'
 import type { Profile, Project, Revision } from '../ipc/workspace'
@@ -28,6 +29,29 @@ function ready(account?:Status): account is Status {
     !account.missingCli && !account.login && !!account.identity && !!account.version &&
     !!account.models.length && !!account.windows.length && account.windows.every(w=>
       w.left>0 && w.left<=100 && (w.reset==null || w.reset>Date.now()/1000))
+}
+
+function codexModel(profile:string,account:Status,selected:Status['models'][number]):CodexModel {
+  return {provider:'codex',profile,identity:account.identity,version:account.version,name:selected.id,
+    effort:selected.preferred && selected.efforts.includes(selected.preferred) ? selected.preferred : selected.efforts[0] ?? null}
+}
+
+// This only ranks existing local status snapshots. Never start a login,
+// request fresh quotas or switch away from a project's pinned account here.
+export function suggestCodex(host:PlanHost, complex:boolean, minimum:number) {
+  if (!host.chat || !Number.isFinite(minimum) || minimum<0 || minimum>100) return
+  const choices=host.profiles.flatMap(profile=>{
+    if (!permitted(host,profile) || (host.project.pinned && host.project.pinned!==profile.id)) return []
+    const account=host.accounts[profile.id]
+    if (!ready(account)) return []
+    const reserve=Math.min(...account.windows.map(w=>w.left))
+    if (reserve<minimum) return []
+    const selected=preferredCodexModel(account.models,complex) ??
+      account.models.find(m=>m.default) ?? account.models[0]
+    if (!selected?.id) return []
+    return [{model:codexModel(profile.id,account,selected),reserve}]
+  })
+  return choices.sort((a,b)=>b.reserve-a.reserve)[0]
 }
 
 export function destination(host:PlanHost | undefined, target:CodexModel) {
@@ -111,8 +135,7 @@ export function StepPicker({model,models,host,index,choose}:{
     if (!ready(account)) return
     const selected=name ? account.models.find(m=>m.id===name) : account.models.find(m=>m.default) ?? account.models[0]
     if (!selected) return
-    choose({provider:'codex',profile,identity:account.identity,version:account.version,name:selected.id,
-      effort:selected.preferred && selected.efforts.includes(selected.preferred) ? selected.preferred : selected.efforts[0] ?? null})
+    choose(codexModel(profile,account,selected))
   }
   return <>
     <label>Исполнитель шага {index}

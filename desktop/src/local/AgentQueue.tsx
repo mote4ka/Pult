@@ -1,6 +1,8 @@
 import type { ImportDecision } from './transfer'
 import { PlanTransfer } from './PlanTransfer'
 import { PlanBudget } from './PlanBudget'
+import { PlanRouting } from './PlanRouting'
+import { assignLocal, reassign } from './assignments'
 import { blockedByBudget,localProfiles,usage } from './budget'
 import { MemoryPanel, MemoryPicker, useStepMemory, useTransferMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
@@ -106,16 +108,20 @@ export function Agents({ project, models, review, host }: Props) {
   }
   function change(t: Task, patch: Partial<Task>) {
     if (!data) return
-    if (patch.model) patch = {...patch, ...replySelection(dependencies(data,t).map(s=>s.id),[])}
-    if (patch.model || patch.dependsOn || patch.input !== undefined || patch.role !== undefined ||
+    if (patch.model) {
+      const replacement=reassign(data,t,patch.model,true)
+      update({tasks:tasks.map(item=>item===t ? replacement : item)})
+      return
+    }
+    if (patch.dependsOn || patch.input !== undefined || patch.role !== undefined ||
         patch.memory !== undefined || patch.expected !== undefined) patch = {...patch,records:undefined}
     update({ tasks: tasks.map(item => t === item ? { ...item, ...patch } : item) }, patch.input !== undefined || patch.expected !== undefined || patch.role !== undefined)
   }
   function create(parallel: boolean) {
     const steps = parallel ? prepareParallel(goal, models) : prepare(goal, models)
-    update({ parallelism: parallel ? 2 : 1, tasks: steps.map((step, index) => ({
+    update({ parallelism: parallel ? 2 : 1, tasks: assignLocal(steps.map((step, index) => ({
       ...step, dependsOn: step.dependsOn ?? (step.previous ? steps.slice(0, index).map(t => t.id) : []),
-    })) })
+    })),models) })
   }
   async function start(retry?: Task, reviewed?: { text: string, memory: Selection }, confirmed?:string) {
     if (!data || runner.current || error || busy || note !== undefined || (retry ? !valid(retry) : !canStart)) return
@@ -157,7 +163,11 @@ export function Agents({ project, models, review, host }: Props) {
       <small>При обновлении несохранённые изменения будут потеряны.</small>
       <button disabled={busy} onClick={()=>{write(undefined);confirm(undefined);confirmClear(false);remove('');refresh()}}>Загрузить сохранённую очередь</button>
     </div>}
-    {!!tasks.length && <section className="local-card"><PlanProgress plan={data}/></section>}
+    {!!tasks.length && <section className="local-card">
+      <PlanProgress plan={data}/>
+      {!!queued.length && !busy && !error && note===undefined && <PlanRouting plan={data} models={models}
+        host={host} apply={tasks=>update({tasks})}/>}
+    </section>}
     {host?.project.files && !busy && <StepFiles key={JSON.stringify([project,host.project.files,host.project.policy,data.revision])}
       project={project} folder={host.project.files} tasks={tasks} change={next=>{
         if(next.some((t,i)=>t.state!==tasks[i]?.state)) update({tasks:next})
@@ -202,7 +212,7 @@ export function Agents({ project, models, review, host }: Props) {
         <small>Шаблоны и ручной план создаются на устройстве без запросов к моделям.</small>
         </div>
         <PlanDraft models={models} goal={goal} disabled={busy || !!error || note !== undefined}
-          lock={lock} checkpoint={()=>save(data)} accept={tasks=>update({tasks,parallelism:2})} />
+          lock={lock} checkpoint={()=>save(data)} accept={tasks=>update({tasks:assignLocal(tasks,models),parallelism:2})} />
       </> : <>
         <PlanBudget plan={data} disabled={busy} set={limits=>update({limits,spent:usage(data)})}/>
         {localBlock && <p role="alert" className="warning">{localBlock}</p>}

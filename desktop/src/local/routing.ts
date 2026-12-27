@@ -30,18 +30,25 @@ export function followsUp(text: string) {
   return question.length <= 180 && continuation.test(question)
 }
 
-export function classify(text: string, context: string, last?: Role): [Role, string] {
-  const question=text.trim()
-  const input=(question+'\n'+context).normalize('NFKC')
+export type Workload = 'General' | 'Coding' | 'Reasoning'
+
+export function workload(text: string): [Workload, string] {
+  const input=text.trim().normalize('NFKC')
   if(isCode(input))
-    return [coding,'Код или разработка']
+    return ['Coding','Код или разработка']
   if(reasoning.test(input) || (input.match(/^[ \t]*(?:[-*•]|\d+[.)])[ \t]+\S/gm)||[]).length>=3 ||
       (input.match(/\?+/g)||[]).length>=3)
-    return [coding,'Анализ или несколько шагов']
-  if(input.trim().length>=1200) return [coding,'Большой объём текста']
-  if(last && !context && followsUp(question))
+    return ['Reasoning','Анализ или несколько шагов']
+  if(input.length>=1200) return ['Reasoning','Большой объём текста']
+  return ['General','Короткий запрос']
+}
+
+export function classify(text: string, context: string, last?: Role): [Role, string] {
+  const [kind,reason]=workload(text.trim()+'\n'+context)
+  if (kind!=='General') return [coding,reason]
+  if(last && !context && followsUp(text))
     return [last,'Продолжение предыдущего ответа']
-  return [fast,'Короткий запрос']
+  return [fast,reason]
 }
 
 
@@ -49,12 +56,16 @@ export function same(a: LocalModel, b: LocalModel) {
   return a.name === b.name && a.digest === b.digest
 }
 
+export function codingModel(models: LocalModel[]) {
+  return models.find(m => m.name === 'qwen2.5-coder:7b') ??
+    models.find(m => /cod(er|e)/i.test(m.name))
+}
+
 export function route(models: LocalModel[], choice: string, input: string, last?: LocalModel) {
   if (choice) return { model: models.find(m => m.name === choice), reason: 'Ручной выбор' }
   const quick = models.find(m => m.name === 'qwen2.5:1.5b') ??
     models.find(m => !/cod(er|e)/i.test(m.name)) ?? models[0]
-  const dev = models.find(m => m.name === 'qwen2.5-coder:7b') ??
-    models.find(m => /cod(er|e)/i.test(m.name)) ?? quick
+  const dev = codingModel(models) ?? quick
   if (!quick || !dev) return { model: undefined, reason: 'Нет доступных моделей' }
   if (same(quick, dev)) return { model: quick, reason: 'Одна модель для обоих профилей' }
   const previous = last && (same(last, quick) ? fast : same(last, dev) ? coding : undefined)
