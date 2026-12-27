@@ -55,3 +55,13 @@ it('rejects credentials, invalid dependency graphs, extra access fields and shor
   draft.steps[0]!.wait=[1]
   expect(()=>imported(source(),draft)).toThrow()
 })
+
+it('does not grant access to project memory through plan export, import or a version switch',()=>{
+  const plan={...source(),sharedMemory:true}
+  const packet=draftOf(plan)
+  expect(packet).not.toHaveProperty('sharedMemory')
+  const incoming=editPlan(plan,imported(plan,packet))
+  expect(incoming.sharedMemory).toBeUndefined()
+  const selected={...incoming,sharedMemory:true}
+  expect(editPlan(selected,swap(selected)).sharedMemory).toBeUndefined()
+})

@@ -1,5 +1,4 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { useState } from 'react'
 import { Usage, recipient, type Accounts, type Status } from '../features/Usage'
 import { effortName } from '../features/ModelPicker'
 import { readLinks, webBadge } from '../features/webLinks'
@@ -175,10 +174,10 @@ export function StepPicker({model,models,host,index,choose}:{
   </>
 }
 
-export function CodexPreview({host,target,context,send}:{
+export function CodexPreview({host,target,context,send,open,show}:{
+  open:boolean, show:(open:boolean)=>void
   host:PlanHost, target:CodexModel, context:string, send:()=>void
 }) {
-  const [open,show]=useState(false)
   const bound=destination(host,target)
   if (!bound) return null
   if (!open) return <button className="primary" onClick={()=>show(true)}>Проверить отправку в Codex</button>

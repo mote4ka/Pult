@@ -194,3 +194,105 @@ it('never promotes a stored Codex target to an automatic send, even after failur
     expect(()=>restore(JSON.stringify({...plan,tasks:[{...t,model:invalid}]}),'p')).toThrow()
   }
 })
+
+it('shares the latest project memory with the entire queue after one review, without copying it to the plan',async()=>{
+  const first=task('Analyst','spec','draft',local)
+  const second={...task('Editor','edit','report',local),dependsOn:[first.id]}
+  const {read,body,calls}=setup({project:'p',goal:'work',memory:'project rules',tasks:[first,second]})
+  const view=render(page())
+  const toggle=await screen.findByLabelText('Общая память для всех шагов')
+  expect((toggle as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(toggle)
+  await waitFor(()=>expect(read().sharedMemory).toBe(true))
+  view.unmount()
+  render(page())
+  await screen.findByText('Проверить память и запустить')
+  expect(screen.queryByText(/Выбрать решения/)).toBeNull()
+  const entries=Array.from({length:13},(_,n)=>({
+    id:String(n),version:'v2',author:'Web 1',source:'Итог',decision:'entry-'+n+'!',
+  }))
+  vi.mocked(invoke).mockResolvedValueOnce(entries)
+  fireEvent.click(screen.getByText('Проверить память и запустить'))
+  const start=await screen.findByText('Подтвердить и запустить очередь')
+  const reviews=Array.from(document.querySelectorAll('.memory-preview'),el=>el.textContent)
+  expect(reviews).toHaveLength(2)
+  for(const review of reviews){
+    expect(review).toContain('project rules')
+    expect(review).toContain('[Итог · Web 1]\nentry-12!')
+    expect(review).not.toContain('chosen')
+  }
+  expect(calls).toEqual([])
+  fireEvent.click(start)
+  await screen.findByText('Готово 2 из 2')
+  const requests=vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='ollama_chat')
+  expect(requests).toHaveLength(2)
+  requests.forEach(([,args],i)=>expect(args).toMatchObject({
+    messages:[{role:'user',content:reviews[i]}],
+    memory:{all:true,project:'p',model:local.name,records:entries.map(({id,version})=>({id,version}))},
+  }))
+  expect(body()).not.toMatch(/entry-|"records"/)
+  expect(read().tasks[1]?.attempts?.[0]?.replySteps).toEqual([])
+  fireEvent.click(screen.getByText('Новый план'))
+  fireEvent.click(screen.getByText('Удалить план и ответы'))
+  await waitFor(()=>expect(read().sharedMemory).toBeUndefined())
+})
+
+it('refreshes shared memory before sending to Codex and invalidates review when the library changes',async()=>{
+  const {calls}=setup({project:'p',goal:'work',sharedMemory:true,memory:'team rules',
+    tasks:[task('Cloud','check','report',target)]})
+  render(page())
+  fireEvent.click(await screen.findByText('Проверить отправку в Codex'))
+  const preview=await screen.findByLabelText('Подтверждение шага Codex')
+  expect(preview.textContent).toContain('team rules')
+  expect(preview.textContent).toContain('chosen')
+  fireEvent.click(screen.getByLabelText('Обновить память'))
+  await waitFor(()=>expect(screen.queryByText('Подтвердить и отправить в Codex')).toBeNull())
+  const check=await screen.findByText('Проверить отправку в Codex')
+  vi.mocked(invoke).mockResolvedValueOnce([{id:'one',version:'new',decision:'updated',author:'B',source:'Web'}])
+  fireEvent.click(check)
+  const fresh=await screen.findByLabelText('Подтверждение шага Codex')
+  expect(fresh.textContent).toContain('updated')
+  expect(fresh.textContent).not.toContain('chosen')
+  expect(calls).toEqual([])
+  fireEvent.click(screen.getByText('Подтвердить и отправить в Codex'))
+  await screen.findByText('Готово 1 из 1')
+  expect(invoke).toHaveBeenCalledWith('approve_consultation',{review:expect.objectContaining({
+    context:expect.stringContaining('team rules\n\n[Web · B]\nupdated'),
+    memory:{project:'p',model:'gpt',all:true,records:[{id:'one',version:'new'}]},
+  })})
+})
+
+it('requires a fresh review for retries and blocks oversized shared context instead of truncating it',async()=>{
+  const step={...task('Author','write','report',local),state:'failed' as const}
+  const {calls}=setup({project:'p',goal:'work',sharedMemory:true,memory:'rules',tasks:[step]})
+  render(page())
+  const retry=await screen.findByText('Повторить только этот шаг')
+  vi.mocked(invoke).mockResolvedValueOnce(Array.from({length:4},(_,id)=>({
+    id:String(id),version:'v',author:'A',source:'Web',decision:'x'.repeat(8000),
+  })))
+  fireEvent.click(retry)
+  await screen.findByText(/Сократите запрос до 32 000/)
+  expect((screen.getByText('Подтвердить и запустить только этот шаг') as HTMLButtonElement).disabled).toBe(true)
+  expect(calls).toEqual([])
+  fireEvent.click(screen.getByLabelText('Обновить память'))
+  await waitFor(()=>expect((screen.getByText('Повторить только этот шаг') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Повторить только этот шаг'))
+  fireEvent.click(await screen.findByText('Подтвердить и запустить только этот шаг'))
+  await screen.findByText('Готово 1 из 1')
+  expect(calls).toEqual(['ollama_chat'])
+})
+
+it('keeps manual selections intact when shared memory is turned off and rejects invalid settings',async()=>{
+  const step={...task('Author','write','report',local),records:[{id:'one',version:'v'}]}
+  const {read}=setup({project:'p',goal:'work',memory:'rules',tasks:[step]})
+  render(page())
+  const toggle=await screen.findByLabelText('Общая память для всех шагов')
+  fireEvent.click(toggle)
+  expect(screen.queryByText('Снять выбор памяти')).toBeNull()
+  fireEvent.click(toggle)
+  expect(screen.getByText('Снять выбор памяти')).toBeDefined()
+  await waitFor(()=>expect(read().sharedMemory).toBeUndefined())
+  expect(read().tasks[0]?.records).toEqual(step.records)
+  expect(()=>restore('{"sharedMemory":"true"}','p')).toThrow()
+  expect(()=>restore('{"sharedMemory":true}')).toThrow()
+})

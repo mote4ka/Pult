@@ -105,9 +105,9 @@ export function imported(plan:Plan,source:Draft):Partial<Plan>{
     tasks.push({...task(s.role,s.input,s.expected,{name:'',digest:''}),state:'interrupted',
       error:'Перенесённый шаг. Проверьте текст и выберите исполнителя.',dependsOn:s.wait.map(i=>tasks[i]!.id)})
   }
-  return {goal:draft.goal,tasks,parallelism:1,spent:usage(plan),alternate:plan.goal||plan.tasks.length?current(plan):undefined}
+  return {sharedMemory:undefined,goal:draft.goal,tasks,parallelism:1,spent:usage(plan),alternate:plan.goal||plan.tasks.length?current(plan):undefined}
 }
 export function swap(plan:Plan):Partial<Plan>{
   if(!plan.alternate)throw invalid
-  return {...plan.alternate,alternate:current(plan),spent:usage(plan)}
+  return {...plan.alternate,sharedMemory:undefined,alternate:current(plan),spent:usage(plan)}
 }

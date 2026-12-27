@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Share the project note and all saved entries with every step in an agent plan.": ["Включите общую память, чтобы все шаги плана получали заметку проекта и сохранённые записи.", "开启共享记忆后，计划的每个步骤都会收到项目笔记和所有已保存的记录。"],
   "Share selected project notes between Web accounts and agents, with a preview before copying.": ["Сохраняйте итоги для всех веб-аккаунтов и агентов проекта. Перед копированием проверьте выбранные записи.", "在网页账号和智能体之间分享选定的项目记录，复制前可预览。"],
   "Memory": ["Память", "记忆"],
   "Shared memory": ["Общая память", "共享记忆"],
@@ -59,7 +60,9 @@ export const chatMessages = {
   "Source": ["Источник", "来源"],
   "Author": ["Автор", "作者"],
   "Confirm deletion": ["Подтвердить удаление", "确认删除"],
-  "Only in this project. Choose entries separately for each request.": ["Видно только в этом проекте. Для каждого запроса выберите записи заново.", "仅在本项目中可见。请为每次请求单独选择记录。"],
+  "Entries belong to this project only.": ["Записи видны только в этом проекте.", "记录仅在此项目中可见。"],
+  "Shared memory for all steps": ["Общая память для всех шагов", "所有步骤共享记忆"],
+  "Every step receives the project note and all saved entries, including Web summaries. Review the queue before running. Confirm each Codex request separately.": ["Каждый шаг получит заметку проекта и все записи, включая итоги из Web. Перед запуском проверьте очередь. Каждую отправку в Codex нужно подтвердить отдельно.", "每个步骤都将收到项目笔记和所有已存记录，包括网页摘要。运行前请检查队列。每次向 Codex 发送请求都需要单独确认。"],
   "Search decisions, sources and authors": ["Поиск по решениям, источникам и авторам", "搜索决策、来源和作者"],
   "No matching decisions": ["Ничего не найдено", "未找到匹配的决策"],
   "Choose decisions": ["Выбрать решения", "选择决策"],

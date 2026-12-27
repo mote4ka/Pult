@@ -18,6 +18,9 @@ pub(crate) const CREATE: &str = "CREATE TABLE IF NOT EXISTS project_memory (
     visibility TEXT NOT NULL DEFAULT 'project' CHECK(visibility='project'),
     PRIMARY KEY(project,id))";
 
+const PROJECT_ENTRIES: &str =
+    "SELECT * FROM project_memory WHERE project=?1 AND visibility='project'
+    ORDER BY updated DESC,rowid DESC";
 const STALE: Failure = Failure("Записи изменились. Обновите память проекта и проверьте выбор.");
 const INVALID: Failure = Failure("Проверьте текст решения, источник и автора.");
 
@@ -46,6 +49,8 @@ pub struct Selection {
     pub project: String,
     pub model: String,
     records: Vec<Reference>,
+    #[serde(default)]
+    all: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,12 +80,50 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Entry> {
     })
 }
 
+impl Entry {
+    fn context(&self) -> String {
+        format!("\n\n[{} · {}]\n{}", self.source, self.author, self.decision)
+    }
+}
+
 impl Selection {
+    pub fn verify_project(&self, project: &str) -> Result<()> {
+        if self.project != project {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, db: &Connection, project: &str, text: Option<&str>) -> Result<()> {
-        if self.project != project
-            || self.model.is_empty()
-            || !(1..=12).contains(&self.records.len())
-        {
+        self.verify_project(project)?;
+        if self.model.is_empty() {
+            return Err(STALE);
+        }
+        if self.all {
+            // One ordered read also catches new entries, including a first
+            // entry added after reviewing a plan with an empty library.
+            let mut query = db.prepare(PROJECT_ENTRIES)?;
+            let mut rows = query.query_map([project], row)?;
+            let mut block = String::new();
+            let mut units = 0;
+            for reference in &self.records {
+                let entry = rows.next().transpose()?.ok_or(STALE)?;
+                if entry.id != reference.id || entry.version != reference.version {
+                    return Err(STALE);
+                }
+                let part = entry.context();
+                units += part.encode_utf16().count();
+                if units > 32_000 {
+                    return Err(STALE);
+                }
+                block.push_str(&part);
+            }
+            if rows.next().is_some() || text.is_some_and(|body| !body.ends_with(&block)) {
+                return Err(STALE);
+            }
+            return Ok(());
+        }
+        if !(1..=12).contains(&self.records.len()) {
             return Err(STALE);
         }
         let mut stmt = db.prepare("SELECT * FROM project_memory WHERE project=?1 AND id=?2 AND version=?3 AND visibility='project'")?;
@@ -90,10 +133,7 @@ impl Selection {
                 .query_row(params![project, reference.id, reference.version], row)
                 .optional()?
                 .ok_or(STALE)?;
-            block.push_str(&format!(
-                "\n\n[{} · {}]\n{}",
-                entry.source, entry.author, entry.decision
-            ));
+            block.push_str(&entry.context());
         }
         if text.is_some_and(|body| !body.ends_with(&block)) {
             return Err(STALE);
@@ -225,9 +265,7 @@ impl Store {
             None => {}
         }
         let entries = tx
-            .prepare(
-                "SELECT * FROM project_memory WHERE project=?1 ORDER BY updated DESC,rowid DESC",
-            )?
+            .prepare(PROJECT_ENTRIES)?
             .query_map([project], row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.commit()?;
@@ -270,6 +308,50 @@ mod tests {
     }
 
     #[test]
+    fn shared_snapshot_requires_every_current_entry_in_reviewed_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store(&dir);
+        let conn = db.open().unwrap();
+        let mut shared = Selection {
+            project: "first".into(),
+            model: "local".into(),
+            records: vec![],
+            all: true,
+        };
+        shared.verify(&conn, "first", Some("task")).unwrap();
+        for index in 0..13 {
+            db.memory("first", save(None, &index.to_string())).unwrap();
+        }
+        assert!(shared.verify(&conn, "first", Some("task")).is_err());
+        let entries = db.memory("first", None).unwrap();
+        shared.records = entries.iter().map(reference).collect();
+        let mut prompt = "task".to_owned();
+        for entry in &entries {
+            prompt.push_str(&format!("\n\n[test · me]\n{}", entry.decision));
+        }
+        shared.verify(&conn, "first", Some(&prompt)).unwrap();
+        assert!(shared.verify(&conn, "other", None).is_err());
+        assert!(shared.verify(&conn, "first", Some("tampered")).is_err());
+        shared.all = false;
+        assert!(shared.verify(&conn, "first", Some(&prompt)).is_err());
+        shared.all = true;
+        shared.records.swap(1, 2);
+        assert!(shared.verify(&conn, "first", None).is_err());
+        shared.records.swap(1, 2);
+        db.memory("first", save(Some(reference(&entries[0])), "edited"))
+            .unwrap();
+        assert!(shared.verify(&conn, "first", None).is_err());
+        shared.records = db
+            .memory("first", None)
+            .unwrap()
+            .iter()
+            .map(reference)
+            .collect();
+        db.memory("first", save(None, "added")).unwrap();
+        assert!(shared.verify(&conn, "first", None).is_err());
+    }
+
+    #[test]
     fn isolate_projects_and_reject_stale_edits_and_approvals() {
         let dir = tempfile::tempdir().unwrap();
         let db = store(&dir);
@@ -294,6 +376,7 @@ mod tests {
             project: "first".into(),
             model: "local".into(),
             records: vec![reference(&first)],
+            all: false,
         };
         let connection = db.open().unwrap();
         selection
@@ -366,6 +449,7 @@ mod tests {
             project: "first".into(),
             model: "agent".into(),
             records: vec![reference(summary)],
+            all: false,
         };
         let prompt = format!("Review\n\n[Итог работы · Web 1]\n{body}");
         selected

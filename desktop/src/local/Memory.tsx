@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { BookOpen, Plus, RefreshCw } from 'lucide-react'
 import { locale, statusText, tr } from '../i18n'
@@ -7,7 +7,7 @@ type Fields = { decision: string, source: string, author: string }
 type Reference = { id: string, version: string }
 export type Entry = Fields & Reference & { created: number, updated: number, visibility: 'project' }
 type Change = ({ type: 'save', original?: Reference } & Fields) | { type: 'delete', original: Reference }
-export type Selection = { project: string, model: string, records: Reference[] }
+export type Selection = { project: string, model: string, records: Reference[], all?: boolean }
 
 function reference({ id, version }: Reference) { return { id, version } }
 function matches(entry: Entry, query: string) {
@@ -44,16 +44,26 @@ function useLibrary(project: string) {
 
 const Library = createContext<ReturnType<typeof useLibrary> | null>(null)
 
-// A pinned choice is just a set of versioned references in this project.
-// Resolve again for review. The native sender checks the exact suffix in SQLite.
-export function useStepMemory() {
+function formatEntries(entries: Entry[]) {
+  return entries.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
+}
+
+// A shared plan resolves one project snapshot for all recipients. Only the
+// mode is persisted. SQLite verifies the entire snapshot again on each send.
+export function useStepMemory(shared = false) {
   const { project, entries, loading, error } = useContext(Library)!
+  const snapshot = useMemo(() => shared ? {
+    suffix: formatEntries(entries), records: entries.map(reference),
+  } : undefined, [shared, entries])
   return (records: Reference[] | undefined, model: string) => {
+    if (snapshot) return {
+      suffix: snapshot.suffix, stale: loading || !!error,
+      selection: { project, model, records: snapshot.records, all: true },
+    }
     if (!records?.length) return { suffix: '', stale: false }
     const chosen = records.flatMap(ref => entries.filter(e => e.id === ref.id && e.version === ref.version))
     if (loading || error || chosen.length !== records.length) return { suffix: '', stale: true }
-    const suffix = chosen.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
-    return { suffix, stale:false, selection: { project, model, records } }
+    return { suffix: formatEntries(chosen), stale:false, selection: { project, model, records } }
   }
 }
 export function useProjectMemory(){
@@ -94,7 +104,7 @@ export function MemoryPanel({ busy, capture, onContinue, pick, children }: {
       }}><Plus />{capture ? tr('Save summary') : tr('Add decision')}</button>
     </div>}
     <small>{capture && draft ? tr('This entry will be available to Web accounts and agents in this project.') :
-      tr('Only in this project. Choose entries separately for each request.')}</small>
+      tr('Entries belong to this project only.')}</small>
     {error && <p role="alert" className="warning">{error}</p>}
     {unresolved && <small role="alert">{tr('Summary saved. Select the entry manually to continue.')}</small>}
     {draft && <form className="memory-edit" onSubmit={async e => {
@@ -170,7 +180,7 @@ export function MemoryPicker({ model, recipient, base, local, disabled, children
   const [refs, select] = useState<Reference[]>([])
   const chosen = refs.flatMap(ref => entries.filter(e => e.id === ref.id && e.version === ref.version))
   const stale = chosen.length !== refs.length || (!!refs.length && !!error)
-  const text = base + chosen.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
+  const text = base + formatEntries(chosen)
   if (local && !entries.length && !refs.length) return null
   return <div className="memory-picker">
     {!!entries.length && <details onToggle={e => { if (!e.currentTarget.open) select([]) }}>

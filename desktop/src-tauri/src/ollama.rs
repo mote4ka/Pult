@@ -247,6 +247,9 @@ pub async fn ollama_chat(
     draft_plan: Option<bool>,
     plan_run: Option<(String, String)>,
 ) -> Result<String> {
+    if let (Some((project, _)), Some(selection)) = (&plan_run, &memory) {
+        selection.verify_project(project)?;
+    }
     let _lease = plan_run
         .map(|(project, token)| runtime.plans.hold(&token, &project))
         .transpose()?;

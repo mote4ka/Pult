@@ -4,7 +4,7 @@ import { PlanBudget } from './PlanBudget'
 import { PlanRouting } from './PlanRouting'
 import { assignLocal, reassign } from './assignments'
 import { blockedByBudget,localProfiles,usage } from './budget'
-import { MemoryPanel, MemoryPicker, useStepMemory, useProjectMemory, type Selection } from './Memory'
+import { MemoryPanel, MemoryPicker, useStepMemory, useProjectMemory, type Entry, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
 import { StepFiles } from './StepFiles'
 import { PlanProgress } from './PlanProgress'
@@ -25,7 +25,7 @@ export function Agents({ project, models, review, host }: Props) {
   useLayoutEffect(()=>{liveHost.current=host},[host])
   const decode = useCallback((body:string,active:boolean)=>restore(body,project,active),[project])
   const { data, save, stage, error, watching, runPlan, refresh, importProject } = useDocument(project, 'agents', decode)
-  const resolve = useStepMemory()
+  const resolve = useStepMemory(data?.sharedMemory)
   const library=useProjectMemory()
   const [importedCount,showImport]=useState<number>()
   const [busy, lock] = useState(false)
@@ -33,7 +33,7 @@ export function Agents({ project, models, review, host }: Props) {
   const [pausing, pause] = useState(false)
   const [clear, confirmClear] = useState(false)
   const [removing, remove] = useState('')
-  const [preview, confirm] = useState<Plan>()
+  const [preview, confirm] = useState<{ plan:Plan, entries:Entry[], step?:Task, hostKey?:string }>()
   const [note, write] = useState<string>()
   const [delta, show] = useState<Record<string,string>>({})
   const runner = useRef<Queue | null>(null)
@@ -42,9 +42,17 @@ export function Agents({ project, models, review, host }: Props) {
     mounted.current = true
     return () => { mounted.current = false; runner.current?.stop() }
   }, [])
+  const hostKey = JSON.stringify([host?.revision,host?.chat,host?.project.id,host?.project.policy])
+  useLayoutEffect(() => {
+    if (!preview) return
+    const model = preview.step?.model
+    if (preview.plan !== data || preview.entries !== library.entries || library.loading || watching ||
+        note !== undefined || error || (model?.provider === 'codex' &&
+          (hostKey !== preview.hostKey || !destination(host,model)))) confirm(undefined)
+  }, [preview, data, library.entries, library.loading, watching, note, error, host, hostKey])
   if (!data) return <p role="status">{error || 'Загружаем очередь…'}
     {error && <button onClick={refresh}>Обновить очередь</button>}</p>
-  const { goal, memory, tasks, parallelism = 1 } = data
+  const { goal, memory, tasks, parallelism = 1, sharedMemory = false } = data
   if (watching) return <>
     <section className="local-card">
       <div className="local-row">
@@ -80,7 +88,14 @@ export function Agents({ project, models, review, host }: Props) {
     return t.role.trim() && t.input.trim() && t.expected.trim() && !!available
       && !memory.stale && (prompt(data,t) + memory.suffix).length <= 32000
   }
-  const pinned = queue.filter(t=>t.records?.length)
+  const pinned = sharedMemory ? queue : queue.filter(t=>t.records?.length)
+  const reviewedPlan = preview?.plan === data && preview.entries === library.entries && !library.loading
+  const reviewingQueue = reviewedPlan && !preview.step
+  async function reviewMemory(step?:Task) {
+    if (!data || busy || error || note !== undefined) return
+    const entries = sharedMemory ? await library.load() : library.entries
+    if (entries && mounted.current) confirm({plan:data,entries,step,hostKey})
+  }
   const canStart = !!ready.length && queue.every(valid) && !error && note === undefined
   function update(patch: Partial<Plan>, typing = false) {
     if (!data || runner.current) return
@@ -127,7 +142,9 @@ export function Agents({ project, models, review, host }: Props) {
     if (!data || runner.current || error || busy || note !== undefined || (retry ? !valid(retry) : !canStart)) return
     if (retry && waitingFor(data,retry).length) return
     if (retry?.model.provider==='codex' && (!host || !confirmed || reviewed)) return
-    if (!retry && pinned.length && preview !== data) { confirm(data); return }
+    if (!retry && pinned.length && !reviewingQueue) return reviewMemory()
+    if (retry && sharedMemory && !(reviewedPlan && preview.step === retry)) return reviewMemory(retry)
+    if (retry?.model.provider==='codex' && !(reviewedPlan && preview.step===retry && preview.hostKey===hostKey)) return
     confirm(undefined)
     const plan: Plan = retry ? { ...data, tasks: tasks.map(t => t === retry
       ? { ...t, state: 'queued', error: '', answer: '' } : t) } : data
@@ -179,7 +196,13 @@ export function Agents({ project, models, review, host }: Props) {
       <small role="status">Импорт завершён. Выбрано записей · {importedCount}. Совпадения не дублируются.</small>
       <button className="plain" onClick={()=>showImport(undefined)}>Скрыть</button>
     </div>}
-    <MemoryPanel busy={busy} />
+    <MemoryPanel busy={busy}>
+      <div className="local-row">
+        <label><input type="checkbox" checked={sharedMemory} disabled={busy || !!error || note!==undefined}
+          onChange={e=>update({sharedMemory:e.target.checked || undefined})}/> {tr('Shared memory for all steps')}</label>
+      </div>
+      <small>{tr('Every step receives the project note and all saved entries, including Web summaries. Review the queue before running. Confirm each Codex request separately.')}</small>
+    </MemoryPanel>
     <div id="agent-memory" className="local-card" data-hold-navigation={busy || note !== undefined}>
       <div className="local-row"><BookOpen /><h2>{tr('Project note')}</h2>
         {note === undefined && <button className="plain" disabled={busy} onClick={() => write(memory)}>Изменить</button>}
@@ -194,7 +217,7 @@ export function Agents({ project, models, review, host }: Props) {
           <small>{note.length} / 8000</small>
         </div>
       </>}
-      <small>Заметка хранится в SQLite на устройстве. Для передачи выберите шаг ниже. Ответы могут содержать выдержки из заметки.</small>
+      <small>Заметка хранится в SQLite на устройстве. {sharedMemory ? 'Она войдёт в запрос каждого шага.' : 'Для передачи выберите шаг ниже.'} Ответы могут содержать выдержки из заметки.</small>
     </div>
     <div className="local-card">
       <label>Цель работы
@@ -233,15 +256,15 @@ export function Agents({ project, models, review, host }: Props) {
             </button>}
             <button disabled={!runner.current} onClick={() => runner.current?.stop()}><Square />Остановить очередь</button>
           </>
-            : preview === data ? <button className="plain" onClick={()=>confirm(undefined)}>Отмена проверки</button>
+            : reviewingQueue ? <button className="plain" onClick={()=>confirm(undefined)}>Отмена проверки</button>
             : !!queue.length && <button className="primary" disabled={!canStart}
               onClick={() => void start()}><Play />{pinned.length ? 'Проверить память и запустить' : 'Запустить очередь ('+queue.length+')'}</button>}
           {!busy && (clear ? <>
-            <button onClick={() => update({ goal: '', tasks: [], spent: undefined })}>Удалить план и ответы</button>
+            <button onClick={() => update({ goal: '', tasks: [], spent: undefined, sharedMemory: undefined })}>Удалить план и ответы</button>
             <button className="plain" onClick={() => confirmClear(false)}>Отмена</button>
           </> : <button className="plain" onClick={() => confirmClear(true)}>Новый план</button>)}
         </div>
-        {preview === data && !!pinned.length && <section className="plan-draft">
+        {reviewingQueue && !!pinned.length && <section className="plan-draft">
           <h2>Проверка памяти перед запуском</h2>
           {pinned.map(t=><div key={t.id}>
             <strong>{t.role} · {modelLabel(t.model,host)}</strong>
@@ -334,9 +357,10 @@ export function Agents({ project, models, review, host }: Props) {
             </label>)}
             {!sources.length && <small>Этот шаг независим.</small>}
           </fieldset>}
-          <div className="local-row">
+          {sharedMemory ? <small>{tr('Shared memory for all steps')} · {library.entries.length} {memory.trim() && ' + '+tr('Project note')}</small>
+            : <div className="local-row">
             <label><input type="checkbox" checked={t.memory} onChange={e => change(t, { memory: e.target.checked })} /> {tr('Project note')}</label>
-          </div>
+          </div>}
           {!!sources.length && <fieldset className="step-deps step-sharing">
             <legend>Ответы в запросе · {replies.length} из {sources.length}</legend>
             <label><input type="checkbox" checked={replies.length===sources.length}
@@ -351,10 +375,10 @@ export function Agents({ project, models, review, host }: Props) {
             <small>Шаг дождётся всех зависимостей. В запрос попадут только отмеченные ответы.</small>
           </fieldset>}
           <details><summary>Предпросмотр запроса</summary>
-            <p className="local-text">{prompt(data, t)+saved.suffix}</p>
+            <p className="local-text">{content}</p>
             {replies.some(dep=>dep.state!=='done') && <small>При запуске добавятся ответы отмеченных шагов.</small>}
           </details>
-          {!!t.records?.length ? <div>
+          {!sharedMemory && (t.records?.length ? <div>
             {saved.stale ? <p role="alert" className="warning">Память изменилась или недоступна. Выберите записи заново.</p>
               : <p className="local-text memory-preview">{saved.suffix.trim()}</p>}
             <button className="plain" onClick={()=>change(t,{records:undefined})}>Снять выбор памяти</button>
@@ -364,10 +388,11 @@ export function Agents({ project, models, review, host }: Props) {
               <button onClick={()=>memory && change(t,{records:memory.records})}>Сохранить выбор для шага</button>
               {!remote && <button disabled={blocked} className="primary" onClick={() => memory && void start(t, { text, memory })}>{tr('Confirm and run only this step')}</button>}
             </div>}
-          </MemoryPicker>}
-          {content.length>32000 && <p role="alert" className="warning">Сократите запрос до 32 000 символов или исключите часть контекста.</p>}
+          </MemoryPicker>)}
+          {content.length>32000 && <p role="alert" className="warning">Сократите запрос до 32 000 символов или исключите часть контекста.{sharedMemory && ' Чтобы выбрать записи вручную, отключите общую память.'}</p>}
           {remote && host && !blocked && <CodexPreview
-            key={JSON.stringify([data.revision,host.revision,host.chat,host.project.policy,target])}
+            open={reviewedPlan && preview.step===t && preview.hostKey===hostKey}
+            show={open=>open ? void reviewMemory(t) : confirm(undefined)}
             host={host} target={target} context={content} send={()=>void start(t,undefined,content)} />}
           {consumers.length ? <small>Перед удалением снимите зависимость в шагах {consumers.map(s=>tasks.indexOf(s)+1).join(', ')}.</small>
             : removing===t.id ? <div className="local-row">
@@ -398,7 +423,12 @@ export function Agents({ project, models, review, host }: Props) {
           </div>
         </>}
         {editable && t.state !== 'queued' && <div className="local-row">
-          {!remote && <button disabled={blocked} onClick={() => void start(t)}>Повторить только этот шаг</button>}
+          {!remote && (sharedMemory && reviewedPlan && preview.step===t ? <section className="plan-draft">
+            <strong>{t.role} · {modelLabel(t.model,host)}</strong>
+            <p className="local-text memory-preview">{content}</p>
+            <button disabled={blocked} onClick={()=>void start(t)}>{tr('Confirm and run only this step')}</button>
+            <button className="plain" onClick={()=>confirm(undefined)}>{tr('Cancel')}</button>
+          </section> : <button disabled={blocked} onClick={() => void start(t)}>Повторить только этот шаг</button>)}
           <button onClick={() => change(t, { state: 'queued', error: '' })}>Вернуть в очередь</button>
         </div>}
       </article>

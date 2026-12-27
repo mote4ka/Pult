@@ -38,6 +38,7 @@ export type Task = {
 export type Variant = {goal:string,tasks:Task[],parallelism?:number}
 export type Plan = {
   alternate?:Variant,
+  sharedMemory?: boolean,
   limits?:Limits, spent?:Usage,
   project?: string, revision?: number, parallelism?: number, goal: string, memory: string, tasks: Task[],
 }
@@ -116,11 +117,12 @@ export function prepareParallel(goal: string, models: LocalModel[]): Task[] {
 }
 
 export function restore(body: string, scope?: string, active = false): Plan {
-  const { alternate, limits, spent, goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
+  const { alternate, sharedMemory, limits, spent, goal = '', tasks = [], memory = '', parallelism = 1, revision = 0, project = scope } = JSON.parse(body)
   validateLimits(limits,spent)
   const invalid = 'Не удалось прочитать очередь проекта.'
   if ((project !== undefined && (typeof project !== 'string' || (scope !== undefined && project !== scope)))
     || !Number.isSafeInteger(revision) || revision < 0) throw invalid
+  if (sharedMemory !== undefined && (typeof sharedMemory !== 'boolean' || !project)) throw invalid
   if (typeof goal !== 'string' || typeof memory !== 'string' || !Array.isArray(tasks) || tasks.length > 12) throw invalid
   const ids = new Set<string>()
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4) throw invalid
@@ -130,7 +132,7 @@ export function restore(body: string, scope?: string, active = false): Plan {
     const saved=restore(JSON.stringify({tasks:alternate.tasks,goal:alternate.goal,parallelism:alternate.parallelism}),project)
     backup={goal:saved.goal,tasks:saved.tasks,parallelism:saved.parallelism}
   }
-  return { ...(backup ? {alternate:backup}:{}), ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
+  return { ...(sharedMemory ? {sharedMemory:true} : {}), ...(backup ? {alternate:backup}:{}), ...(limits ? {limits}:{}), ...(spent ? {spent}:{}), goal, memory, parallelism, revision, project, tasks: tasks.map((t: Task) => {
     if (!t || !Object.hasOwn(states, t.state) || ids.has(t.id) || typeof t.memory !== 'boolean'
       || (t.manualModel!==undefined && typeof t.manualModel!=='boolean')
       || typeof t.previous !== 'boolean' || !validModel(t.model,project) ||
@@ -166,7 +168,7 @@ export function restore(body: string, scope?: string, active = false): Plan {
 
 export function prompt(plan: Plan, item: Task) {
   const parts = ['Роль — ' + item.role, item.input, 'Ожидаемый результат\n' + item.expected]
-  if (item.memory && plan.memory.trim()) parts.push('Заметка проекта\n' + plan.memory)
+  if ((plan.sharedMemory || item.memory) && plan.memory.trim()) parts.push('Заметка проекта\n' + plan.memory)
   for (const prior of replySources(plan, item)) {
     if (prior.state === 'done') parts.push(prior.role + ' (справочный материал)\n' + prior.answer)
   }

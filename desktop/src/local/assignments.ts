@@ -64,7 +64,7 @@ export function propose(plan:Plan,models:LocalModel[],host?:PlanHost,minimum=20)
 }
 
 export function hasContext(plan:Plan,step:Task) {
-  return !!(step.memory || step.records?.length || replySources(plan,step).length)
+  return !!(plan.sharedMemory || step.memory || step.records?.length || replySources(plan,step).length)
 }
 
 export function reassign(plan:Plan,step:Task,model:StepModel,manualModel:boolean):Task {

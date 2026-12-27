@@ -82,7 +82,7 @@ function Preview({plan,models,host,apply}:Props) {
         </label>
       })}
     </div>
-    {!!resets.length && <small className="warning">После замены {resets.length===1 ? 'на шаге' : 'на шагах'} {resets.map(row=>plan.tasks.indexOf(row.step)+1).join(', ')} выберите ответы и память заново. Порядок выполнения сохранится.</small>}
+    {!!resets.length && <small className="warning">После замены {resets.length===1 ? 'на шаге' : 'на шагах'} {resets.map(row=>plan.tasks.indexOf(row.step)+1).join(', ')} выберите {plan.sharedMemory ? 'ответы заново. Общая память останется включённой.' : 'ответы и память заново.'} Порядок выполнения сохранится.</small>}
     {changed && <p className="warning" role="alert">Доступ, лимиты или модели изменились. Обновите подбор и проверьте исполнителей.</p>}
     <div className="local-row">
       <button className="primary" disabled={!choice.length || changed} onClick={commit}>Применить замены ({choice.length})</button>
