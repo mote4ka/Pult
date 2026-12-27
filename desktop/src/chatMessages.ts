@@ -1,4 +1,11 @@
 export const chatMessages = {
+  "Web accounts in this project": ["Веб-аккаунты проекта", "此项目的网页账号"],
+  "Open Web {0} in this window": ["Открыть Web {0} в этом окне", "在此窗口打开 Web {0}"],
+  "Use Web {0} in chat · {1}": ["Выбрать Web {0} в чате · {1}", "在聊天中使用 Web {0} · {1}"],
+  "Hide Web {0} shortcut": ["Скрыть вкладку Web {0}", "隐藏 Web {0} 快捷方式"],
+  "Add Web {0} to this project": ["Добавить Web {0} в проект", "将 Web {0} 添加到此项目"],
+  "Could not save Web tabs on this device.": ["Не удалось сохранить веб-вкладки на устройстве.", "无法在此设备上保存网页标签。"],
+  "Switch between Web accounts in the same window and use linked profiles in project chat.": ["Переключайтесь между веб-аккаунтами в одном окне и выбирайте связанные профили в чате проекта.", "在同一窗口切换网页账号，在项目聊天中使用已关联的个人资料。"],
   "Match plan steps to local models and review optional Codex suggestions against your budget.": ["Подберите локальные модели для шагов плана и проверьте предложения Codex с учётом бюджета.", "为计划步骤匹配本地模型，并根据预算查看可选的 Codex 建议。"],
   "Choose decisions and notes for an encrypted transfer and review conflicts before saving.": ["Выберите решения и заметки для зашифрованного переноса и сравните версии до сохранения.", "可选择要加密传输的决策和备注，并在保存前核对冲突。"],
   "Choose which replies a step receives and copy a diagnostic log without message text.": ["Выбирайте ответы для каждого шага и копируйте журнал диагностики без текста переписки.", "选择每个步骤接收的回复，并复制不含消息内容的诊断日志。"],

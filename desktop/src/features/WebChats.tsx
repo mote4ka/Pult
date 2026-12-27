@@ -1,4 +1,6 @@
 import { WebChat, type Connection } from './WebChat'
+import { WebAccounts } from './WebAccounts'
+import { readLinks, saveWebTabs, webTabs } from './webLinks'
 import { tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, ExternalLink, House, RefreshCw } from 'lucide-react'
@@ -6,19 +8,19 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { remember, remembered, sites, type Site } from './CodexWeb'
 import './webChats.css'
 
-// All mounts control ONE native child. Never let a late open outlive pause,
+// All mounts control ONE visible child. Never let a late open outlive pause,
 // or an old project's pause hide the new project.
 let operations = Promise.resolve()
 function serial(run: () => Promise<void>) {
   operations = operations.then(run).catch(() => {})
 }
 
-let verificationPage = false
+let verificationSlot: number | undefined
 let retainedProject: string | undefined
 let release: ReturnType<typeof setTimeout> | undefined
 async function discard() {
   await invoke('web_chat', {slot:0,service:'codex'})
-  verificationPage = false
+  verificationSlot = undefined
   retainedProject = undefined
 }
 
@@ -31,16 +33,38 @@ export function viewport(node: HTMLElement) {
   if (right > left && bottom > top) return {left,top,right,bottom}
 }
 
-type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
+type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, requestedSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
 
-export function WebChats({project,initialSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
+export function WebChats({project,initialSlot,requestedSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
+  const scope=connection?.scope
+  const links=readLinks(scope,project)
+  const [tabs,setTabs]=useState(()=>webTabs(scope,project,links,remembered(project,initialSlot).slot))
+  const savedTabs=useRef(tabs)
+  const [tabError,tabWarn]=useState(false)
+  function persist(next:number[]) {
+    savedTabs.current=next
+    setTabs(next)
+    tabWarn(!saveWebTabs(scope,project,next))
+  }
   const [{service,slot},select] = useState(() => {
     const saved = remembered(project,initialSlot)
+    if (connection?.login.device?.project===project) return {...saved,service:'codex' as const}
+    if (requestedSlot) return {service:'codex' as const,slot:requestedSlot}
+    if (connection?.requested) {
+      const match=tabs.find(n=>links[n]?.profile===connection.requested)
+      if (match) return {service:'codex' as const,slot:match}
+    }
     return forceCodex ? {...saved, service:'codex' as const} : saved
   })
+  const visible=tabs.includes(slot) ? tabs : [...tabs,slot]
+  function visit(next:number) {
+    if (locked || next===slot) return
+    clearRequest?.()
+    select({service,slot:next})
+  }
   const device = connection?.login.device
   const verifying = !!device?.code && device.project === project && service === 'codex'
-  const locked = !!device && device.project === project
+  const locked = (!!device && device.project === project) || !!connection?.busy
   const host = useRef<HTMLDivElement>(null)
   const [error,warn] = useState('')
   const [browserError,browserWarn] = useState('')
@@ -68,15 +92,24 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
           }
           const size = JSON.stringify(bounds)
           if (!active) {
-            if (retainedProject && retainedProject !== project) await discard()
+            const owner=JSON.stringify([scope,project])
+            if ((retainedProject && retainedProject !== owner) ||
+              (verificationSlot && (service!=='codex' || slot!==verificationSlot))) await discard()
             await invoke('web_chat',{service,slot,bounds})
-            if (verifying !== verificationPage) {
-              if (service === 'codex') await invoke('web_action',{service,slot,action:verifying ? 'device' : 'home'})
-              verificationPage = verifying
+            if (verifying !== !!verificationSlot) {
+              await invoke('web_action',{service,slot,action:verifying ? 'device' : 'home'})
+              verificationSlot = verifying ? slot : undefined
             }
-            retainedProject = project
-            if (live) remember(project,{service,slot})
+            retainedProject = owner
+            if (live) {
+              remember(project,{service,slot})
+              if (service==='codex') {
+                const list=savedTabs.current
+                persist(list.includes(slot) ? list : [...list,slot])
+              }
+            }
             active = true
+            if (live && JSON.stringify(viewport(node))!==size) update()
           } else if (previous !== size) {
             await invoke('resize_web_chat',{bounds})
           }
@@ -90,6 +123,7 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
     }
     const resize = new ResizeObserver(update)
     resize.observe(node)
+    if (node.parentElement) resize.observe(node.parentElement)
     const changes = new MutationObserver(update)
     changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','aria-modal']})
     window.addEventListener('resize',update)
@@ -104,7 +138,7 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
       // retaining the site's signed-in profile on disk.
       release = setTimeout(() => serial(discard), 90000)
     }
-  },[project,service,slot,suspended,attempt,verifying])
+  },[project,scope,service,slot,suspended,attempt,verifying])
 
   function navigate(action: 'reload' | 'home') {
     serial(async () => {
@@ -126,7 +160,7 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
         {Object.entries(sites).map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select>
       <select disabled={locked} aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
-        value={slot} onChange={e=>{ clearRequest?.(); select({service,slot:Number(e.target.value)}) }}>
+        value={slot} onChange={e=>visit(Number(e.target.value))}>
         {Array.from({length:9},(_,i)=><option key={i} value={i+1}>Web {i+1}</option>)}
       </select>
       <small className="truncate">История на сайте</small>
@@ -134,7 +168,11 @@ export function WebChats({project,initialSlot,suspended,close,connection,forceCo
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>
       <button className="icon" disabled={locked} aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
-    {service === 'codex' && connection && <WebChat key={slot + ':' + (connection.requested ?? '')} {...connection} slot={slot}/>}
+    {service==='codex' && <WebAccounts slots={visible} links={links} active={slot}
+      accounts={connection?.accounts??{}} profiles={connection?.profiles??[]} visit={visit}
+      hide={!error && tabs.includes(slot) ? n=>persist(tabs.filter(item=>item!==n)) : undefined} disabled={locked}/>}
+    {service==='codex' && tabError && <small role="alert">{tr('Could not save Web tabs on this device.')}</small>}
+    {service === 'codex' && connection && !error && <WebChat key={slot + ':' + (connection.requested ?? '')} {...connection} slot={slot}/>}
     {browserError && <p className="warning" role="alert">{browserError}</p>}
     {error && <div className="web-issue"><p className="warning" role="alert">{error}</p>
       <button onClick={()=>retry(n=>n+1)}>Повторить</button></div>}

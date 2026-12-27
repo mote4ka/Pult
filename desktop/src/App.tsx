@@ -158,8 +158,10 @@ function Workspace() {
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
   const [webProfile, setWebProfile] = useState<string>()
-  function openTool(next: 'web'|'ollama', preferred?: string) {
+  const [webSlot, setWebSlot] = useState<number>()
+  function openTool(next: 'web'|'ollama', preferred?: string, slot?:number) {
     clearError()
+    setWebSlot(slot)
     setWebProfile(preferred)
     setPool(false)
     showSearch(false)
@@ -447,7 +449,7 @@ function Workspace() {
           <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
         </div>}
       </div>
-      {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1}
+      {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1} requestedSlot={webSlot}
         connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
           preferred: routing.resolve(project, profiles, chat).current.id, requested: webProfile, scope: data.draftScope,
           add: () => open({kind:'newProfile'}), login, installer,
@@ -507,7 +509,7 @@ function Workspace() {
             project={project} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
             background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
             glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
-            connectWeb={() => { useWorkspace.getState().select(project.id, conversation.id); openTool('web', '') }}
+            connectWeb={slot => { useWorkspace.getState().select(project.id, conversation.id); openTool('web', '', slot) }}
             fromWeb={pendingReview?.fromWeb}
             manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
             openImport={importReady ? () => open({ kind: 'import' }) : undefined}

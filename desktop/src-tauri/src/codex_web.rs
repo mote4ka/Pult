@@ -313,6 +313,34 @@ fn panel_label(service: Service, slot: u8) -> String {
 }
 
 static FOREGROUND: AtomicU8 = AtomicU8::new(0);
+// A pause (dialog, chat, or tab switch) clears the title owner, but keeps
+// the most recent Codex tab eligible for one quick return.
+#[cfg(target_os = "macos")]
+static LAST_CODEX: AtomicU8 = AtomicU8::new(0);
+
+fn keep_previous(service: Service, label: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let last = LAST_CODEX.load(Ordering::Acquire);
+        service == Service::Codex && last != 0 && label == panel_label(service, last)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, label);
+        false
+    }
+}
+
+fn activate(service: Service, slot: u8) {
+    #[cfg(target_os = "macos")]
+    LAST_CODEX.store(
+        if service == Service::Codex { slot } else { 0 },
+        Ordering::Release,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let _ = service;
+    FOREGROUND.store(slot, Ordering::Release);
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -384,10 +412,10 @@ pub async fn web_chat(
         .filter(|v| v.label().starts_with(PANEL))
         .collect();
     if slot == 0 {
+        activate(service, 0);
         for view in previous {
             view.close().map_err(|_| WINDOW_FAILED)?;
         }
-        FOREGROUND.store(0, Ordering::Release);
         let _ = window.set_title("Pult");
         return Ok(());
     }
@@ -395,13 +423,16 @@ pub async fn web_chat(
     let rect = bounds.ok_or(WINDOW_FAILED)?.rect(&window)?;
     #[cfg(target_os = "macos")]
     if slot > 1 {
-        let supported = std::process::Command::new("/usr/bin/sw_vers")
-            .arg("-productVersion")
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .and_then(|s| s.trim().split('.').next()?.parse::<u32>().ok())
-            .is_some_and(|major| major >= 14);
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let supported = *SUPPORTED.get_or_init(|| {
+            std::process::Command::new("/usr/bin/sw_vers")
+                .arg("-productVersion")
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .and_then(|s| s.trim().split('.').next()?.parse::<u32>().ok())
+                .is_some_and(|major| major >= 14)
+        });
         if !supported {
             return Err(Failure(
                 "Для раздельных веб-аккаунтов нужна macOS 14 или новее. Доступен только Web 1.",
@@ -409,19 +440,26 @@ pub async fn web_chat(
         }
     }
     let label = panel_label(service, slot);
-    if let Some(view) = previous.iter().find(|v| v.label() == label) {
+    let existing = previous.iter().find(|v| v.label() == label);
+    FOREGROUND.store(0, Ordering::Release);
+    for other in previous.iter().filter(|v| v.label() != label) {
+        // Never stack two visible pages. On macOS keep at most two
+        // isolated Codex pages, evicting the older one on a third open.
+        if (existing.is_some() || keep_previous(service, other.label())) && other.hide().is_ok() {
+            continue;
+        }
+        other.close().map_err(|_| WINDOW_FAILED)?;
+    }
+    if let Some(view) = existing {
         view.set_bounds(rect).map_err(|_| WINDOW_FAILED)?;
         view.show().map_err(|_| WINDOW_FAILED)?;
-        FOREGROUND.store(slot, Ordering::Release);
+        activate(service, slot);
         if let Ok(url) = view.url() {
             if let Some(host) = url.host_str().filter(|_| service.allows(&url)) {
                 let _ = window.set_title(&format!("Web {slot} · {host} · Pult"));
             }
         }
         return Ok(());
-    }
-    for view in previous {
-        view.close().map_err(|_| WINDOW_FAILED)?;
     }
     let url = Url::parse(service.url()).map_err(|_| WINDOW_FAILED)?;
     let view = tauri::WebviewBuilder::new(label, WebviewUrl::External(url))
@@ -457,10 +495,12 @@ pub async fn web_chat(
             view
         }
     };
-    window
+    let child = window
         .add_child(view, rect.position, rect.size)
         .map_err(|_| WINDOW_FAILED)?;
-    FOREGROUND.store(slot, Ordering::Release);
+    // Apply the final content bounds once the child has a native parent.
+    child.set_bounds(rect).map_err(|_| WINDOW_FAILED)?;
+    activate(service, slot);
     let _ = window.set_title(&format!("Web {slot} · {} · Pult", service.key()));
     Ok(())
 }

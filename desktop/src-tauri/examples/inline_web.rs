@@ -4,6 +4,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
+    let mut expected = 2;
     for (slot, width, action) in [
         (1, 0.8, None),
         (1, 0.8, Some(Action::Device)),
@@ -15,12 +16,17 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
         (2, 0.6, None),
         #[cfg(target_os = "macos")]
         (1, 0.6, None),
+        #[cfg(target_os = "macos")]
+        (3, 0.6, None),
+        #[cfg(target_os = "macos")]
+        (1, 0.6, None),
         (1, 0.0, None),
     ] {
+        let top = if slot == 2 { 0.33 } else { 0.22 };
         if width > 0.0 {
             let bounds = Bounds {
                 left: 0.16,
-                top: 0.22,
+                top,
                 right: 0.16 + width,
                 bottom: 0.95,
             };
@@ -41,9 +47,32 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
         let child = app
             .get_webview(&format!("codex-panel-codex-{slot}"))
             .ok_or("Missing site")?;
-        if app.windows().len() != 1 || app.webviews().len() != 2 || child.window().label() != "main"
+        #[cfg(target_os = "macos")]
+        if width > 0.0 {
+            let size = child
+                .window()
+                .inner_size()
+                .map_err(|_| "Missing window size")?;
+            let pos = child.position().map_err(|_| "Missing site position")?;
+            let gap = f64::from(pos.y) - f64::from(size.height) * top;
+            if !(-0.5..=3.0).contains(&gap) {
+                return Err("Web account controls overlap or drift from the site");
+            }
+        }
+        if slot > 1 {
+            expected = 3;
+            if app.get_webview("codex-panel-codex-1").is_none() {
+                return Err("Web 1 was discarded during a fast switch");
+            }
+        }
+        if slot == 3 && app.get_webview("codex-panel-codex-2").is_some() {
+            return Err("Oldest Web tab was not released");
+        }
+        if app.windows().len() != 1
+            || app.webviews().len() != expected
+            || child.window().label() != "main"
         {
-            return Err("Expected one window with workspace and site");
+            return Err("Expected one window with workspace and at most two sites");
         }
     }
     #[cfg(target_os = "macos")]
@@ -58,7 +87,7 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
         {
             return Err("Expected only the main workspace after closing the site");
         }
-        println!("Switched Web 1 to Web 2 and back, then returned to the workspace");
+        println!("Verified Web 1 → 2 → 1 → 3 → 1, panel bounds, eviction and return to chat");
     }
     Ok(())
 }

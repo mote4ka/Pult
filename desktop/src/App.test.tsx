@@ -1853,6 +1853,41 @@ describe('Account setup', () => {
     } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
   })
 
+  it('switches linked Web recipients in chat and opens the exact website without changing the draft', async () => {
+    const state=seed()
+    const account=(id:string)=>({...signedIn,identity:id,user:id+'@example.org'})
+    mock(state,(cmd,args)=>{
+      if(cmd==='inspect_profile') return account(args.profile)
+      if(cmd==='history') return []
+      if(cmd==='choose_profile') return [state,account(args.choice.profile)]
+    })
+    saveLink(undefined,'atlas',1,{profile:'a',identity:'a'})
+    saveLink(undefined,'atlas',2,{profile:'b',identity:'b'})
+    const bounds=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(250,150,740,550))
+    vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+    try {
+      render(<App/>)
+      fireEvent.click(await screen.findByLabelText('Выбрать Web 2 в чате · Личный'))
+      const recipient=()=> (screen.getByLabelText('Получатель') as HTMLSelectElement).value
+      await waitFor(()=>expect(recipient()).toBe('b'))
+      expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
+      fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Личный черновик'}})
+      fireEvent.click(screen.getByLabelText('Открыть Web 1 в этом окне'))
+      await waitFor(()=>expect(invoke).toHaveBeenCalledWith('web_chat',expect.objectContaining({slot:1,service:'codex'})))
+      fireEvent.click(screen.getByLabelText('Открыть Web 2 в этом окне'))
+      await waitFor(()=>expect(invoke).toHaveBeenCalledWith('web_chat',expect.objectContaining({slot:2,service:'codex'})))
+      expect((screen.getByLabelText('Профиль чата') as HTMLSelectElement).value).toBe('b')
+      fireEvent.click(screen.getByLabelText('Вернуться в чат Pult'))
+      await screen.findByDisplayValue('Личный черновик')
+      fireEvent.click(screen.getByLabelText('Выбрать Web 1 в чате · Студия'))
+      expect(recipient()).toBe('b')
+      fireEvent.click(await screen.findByText('Перейти'))
+      await waitFor(()=>expect(recipient()).toBe('a'))
+      expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('')
+      expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+    } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
+  },15000)
+
   it('creates a separate profile from Web without leaving the slot or replacing an existing login', async () => {
     const state = seed()
     const user = userEvent.setup()

@@ -55,13 +55,17 @@ fn main() {
                     right: 1.0,
                     bottom: 1.0,
                 };
+                let mut expected = 2;
                 for slot in [1, 2, 1, 0] {
+                    if cfg!(target_os = "macos") && slot == 2 {
+                        expected = 3;
+                    }
                     if web_chat(handle.clone(), slot, Service::Codex, Some(bounds))
                         .await
                         .is_err()
                         || resize_web_chat(handle.clone(), bounds).await.is_err()
                         || handle.get_window("main").unwrap().webviews().len()
-                            != if slot == 0 { 1 } else { 2 }
+                            != if slot == 0 { 1 } else { expected }
                         || (slot != 0
                             && handle
                                 .get_webview(&format!("codex-panel-codex-{slot}"))
@@ -76,7 +80,10 @@ fn main() {
                         web_chat(handle.clone(), slot, Service::Codex, Some(bounds))
                             .await
                             .unwrap();
-                        assert_eq!(handle.get_window("main").unwrap().webviews().len(), 2);
+                        assert_eq!(
+                            handle.get_window("main").unwrap().webviews().len(),
+                            expected
+                        );
                         assert!(web_chat(handle.clone(), 10, Service::Codex, Some(bounds))
                             .await
                             .is_err());

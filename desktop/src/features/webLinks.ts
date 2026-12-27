@@ -1,7 +1,7 @@
 // Local UI preferences. A link never authorizes a send or gives access to a project.
 // identity is the opaque fingerprint returned by Codex CLI, never browser data.
 export type WebLink = { profile: string, identity: string }
-type Links = Partial<Record<number, WebLink>>
+export type Links = Partial<Record<number, WebLink>>
 
 function key(scope: string | undefined, project: string) {
   return 'pult.web.links:' + JSON.stringify([scope ?? '', project])
@@ -38,4 +38,24 @@ export function webBadge(links: Links, profile: string, identity?: string) {
     return link?.profile === profile && link.identity === identity
   })
   return slots.length ? ' · Web ' + slots.join(', ') : ''
+}
+
+// Project shortcuts contain slot numbers only. Hiding a tab never logs
+// the website out or changes an existing verified recipient.
+export function webTabs(scope:string | undefined, project:string, links:Links, fallback:number) {
+  try {
+    const saved:unknown = JSON.parse(localStorage.getItem(key(scope,project)+':tabs') || 'null')
+    if (Array.isArray(saved)) {
+      const slots = saved.filter((n):n is number => Number.isInteger(n) && n>=1 && n<=9)
+      if (slots.length) return [...new Set(slots)]
+    }
+  } catch { /* Migrate from saved connections below. */ }
+  return [...new Set([...Object.keys(links).map(Number),fallback])]
+}
+
+export function saveWebTabs(scope:string | undefined, project:string, slots:number[]) {
+  try {
+    localStorage.setItem(key(scope,project)+':tabs',JSON.stringify(slots))
+    return true
+  } catch { return false }
 }

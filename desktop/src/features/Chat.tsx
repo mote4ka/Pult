@@ -1,6 +1,8 @@
 import { dispatch, channelKey } from '../state/dispatch'
 import { Unified } from './Unified'
-import { readLinks, webBadge } from './webLinks'
+import { readLinks, webBadge, webTabs } from './webLinks'
+import { remembered } from './CodexWeb'
+import { WebAccounts } from './WebAccounts'
 import { LinkAttachment } from './LinkAttachment'
 import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
@@ -42,7 +44,7 @@ type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
   secondary?: boolean, background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
-  connectWeb: () => void, fromWeb?: boolean,
+  connectWeb: (slot?:number) => void, fromWeb?: boolean,
 }
 
 const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[] }
@@ -69,6 +71,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   }
   const choices = profiles.filter(p => available(project, p))
   const links = useMemo(() => readLinks(data?.draftScope, project.id), [data?.draftScope, project.id])
+  const slots = useMemo(()=>webTabs(data?.draftScope,project.id,links,remembered(project.id,project.webSlot??1).slot),
+    [data?.draftScope,project.id,project.webSlot,links])
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
@@ -379,6 +383,23 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       {!local && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
+    <WebAccounts slots={slots} links={links} profiles={choices.filter(p=>!project.blocked.includes(p.id))} accounts={accounts}
+      recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
+      disabled={active || busy || loading || locked || !!preparing || !!target}
+      choose={async next=>{
+        if (next.id===profile?.id && !changed && !channel) return
+        if (next.id!==profile?.id || changed) {
+          if (chat.turns || hasInput || changed || attachment || local) {
+            if (auto) switchChannel('')
+            review(next)
+            return
+          }
+          if (!await routing.choose(project,chat,next,false)) return
+        }
+        switchChannel('')
+        setBundle(noBundle)
+        setError('')
+      }}/>
     {detached && <div className="account-suggestion" role="status">{service.running
       ? tr('An agent is working in a separate process. The saved reply will appear here when it finishes.')
       : tr('This chat is queued in a separate process.')}</div>}

@@ -27,8 +27,11 @@ export interface Connection {
 export function WebChat({ project, scope, slot, requested, profiles, accounts, preferred, login, installer,
   busy, error, refresh, open, manage, add, autoOpen }: Connection & { slot: number }) {
   const [link, setLink] = useState(() => readLinks(scope, project)[slot])
-  const [selection, select] = useState(() => requested || link?.profile ||
-    (profiles.some(p => p.id === preferred) ? preferred : profiles[0]?.id))
+  const [selection, select] = useState(() => {
+    const taken=Object.values(readLinks(scope,project)).map(item=>item?.profile)
+    const unused=profiles.filter(p=>!taken.includes(p.id))
+    return requested || link?.profile || (unused.some(p=>p.id===preferred) ? preferred : unused[0]?.id)
+  })
   const [confirmed, confirm] = useState<string>()
   const [storageError, warn] = useState(false)
   const device = login.device?.project === project ? login.device : undefined

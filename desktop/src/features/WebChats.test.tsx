@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { remembered } from './CodexWeb'
 import { WebChats } from './WebChats'
+import { readLinks, saveLink, webTabs } from './webLinks'
 
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
 let resize: ()=>void
@@ -24,6 +25,42 @@ afterEach(async ()=>{
   await Promise.resolve()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('adds isolated Web accounts, returns in one click and hides a shortcut without unlinking it',async()=>{
+  const project='tabs'
+  saveLink(undefined,project,1,{profile:'work',identity:'account'})
+  const slots=()=>webTabs(undefined,project,readLinks(undefined,project),1)
+  const open=(n:number)=>screen.getByLabelText('Открыть Web '+n+' в этом окне')
+  const view=render(<WebChats project={project} close={()=>{}}/>)
+  fireEvent.click(screen.getByLabelText('Добавить Web 2 в проект'))
+  await waitFor(()=>expect(slots()).toEqual([1,2]))
+  fireEvent.click(open(1))
+  await waitFor(()=>expect(remembered(project).slot).toBe(1))
+  fireEvent.click(open(2))
+  await waitFor(()=>expect(remembered(project).slot).toBe(2))
+  fireEvent.click(screen.getByLabelText('Скрыть вкладку Web 1'))
+  view.unmount()
+  render(<WebChats project={project} close={()=>{}}/>)
+  expect(slots()).toEqual([2])
+  expect(readLinks(undefined,project)[1]?.identity).toBe('account')
+  expect(webTabs('other',project,{},1)).toEqual([1])
+  expect(open(2).getAttribute('aria-pressed')).toBe('true')
+  expect(vi.mocked(invoke).mock.calls.every(([cmd,args])=>['pause_web_chat','web_chat','resize_web_chat'].includes(cmd)
+    && !JSON.stringify(args??{}).includes('account'))).toBe(true)
+})
+
+it('re-measures the connection bar after a delayed native open',async()=>{
+  let finish!:()=>void
+  const gate=new Promise<void>(resolve=>{finish=resolve})
+  vi.mocked(invoke).mockImplementation(async (cmd,args)=>{
+    if(cmd==='web_chat' && (args as {slot:number}).slot===1) await gate
+  })
+  render(<WebChats project="reflow" close={()=>{}}/>)
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('web_chat',expect.objectContaining({slot:1})))
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(left,200,window.innerWidth-left,window.innerHeight-200))
+  finish()
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('resize_web_chat',{bounds:expect.objectContaining({top:200/window.innerHeight})}))
 })
 
 it('resizes within the chat column, pauses for dialogs, and stays hidden after unmount',async()=>{
