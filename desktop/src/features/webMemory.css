@@ -1,0 +1,38 @@
+.web-accounts .web-memory-open { flex:none; margin-left:auto; background:transparent; color:var(--mint); }
+.web-accounts { container-type:inline-size; }
+@container (max-width: 430px) { .web-memory-open span { display:none; } }
+dialog.web-memory {
+  width:min(660px,94vw); max-height:92vh; padding:0;
+  background:var(--panel); overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+.web-memory header {
+  display:flex; align-items:center; gap:10px; padding:12px 20px;
+  background:var(--side); border-bottom:1px solid var(--edge);
+}
+.web-memory header > svg, .web-memory header strong, .web-memory .local-row strong { color:var(--mint); }
+.web-memory header h2, .web-memory header strong { flex:none; font-size:15px; }
+.web-memory header span { color:var(--quiet); font-size:13px; }
+.web-memory header button { margin-left:auto; }
+.web-memory > [role=alert] { padding:12px 20px 0; }
+.web-memory .memory-panel { border:0; gap:12px; }
+.web-memory .memory-panel > .local-row > svg { display:none; }
+.web-memory .memory-panel h2 { font-size:14px; }
+.web-memory .memory-panel > .local-row .primary { margin-left:auto; }
+.web-memory .memory-panel > input, .web-memory label { margin:0; }
+.web-memory .memory-list { max-height:min(37vh,320px); gap:8px; padding-right:4px; }
+.web-memory .memory-list article { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px; padding:10px 0 0; }
+.web-memory .memory-list label.web-entry { display:flex; align-items:flex-start; grid-column:1/-1; gap:10px; }
+.web-memory .web-entry input { flex:none; margin-top:2px; }
+.web-memory .web-entry span { max-height:125px; overflow:auto; user-select:text; line-height:1.55; }
+.web-memory .memory-list small { align-self:center; font-size:12px; padding-left:26px; }
+.web-memory .memory-list .plain { font-size:12px; padding:3px 4px; }
+.web-memory .memory-list .local-row { gap:3px; }
+.web-memory .memory-next { grid-column:1/-1; }
+.web-memory .memory-edit { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.web-memory .memory-edit textarea { min-height:95px; }
+.web-memory .memory-next textarea { min-height:58px; }
+.web-memory .web-review { display:grid; padding:20px; gap:12px; }
+.web-memory .web-review label { display:flex; align-items:center; gap:12px; }
+.web-memory .web-review select { width:auto; margin:0; padding:6px; }
+.web-memory .web-review textarea { height:32vh; font-size:13px; line-height:1.6; user-select:text; }
+.web-memory .web-review > button { justify-self:start; }

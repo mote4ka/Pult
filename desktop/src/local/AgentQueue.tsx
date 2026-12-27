@@ -4,7 +4,7 @@ import { PlanBudget } from './PlanBudget'
 import { PlanRouting } from './PlanRouting'
 import { assignLocal, reassign } from './assignments'
 import { blockedByBudget,localProfiles,usage } from './budget'
-import { MemoryPanel, MemoryPicker, useStepMemory, useTransferMemory, type Selection } from './Memory'
+import { MemoryPanel, MemoryPicker, useStepMemory, useProjectMemory, type Selection } from './Memory'
 import { PlanDraft } from './PlanDraft'
 import { StepFiles } from './StepFiles'
 import { PlanProgress } from './PlanProgress'
@@ -26,7 +26,7 @@ export function Agents({ project, models, review, host }: Props) {
   const decode = useCallback((body:string,active:boolean)=>restore(body,project,active),[project])
   const { data, save, stage, error, watching, runPlan, refresh, importProject } = useDocument(project, 'agents', decode)
   const resolve = useStepMemory()
-  const library=useTransferMemory()
+  const library=useProjectMemory()
   const [importedCount,showImport]=useState<number>()
   const [busy, lock] = useState(false)
   const [revising, revise] = useState('')

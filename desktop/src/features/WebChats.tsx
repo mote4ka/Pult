@@ -33,9 +33,9 @@ export function viewport(node: HTMLElement) {
   if (right > left && bottom > top) return {left,top,right,bottom}
 }
 
-type Props = { connection?:Connection, forceCodex?:boolean, project:string, initialSlot?:number, requestedSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
+type Props = { connection?:Connection, forceCodex?:boolean, project:string, projectName?:string, initialSlot?:number, requestedSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
 
-export function WebChats({project,initialSlot,requestedSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
+export function WebChats({project,projectName,initialSlot,requestedSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
   const scope=connection?.scope
   const links=readLinks(scope,project)
   const [tabs,setTabs]=useState(()=>webTabs(scope,project,links,remembered(project,initialSlot).slot))
@@ -168,7 +168,7 @@ export function WebChats({project,initialSlot,requestedSlot,suspended,close,conn
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>
       <button className="icon" disabled={locked} aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
-    {service==='codex' && <WebAccounts slots={visible} links={links} active={slot}
+    {service==='codex' && <WebAccounts project={project} projectName={projectName} slots={visible} links={links} active={slot}
       accounts={connection?.accounts??{}} profiles={connection?.profiles??[]} visit={visit}
       hide={!error && tabs.includes(slot) ? n=>persist(tabs.filter(item=>item!==n)) : undefined} disabled={locked}/>}
     {service==='codex' && tabError && <small role="alert">{tr('Could not save Web tabs on this device.')}</small>}

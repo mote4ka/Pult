@@ -1,0 +1,140 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
+import { WebAccounts } from './WebAccounts'
+import { WebChats } from './WebChats'
+import type { Entry } from '../local/Memory'
+
+vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
+const visit=vi.fn()
+const clipboard={writeText:vi.fn()}
+const row=(id:string,decision=id):Entry=>({
+  id,decision,version:'v1',source:'review',author:'Ollama',created:1,updated:1,visibility:'project'
+})
+let entries:Entry[]
+const tabs=(project='p',active?:number)=><WebAccounts key={project} project={project} slots={[1,2]}
+  links={{}} accounts={{}} profiles={[]} active={active} disabled={false} visit={visit}/>
+const click=(text:string)=>fireEvent.click(screen.getByText(text))
+const open=async()=>{
+  fireEvent.click(screen.getByLabelText('Общая память'))
+  await waitFor(()=>expect((screen.getByText('Сохранить итог').closest('button')!).disabled).toBe(false))
+}
+const preview=async()=>{
+  await open()
+  fireEvent.click(screen.getByLabelText('Selected note'))
+  click('Продолжить работу')
+  return (screen.getByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value
+}
+beforeEach(()=>{
+  localStorage.clear()
+  vi.resetAllMocks()
+  vi.stubGlobal('navigator',{...navigator,clipboard})
+  vi.stubGlobal('ClipboardItem',undefined)
+  vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  entries=[row('a','Selected note'),row('b','Private note')]
+  vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
+    if(cmd!=='project_memory') return
+    if(args.project!=='p') return []
+    if(args.change?.type==='save') entries=[{...row('web'),...args.change},...entries]
+    return entries
+  }) as typeof invoke)
+})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+
+it('opens memory on demand, writes a summary to the agent store and reads it from a different Web slot',async()=>{
+  const view=render(tabs('p',1))
+  expect(invoke).not.toHaveBeenCalled()
+  await open()
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'Implemented export'}})
+  fireEvent.change(screen.getByLabelText('Следующий шаг'),{target:{value:'Check CSV'}})
+  click('Сохранить')
+  await screen.findByLabelText(/Implemented export/)
+  expect(invoke).toHaveBeenCalledWith('project_memory',{project:'p',change:{
+    type:'save',source:'Итог работы',author:'Web 1',decision:'Implemented export\n\nСледующий шаг\nCheck CSV'
+  }})
+  view.unmount()
+  const second=render(tabs('p',2))
+  await open()
+  const saved=screen.getByLabelText(/Implemented export/) as HTMLInputElement
+  expect(saved.checked).toBe(false)
+  fireEvent.click(saved)
+  second.rerender(tabs('other',2))
+  await open()
+  expect(screen.queryByText(/Implemented export/)).toBeNull()
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  expect(JSON.stringify(localStorage)).not.toContain('Implemented export')
+})
+
+it('copies only the reviewed text and opens the destination without sending anything',async()=>{
+  render(tabs())
+  const body=await preview()
+  expect(body).toContain('[review · Ollama]\nSelected note')
+  expect(body).not.toContain('Private note')
+  fireEvent.change(screen.getByLabelText('Веб-профиль для продолжения'),{target:{value:'2'}})
+  click('Скопировать и открыть Web 2')
+  await waitFor(()=>expect(visit).toHaveBeenCalledWith(2))
+  expect(clipboard.writeText).toHaveBeenCalledWith(body)
+  expect(vi.mocked(invoke).mock.calls.map(a=>a[0])).toEqual(['project_memory','project_memory'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each(['edit','delete'])('checks the SQLite snapshot before copying after an external %s',async operation=>{
+  render(tabs())
+  await preview()
+  entries=operation==='edit' ? [{...entries[0]!,version:'v2'}] : []
+  click('Скопировать и открыть Web 1')
+  await screen.findByText(/Выбранные записи изменились/)
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  expect(visit).not.toHaveBeenCalled()
+  expect(screen.queryByLabelText('Предпросмотр памяти')).toBeNull()
+})
+
+it('keeps the preview open when the clipboard fails',async()=>{
+  clipboard.writeText.mockRejectedValueOnce(Error('denied'))
+  render(tabs())
+  const text=await preview()
+  click('Скопировать и открыть Web 1')
+  await screen.findByText(/Не удалось скопировать/)
+  expect(visit).not.toHaveBeenCalled()
+  expect((screen.getByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value).toBe(text)
+})
+
+it('preserves an unsaved summary until explicit dismissal',async()=>{
+  render(tabs())
+  await open()
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'work in progress'}})
+  fireEvent.click(screen.getByLabelText('Закрыть'))
+  expect((screen.getByText('Сохранить') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByText('Закрыть без сохранения'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(invoke).toHaveBeenCalledTimes(1)
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+})
+
+it('limits the selection, blocks possible secrets and does not include unrelated filtered entries',async()=>{
+  entries=[row('secret','api_key=abcdefghijk'),...Array.from({length:13},(_,i)=>row('decision '+i))]
+  render(tabs())
+  await open()
+  fireEvent.click(screen.getByLabelText(/api_key/))
+  expect((screen.getByText('Продолжить работу') as HTMLButtonElement).disabled).toBe(true)
+  click('Сбросить выбор')
+  for (let i=0;i<12;i++) fireEvent.click(screen.getByLabelText('decision '+i))
+  expect((screen.getByLabelText('decision 12') as HTMLInputElement).disabled).toBe(true)
+  click('Продолжить работу')
+  expect((screen.getByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value).not.toContain('api_key')
+})
+
+it('hides the native website during review and resumes the same slot on dismissal',async()=>{
+  vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(80,100,400,300))
+  render(<WebChats project="p" initialSlot={2} close={()=>{}}/>)
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('web_chat',expect.objectContaining({slot:2})))
+  await open()
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('pause_web_chat'))
+  fireEvent.click(screen.getByLabelText('Закрыть'))
+  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([cmd,args])=>cmd==='web_chat' && (args as {slot:number}).slot===2)).toHaveLength(2))
+  expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain('Selected note')
+})

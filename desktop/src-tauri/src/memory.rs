@@ -340,6 +340,46 @@ mod tests {
     }
 
     #[test]
+    fn web_summary_survives_reopen_and_can_be_selected_by_an_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "Добавлен экспорт.\n\nСледующий шаг\nПроверить CSV.";
+        let first = store(&dir);
+        first.memory("first", save(None, "unselected")).unwrap();
+        first
+            .memory(
+                "first",
+                Some(Change::Save {
+                    original: None,
+                    decision: body.into(),
+                    source: "Итог работы".into(),
+                    author: "Web 1".into(),
+                }),
+            )
+            .unwrap();
+        drop(first);
+        let second = store(&dir);
+        let entries = second.memory("first", None).unwrap();
+        assert_eq!(entries.len(), 2);
+        let summary = &entries[0];
+        assert_eq!(summary.decision, body);
+        let selected = Selection {
+            project: "first".into(),
+            model: "agent".into(),
+            records: vec![reference(summary)],
+        };
+        let prompt = format!("Review\n\n[Итог работы · Web 1]\n{body}");
+        selected
+            .verify(&second.open().unwrap(), "first", Some(&prompt))
+            .unwrap();
+        second
+            .memory("first", save(Some(reference(summary)), "revised"))
+            .unwrap();
+        assert!(selected
+            .verify(&second.open().unwrap(), "first", Some(&prompt))
+            .is_err());
+    }
+
+    #[test]
     fn restore_with_and_without_memory_preserves_agent_documents() {
         let dir = tempfile::tempdir().unwrap();
         let db = store(&dir);

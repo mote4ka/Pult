@@ -10,11 +10,11 @@ const projectPrefix='PULT-PLAN-2.'
 const planPrefix='PULT-PLAN-1.'
 const invalid='Проверьте пароль, версию и целостность пакета.'
 const encoder=new TextEncoder()
-const forbidden=/(?:-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|github_pat_|sk-proj-)[\w-]{10,}|\bbearer\s+[\w.-]{8,}|\b(?:password|access_token|api[_-]?key|proxy)\s*[:=]\s*\S+)/i
+export const possibleSecret=/(?:-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|github_pat_|sk-proj-)[\w-]{10,}|\bbearer\s+[\w.-]{8,}|\b(?:password|access_token|api[_-]?key|proxy)\s*[:=]\s*\S+)/i
 
 function field(value:unknown,max:number):string{
   if(typeof value!=='string' || value.length>max || value.includes('\0'))throw invalid
-  if(forbidden.test(value))throw 'В тексте возможен секрет. Уберите его перед переносом.'
+  if(possibleSecret.test(value))throw 'В тексте возможен секрет. Уберите его перед переносом.'
   return value
 }
 function decisionOf(value:Decision):Decision{

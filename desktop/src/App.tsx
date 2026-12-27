@@ -449,7 +449,7 @@ function Workspace() {
           <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
         </div>}
       </div>
-      {tool === 'web' ? <WebChats key={project.id} project={project.id} initialSlot={project.webSlot ?? 1} requestedSlot={webSlot}
+      {tool === 'web' ? <WebChats key={project.id} project={project.id} projectName={project.name} initialSlot={project.webSlot ?? 1} requestedSlot={webSlot}
         connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
           preferred: routing.resolve(project, profiles, chat).current.id, requested: webProfile, scope: data.draftScope,
           add: () => open({kind:'newProfile'}), login, installer,

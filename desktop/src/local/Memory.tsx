@@ -5,7 +5,7 @@ import { locale, statusText, tr } from '../i18n'
 
 type Fields = { decision: string, source: string, author: string }
 type Reference = { id: string, version: string }
-type Entry = Fields & Reference & { created: number, updated: number, visibility: 'project' }
+export type Entry = Fields & Reference & { created: number, updated: number, visibility: 'project' }
 type Change = ({ type: 'save', original?: Reference } & Fields) | { type: 'delete', original: Reference }
 export type Selection = { project: string, model: string, records: Reference[] }
 
@@ -27,7 +27,7 @@ function useLibrary(project: string) {
       if (request.current !== id) return false
       list(result)
       warn('')
-      return true
+      return result
     } catch (e) {
       if (request.current === id) warn(typeof e === 'string' ? statusText(e) : tr('Could not load project memory.'))
       return false
@@ -56,7 +56,7 @@ export function useStepMemory() {
     return { suffix, stale:false, selection: { project, model, records } }
   }
 }
-export function useTransferMemory(){
+export function useProjectMemory(){
   return useContext(Library)!
 }
 export function MemoryProvider({ project, children }: { project: string, children: ReactNode }) {
@@ -64,15 +64,21 @@ export function MemoryProvider({ project, children }: { project: string, childre
   return <Library.Provider value={library}>{children}</Library.Provider>
 }
 
-export function MemoryPanel({ busy }: { busy: boolean }) {
+export function MemoryPanel({ busy, capture, pick, children }: {
+  busy: boolean, capture?: string, pick?: (entry: Entry) => ReactNode, children?: ReactNode
+}) {
   const { entries, loading, error, load } = useContext(Library)!
   const [query, search] = useState('')
   const [draft, edit] = useState<Fields & { original?: Reference }>()
+  const [next, setNext] = useState('')
+  const summary = !!capture && !!draft && !draft.original
+  const body = (draft?.decision.trim() ?? '') +
+    (summary && next.trim() ? '\n\n' + tr('Next step') + '\n' + next.trim() : '')
   const [removing, remove] = useState<Reference>()
   const locked = busy || loading
   const items = entries.filter(entry => matches(entry, query))
   return <section className="local-card memory-panel">
-    <div className="local-row">
+    {!(capture && draft) && <div className="local-row">
       <BookOpen /><h2>{tr('Project memory')} · {entries.length}</h2>
       <button className="plain" aria-label={tr('Refresh memory')} disabled={locked} onClick={() => {
         remove(undefined)
@@ -80,32 +86,42 @@ export function MemoryPanel({ busy }: { busy: boolean }) {
       }}><RefreshCw /></button>
       <button disabled={locked || !!draft} onClick={() => {
         remove(undefined)
-        edit({ decision: '', source: '', author: '' })
-      }}><Plus />{tr('Add decision')}</button>
-    </div>
-    <small>{tr('Only in this project. Choose entries separately for each request.')}</small>
+        setNext('')
+        edit({ decision: '', source: capture ? tr('Work summary') : '', author: capture ?? '' })
+      }}><Plus />{capture ? tr('Save summary') : tr('Add decision')}</button>
+    </div>}
+    <small>{capture && draft ? tr('This entry will be available to Web accounts and agents in this project.') :
+      tr('Only in this project. Choose entries separately for each request.')}</small>
     {error && <p role="alert" className="warning">{error}</p>}
     {draft && <form className="memory-edit" onSubmit={async e => {
       e.preventDefault()
-      if (!locked && await load({ type: 'save', ...draft })) { edit(undefined); search('') }
+      if (!locked && body.length<=8000 && await load({ type: 'save', ...draft, decision:body })) {
+        edit(undefined)
+        setNext('')
+        search('')
+      }
     }}>
-      <label>{tr('Decision')}<textarea autoFocus required maxLength={8000} value={draft.decision}
+      <label>{summary ? tr('Work summary') : tr('Decision')}<textarea autoFocus required maxLength={8000} value={draft.decision}
+        placeholder={summary ? tr('Paste the result or describe what is done.') : undefined}
         disabled={locked} onChange={e => edit({ ...draft, decision: e.target.value })} /></label>
+      {summary && <label className="memory-next">{tr('Next step')}<textarea maxLength={8000} value={next}
+        disabled={locked} onChange={e => setNext(e.target.value)}/></label>}
       <label>{tr('Source')}<input required maxLength={300} value={draft.source} disabled={locked}
         onChange={e => edit({ ...draft, source: e.target.value })} /></label>
       <label>{tr('Author')}<input required maxLength={120} value={draft.author} disabled={locked}
         onChange={e => edit({ ...draft, author: e.target.value })} /></label>
       <div className="local-row">
-        <button className="primary" disabled={locked || !draft.decision.trim() || !draft.source.trim() || !draft.author.trim()}>{tr('Save')}</button>
+        <button className="primary" disabled={locked || body.length>8000 || !draft.decision.trim() || !draft.source.trim() || !draft.author.trim()}>{tr('Save')}</button>
         <button type="button" disabled={locked} onClick={() => edit(undefined)}>{tr('Cancel')}</button>
+        {summary && <small className={body.length>8000?'warning':''}>{body.length} / 8000</small>}
       </div>
     </form>}
-    {!!entries.length && <>
+    {!!entries.length && !(capture && draft) && <>
       <input type="search" value={query} placeholder={tr('Search decisions, sources and authors')}
         aria-label={tr('Search decisions, sources and authors')} onChange={e => search(e.target.value)} />
       {!items.length && <small>{tr('No matching decisions')}</small>}
       <div className="memory-list">{items.map(entry => <article key={entry.id}>
-        <p className="local-text">{entry.decision}</p>
+        {pick ? pick(entry) : <p className="local-text">{entry.decision}</p>}
         <small>{entry.source} · {entry.author} · {new Date(entry.updated * 1000).toLocaleString(locale)}</small>
         <div className="local-row">
           {removing?.id === entry.id ? <>
@@ -124,6 +140,7 @@ export function MemoryPanel({ busy }: { busy: boolean }) {
         </div>
       </article>)}</div>
     </>}
+    {!draft && !removing && children}
   </section>
 }
 

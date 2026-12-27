@@ -383,7 +383,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       {!local && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
-    <WebAccounts slots={slots} links={links} profiles={choices.filter(p=>!project.blocked.includes(p.id))} accounts={accounts}
+    <WebAccounts project={project.id} projectName={project.name} slots={slots} links={links} profiles={choices.filter(p=>!project.blocked.includes(p.id))} accounts={accounts}
       recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
       disabled={active || busy || loading || locked || !!preparing || !!target}
       choose={async next=>{

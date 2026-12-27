@@ -1,17 +1,20 @@
-import { Globe, Plus, X } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { BookOpen, Globe, Plus, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { WebMemory } from './WebMemory'
 import { tr } from '../i18n'
 import type { Profile } from '../ipc/workspace'
 import type { Accounts } from './Usage'
 import type { Links } from './webLinks'
 
 type Props = {
+  project:string, projectName?:string,
   slots:number[], links:Links, profiles:Profile[], accounts:Accounts,
   active?:number, recipient?:string, disabled:boolean,
   visit:(slot:number)=>void, choose?:(profile:Profile)=>void, hide?:(slot:number)=>void
 }
 
-export function WebAccounts({slots,links,profiles,accounts,active,recipient,disabled,visit,choose,hide}:Props) {
+export function WebAccounts({project,projectName,slots,links,profiles,accounts,active,recipient,disabled,visit,choose,hide}:Props) {
+  const [memory,show]=useState(false)
   const strip = useRef<HTMLDivElement>(null)
   const next = Array.from({length:9},(_,i)=>i+1).find(n=>!slots.includes(n))
   useLayoutEffect(()=>{
@@ -22,7 +25,7 @@ export function WebAccounts({slots,links,profiles,accounts,active,recipient,disa
     if (item.left<box.left) node.scrollLeft+=item.left-box.left
     else if (item.right>box.right) node.scrollLeft+=item.right-box.right
   },[active,recipient,slots.length])
-  return <div className="web-accounts" role="group" aria-label={tr('Web accounts in this project')}>
+  return <><div className="web-accounts" role="group" aria-label={tr('Web accounts in this project')}>
     <div ref={strip} className="web-strip">
       {slots.map(slot=>{
         const link=links[slot]
@@ -48,5 +51,9 @@ export function WebAccounts({slots,links,profiles,accounts,active,recipient,disa
     </div>
     {next && <button className="web-add" disabled={disabled} onClick={()=>visit(next)}
       title={tr('Add Web {0} to this project',next)} aria-label={tr('Add Web {0} to this project',next)}><Plus/>Web</button>}
+    <button className="web-memory-open" disabled={disabled} onClick={()=>show(true)}
+      title={tr('Shared memory')} aria-label={tr('Shared memory')}><BookOpen/><span>{tr('Memory')}</span></button>
   </div>
+  {memory && <WebMemory key={JSON.stringify([project,active])} project={project} name={projectName}
+    slots={slots} active={active} disabled={disabled} close={()=>show(false)} visit={visit}/>}</>
 }
