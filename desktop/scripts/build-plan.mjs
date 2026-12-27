@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-export function buildPlan({ event, ref, mode, run, version, previous = '', message = '', attempt = 1 }) {
+export function buildPlan({ event, ref, mode, run, version, previous = '', message = '' }) {
   const main = ref === 'refs/heads/main'
   const manual = event === 'workflow_dispatch'
   const draft = manual && mode === 'Prepare beta draft'
@@ -33,11 +33,9 @@ export function buildPlan({ event, ref, mode, run, version, previous = '', messa
   }
   if (beta && (!/^[1-9]\d*$/.test(beta) || !Number.isSafeInteger(Number(beta)))) throw new Error('Invalid beta number')
   const full = kind === 'beta-draft' || kind === 'beta-release' || kind === 'release' || (manual && mode === 'Test all platforms')
-  // Check macOS 15 on the first manual run. A full rerun can use another arm64 pool.
-  const testMac = Number(attempt) > 1 ? 'macos-latest' : 'macos-15'
   const os = full ? ['windows-latest', mac]
     : manual && mode === 'Mac Universal' ? ['macos-15-intel']
-    : manual && mode === 'Apple Silicon' ? [testMac] : ['windows-latest']
+    : manual && mode === 'Apple Silicon' ? ['macos-15'] : ['windows-latest']
   return { kind, beta, full, os }
 }
 
@@ -48,7 +46,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).head_commit?.message ?? ''
     : ''
   const plan = buildPlan({ event: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, mode: env.PULT_MODE,
-    run: env.GITHUB_RUN_NUMBER, attempt: env.GITHUB_RUN_ATTEMPT, previous: env.PULT_PREVIOUS, version, message })
+    run: env.GITHUB_RUN_NUMBER, previous: env.PULT_PREVIOUS, version, message })
   console.log(plan)
   for (const [key, value] of Object.entries(plan)) {
     appendFileSync(env.GITHUB_OUTPUT, key + '=' + (Array.isArray(value) ? JSON.stringify(value) : value) + '\n')

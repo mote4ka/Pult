@@ -13,12 +13,10 @@ test('ordinary main pushes and PR checks only build Windows, PRs cannot publish'
   }
 })
 
-test('manual Apple Silicon checks can switch arm64 images on rerun without publishing', () => {
+test('manual Apple Silicon checks default to macOS 15 without publishing', () => {
   const check = { ...manual, mode: 'Apple Silicon', ref: 'refs/heads/integration/pult-031' }
   const expected = { kind: 'check', beta: '', full: false }
   assert.deepEqual(plan(check), { ...expected, os: ['macos-15'] })
-  assert.deepEqual(plan({ ...check, attempt: '2' }), { ...expected, os: ['macos-latest'] })
-  assert.deepEqual(plan({ ...manual, attempt: '2' }).os, all)
 })
 
 test('a Universal Mac fallback is a manual check and cannot change release runners', () => {

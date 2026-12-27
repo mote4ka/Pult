@@ -12,6 +12,7 @@ on:
         type: choice
         options:
           - Windows
+          - UI checks
           - Prepare beta draft
           - Beta Release
           - Apple Silicon
@@ -23,12 +24,40 @@ permissions:
   contents: read
 
 concurrency:
-  # A queued Apple Silicon test does not publish or reserve a release number.
-  group: desktop-${{ github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal') && format('mac-test-{0}-{1}', github.sha, inputs.build) || github.event_name == 'pull_request' && github.ref || 'releases' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Manual checks must never replace a pending release.
+  group: >-
+    desktop-${{ github.event_name == 'pull_request' && github.ref ||
+      github.event_name == 'workflow_dispatch' && inputs.build != 'Beta Release' && inputs.build != 'Prepare beta draft' &&
+      format('check-{0}-{1}', github.ref, inputs.build) || 'releases' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build == 'UI checks') }}
 
 jobs:
+  ui:
+    if: github.event_name == 'workflow_dispatch' && inputs.build == 'UI checks'
+    name: Pult / UI checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Check original prototype
+        run: npm test
+        working-directory: .
+      - run: npm ci
+      - run: npm run build:web
+      - run: npm test
+
   plan:
+    if: github.event_name != 'workflow_dispatch' || inputs.build != 'UI checks'
     name: Select release platforms
     runs-on: ubuntu-24.04
     outputs:
@@ -61,7 +90,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        # A failed-only retry reuses the successful plan, so select the image here.
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.build == 'Apple Silicon' &&
+            github.run_attempt > 1 && '["macos-latest"]' || needs.plan.outputs.os) }}
     defaults:
       run:
         working-directory: desktop
