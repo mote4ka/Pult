@@ -10,6 +10,8 @@ import type { Conversation, Turn, Step, ToolAction } from '../ipc/workspace'
 import { publish } from './workspace'
 
 interface Request {
+  personal?: boolean
+  helper?: import('./helpers').Helper
   subagents?: boolean
   attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
@@ -25,6 +27,7 @@ export type Running = {
   checkpointFailed?:boolean
   proxyPing?: number | null
   subagents?: ToolAction[]
+  earlierImages?: ToolAction[]
   background?: boolean
   queued?: boolean
   model?: string | null
@@ -150,7 +153,10 @@ function previews(files?: Upload[]): FilePreview[] | undefined {
 function stepUpdate(job: Running, value: Step) {
   const steps = typeof value === 'string'
     ? [...job.steps, value.slice(0, 4000)] : recordAction(job.steps, value)
+  const first = steps[0]
   return {
+    ...(steps.length > 100 && first && typeof first !== 'string' && first.kind === 'image' && first.image
+      ? { earlierImages:[...(job.earlierImages ?? []), first] } : {}),
     steps: steps.slice(-100),
     stepOffset: (job.stepOffset ?? 0) + Math.max(0, steps.length - 100),
     ...(typeof value === 'string' ? { preview: '' } : {}),

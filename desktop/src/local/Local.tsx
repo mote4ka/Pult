@@ -1,3 +1,4 @@
+import { LocalSkills, usePacks } from '../features/SkillLibrary'
 import { Economy } from './Economy'
 import { Agents } from './AgentQueue'
 import type { ReactNode } from 'react'
@@ -21,6 +22,7 @@ function decode(body: string) { return { rows: readChat(body) } }
 
 function LocalChat({ project, models }: { project: string, models: LocalModel[] }) {
   const { data, save, error } = useDocument(project, 'chat', decode)
+  const { packs, error: skillError } = usePacks()
   const [choice, select] = useState('')
   const [text, edit] = useState('')
   const [pending, setPending] = useState<LocalTurn>()
@@ -41,7 +43,7 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
     try {
       const answer = await generate(model, messages, request.signal, delta => {
         setPending(prev => prev && { ...prev, answer: prev.answer + delta })
-      })
+      }, true)
       await save({ rows: [...rows.slice(-23), { model, text, answer }] })
       edit('')
     } catch (e) {
@@ -62,6 +64,8 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
           {models.map(m => <option key={m.name}>{m.name}</option>)}
         </select>
       </label>
+      {skillError && <small className="warning">{skillError}</small>}
+      {!pending && <LocalSkills text={text} insert={edit} packs={packs} />}
       <label>Сообщение для Ollama
         <textarea value={text} onChange={e => edit(e.target.value)} maxLength={32000} disabled={!!pending}
           placeholder="Задайте вопрос или вставьте код" />

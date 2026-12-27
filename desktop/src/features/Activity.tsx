@@ -4,6 +4,7 @@ import { thinkingMessages } from '../messages'
 import { useEffect, useMemo, useState } from 'react'
 import { Network, Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
 import type { Step, ToolAction } from '../ipc/workspace'
+import { Gallery, hasImage, SentImages } from './AgentImages'
 import { Files } from './Attachments'
 import type { Running } from '../state/streams'
 
@@ -26,7 +27,7 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
     read: [FileSearch, tr('Read file')], list: [FolderOpen, tr('List folder')],
     write: [FilePenLine, tr('Write file')], edit: [FilePenLine, tr('File changes')],
     file: [FileSearch, tr('File operation')], command: [Terminal, tr('Command')],
-    search: [Globe, tr('Web search')], view: [Images, tr('View image')], compact: [Minimize2, tr('Context compaction')],
+    search: [Globe, tr('Web search')], view: [Images, tr('View image')], image: [Images, tr('Send image')], compact: [Minimize2, tr('Context compaction')],
     subagent: [Network, tr('Codex subagents')],
     tool: [Wrench, tr('Tool call')], plan: [ListChecks, tr('Task plan')],
   } as const
@@ -37,7 +38,7 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
   return <details className={'tool-row' + (failed ? ' tool-failed' : '')}>
     <summary>
       {running ? <LoaderCircle className="tool-spin" /> : failed ? <XCircle /> : <Icon />}
-      <span>{title}</span>
+      <span>{item.id.startsWith('verifier:') ? tr('Assistant') : title}</span>
       {item.detail && item.kind !== 'plan' && <span className="tool-path truncate" title={item.detail}>{item.detail.split('\n')[0]}</span>}
       {item.kind === 'subagent' && item.durationMs != null && !running && <small className="agent-elapsed">{agentDuration(item.durationMs)}</small>}
       <ChevronRight className="tool-caret" />
@@ -54,9 +55,26 @@ export function Steps({ steps = [], live = false, additions, preview, offset = 0
   steps?: Step[], live?: boolean, additions?: Running['additions'], preview?: string, offset?: number,
 }) {
   if (!steps.length && !additions?.length && !preview) return null
-  const rows = steps.map((step, i) => typeof step === 'string'
-    ? <div key={'note:' + (offset + i)} className="step-note">{stepText(step)}</div>
-    : <ToolRow key={'tool:' + step.id} item={step} live={live} />)
+  // Keep the original indices for follow-ups. A message, note or failed call
+  // ends the group even when the next step is another image.
+  const breaks = new Set(additions?.map(a => a.after - offset))
+  let groupedUntil = 0
+  const rows = steps.map((step, i) => {
+    if (i < groupedUntil) return null
+    if (typeof step === 'string') return <div key={'note:' + (offset + i)} className="step-note">{stepText(step)}</div>
+    if (hasImage(step) && (step.kind === 'view' || live)) {
+      const items = [step]
+      groupedUntil = i + 1
+      while (!breaks.has(groupedUntil)) {
+        const next = steps[groupedUntil]
+        if (!hasImage(next) || next.kind !== step.kind) break
+        items.push(next)
+        groupedUntil++
+      }
+      return <Gallery key={'gallery:' + step.id} items={items} />
+    }
+    return <ToolRow key={'tool:' + step.id} item={step} live={live} />
+  })
   if (preview) rows.push(<div key="preview" className="step-note streaming-step">{preview}</div>)
   // A preview can disappear before it becomes a step. Clamp to the original
   // rows, so two follow-ups after that preview stay in submission order.
@@ -180,6 +198,7 @@ export function Activity({ job }: { job: Running }) {
       ].filter(Boolean).join(' · ')}</span><ChevronRight className="tool-caret" /></summary>
       <Files items={job.attachments} />
     </details> : null}
+    <SentImages steps={job.earlierImages} />
     <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
     <FileChanges steps={job.steps} />
     {job.checkpointFailed && <small className="warning" role="alert">{tr('Could not save progress. Retrying locally.')}</small>}

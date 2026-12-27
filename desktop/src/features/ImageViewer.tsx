@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { tr } from '../i18n'
 import type { FilePreview } from '../state/attachments'
 
-export function ImageViewer({ item, turn, close }: { item: FilePreview, turn?: number, close: () => void }) {
+export function ImageViewer({ item, turn, agentImage, close }: { item: FilePreview, turn?: number, agentImage?: string, close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number, x: number, y: number } | null>(null)
@@ -30,13 +30,15 @@ export function ImageViewer({ item, turn, close }: { item: FilePreview, turn?: n
   }, [])
 
   useEffect(() => {
-    if (!turn || !item.key || item.data) return
+    if (item.data || (!agentImage && !(turn && item.key))) return
     let current = true
-    void invoke<string>('preview_image', { turn, key: item.key }).then(url => {
+    const request = agentImage ? invoke<string>('agent_image', { id:agentImage, large:true })
+      : invoke<string>('preview_image', { turn, key: item.key })
+    void request.then(url => {
       if (current) setSrc(url)
     }).catch(() => { /* Keep the thumbnail if the large preview is unavailable. */ })
     return () => { current = false }
-  }, [turn, item])
+  }, [turn, item.key, item.data, agentImage])
 
   function adjust(next: number | null) {
     const area = stage.current!

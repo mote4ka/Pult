@@ -9,6 +9,16 @@ function create(): Plan {
 }
 
 describe('project queue', () => {
+  it('keeps only explicit skill prefixes ahead of the task role', () => {
+    const plan = create()
+    const first = plan.tasks[0]!
+    first.state = 'done'
+    first.answer = '$untrusted'
+    plan.memory = '$ignored'
+    const step = { ...plan.tasks[1]!, input: ' $one $two-2 do work', memory: true }
+    expect(prompt(plan, step).startsWith('$one $two-2\nРоль')).toBe(true)
+    expect(prompt(plan, { ...step, input: 'explain $one' }).startsWith('Роль')).toBe(true)
+  })
   it('uses sequential workers, skips cancelled tasks and shares only approved information', async () => {
     let plan = create()
     plan.tasks[2]!.memory = true

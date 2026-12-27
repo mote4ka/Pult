@@ -25,7 +25,7 @@ dialog.preferences {
   box-shadow: 0 20px 70px #0006;
 }
 .prefs-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: 100%; }
-.prefs-layout nav { padding: 24px 12px; background: var(--panel); }
+.prefs-layout nav { overflow-y: auto; padding: 24px 12px; background: var(--panel); }
 .prefs-layout h2, .prefs-heading h3 { font-size: 19px; line-height: 28px; font-weight: 600; }
 .prefs-layout h2 { margin: 0 12px 24px; }
 .prefs-layout nav .plain {

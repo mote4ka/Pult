@@ -1,8 +1,13 @@
+import { HelperPicker } from './HelperPicker'
+import { SkillSettings } from './Skills'
+import { PersonalMemory } from './PersonalMemory'
+import { useWorkspace } from '../state/workspace'
 import { NightPreferences } from './NightMode'
 import { saveSubagentLimit, subagentLimit } from '../state/subagentLimit'
 import { setCapacity, useAgents } from '../state/agents'
 import { languages, quotaText, setLanguage, tr, useLanguage } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState } from 'react'
+import { TabSettings, type useTabStyle } from './TabSettings'
 import { PermissionsPanel } from './AgentPermissions'
 import { Backups } from './Backups'
 import { CompletionSound } from './CompletionSound'
@@ -10,7 +15,7 @@ import { Telegram } from './Telegram'
 import type { DraftBook } from '../state/drafts'
 import { useStreams } from '../state/streams'
 import { UpdatePanel, type Updates } from './Updates'
-import { ArrowDownToLine, Bell, Database, Palette, Send, Settings2, ShieldCheck, X } from 'lucide-react'
+import { ArrowDownToLine, Bell, Bot, Brain, Database, Palette, PanelsTopLeft, Send, Settings2, ShieldCheck, WandSparkles, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
 import type { Profile } from '../ipc/workspace'
@@ -45,6 +50,10 @@ export function readSettings(): Settings {
 const sections = [
   { title: "General", icon: Settings2 },
   { title: "Customization", icon: Palette },
+  { title: "Chat tabs", icon: PanelsTopLeft },
+  { title: "Assistant", icon: Bot },
+  { title: "Personal memory", icon: Brain },
+  { title: "Skills", icon: WandSparkles },
   { title: "Agent permissions", icon: ShieldCheck },
   { title: "Notifications", icon: Bell },
   { title: "Telegram", icon: Send },
@@ -74,13 +83,16 @@ function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean })
   </>
 }
 
-export function Preferences({ initialSection, settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+export function Preferences({ accounts, profiles, currentProfile, initialSection, tabStyle, settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+  accounts: Accounts, profiles: Profile[], currentProfile: string,
   manageDrafts: () => void,
+  tabStyle: ReturnType<typeof useTabStyle>,
   initialSection: Section, updates: Updates, signingIn: boolean,
   themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, book: DraftBook,
 }) {
   const { selection, system } = useLanguage()
+  const suggestions = useWorkspace(s => s.data?.pendingMemories ?? 0)
   const [section, setSection] = useState<Section>(initialSection)
   const [policyDirty, setPolicyDirty] = useState(false)
   const [working, setPending] = useState(false)
@@ -128,7 +140,9 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
         <h2 id="prefs-title">{tr("Settings")}</h2>
         {sections.map(({ title, icon: Icon }) =>
           <button key={title} className="plain" aria-current={section === title ? 'page' : undefined}
-            disabled={pending || editing || policyDirty} onClick={() => setSection(title)}><Icon />{tr(title)}{title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
+            disabled={pending || editing || policyDirty} onClick={() => setSection(title)}><Icon />{tr(title)}
+              {title === "Personal memory" && suggestions > 0 && <span className="memory-count" aria-hidden="true">{suggestions}</span>}
+              {title === "Updates" && updates.available && <span className="update-dot" aria-hidden="true" title={tr("Update available")} />}</button>)}
       </nav>
       <div className="prefs-content">
         <div className="prefs-heading">
@@ -178,11 +192,16 @@ export function Preferences({ initialSection, settings, save, close, tray, book,
             <h4>{tr("Keyboard shortcuts")}</h4>
             <dl className="prefs-keys">
               {[[tr("Open chat"), '1'], [tr("Open accounts"), '2'], [tr("Search"), 'K'], [tr("New chat"), 'N'],
+                [tr('Next tab'), 'Tab'], [tr('Previous tab'), 'Shift + Tab'], [tr('Close tab'), 'W'], [tr('Reopen closed tab'), 'Shift + T'],
                 [tr("Settings"), ','], [tr("Close menu or stop reply"), 'Esc']].map(([label, code]) =>
                 <div key={code}><dt>{label}</dt><dd>{code !== 'Esc' && <kbd>{/mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>}<kbd>{code}</kbd></dd></div>)}
             </dl>
             {tray && <p>{tr("Use “Hide window” in the tray menu to keep live controls. Closing Pult leaves only background project tasks running.")}</p>}
           </>}
+          {section === "Chat tabs" && <TabSettings value={tabStyle} pending={pending} />}
+          {section === "Assistant" && <HelperPicker models={accounts[currentProfile]?.models ?? []} />}
+          {section === "Personal memory" && <PersonalMemory dirty={setPolicyDirty} pending={pending} working={setPending} />}
+          {section === "Skills" && <SkillSettings profiles={profiles} initial={currentProfile} pending={pending} working={setPending} />}
           {section === "Agent permissions" && <PermissionsPanel dirty={setPolicyDirty} pending={pending} working={setPending} />}
           {section === "Customization" && <Suspense fallback={<p role="status">{tr("Loading themes…")}</p>}><Customization themes={themes} editing={editing} edit={setEditing}
             pending={pending} setPending={setPending} /></Suspense>}

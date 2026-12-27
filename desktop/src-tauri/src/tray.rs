@@ -16,6 +16,23 @@ impl Tray {
     }
 }
 
+#[tauri::command]
+pub fn set_winter_icon(app: tauri::AppHandle, winter: bool) {
+    use tauri::Manager;
+    let icon = if winter {
+        tauri::include_image!("icons/winter.png")
+    } else {
+        tauri::include_image!("icons/128x128.png")
+    };
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(tray) = app.tray_by_id("pult") {
+        let _ = tray.set_icon(Some(icon.clone()));
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_icon(icon);
+    }
+}
+
 // The tray only opens existing views. There is no profile, context or send command.
 #[tauri::command]
 pub fn connect_tray(tray: State<'_, Tray>, channel: Channel<String>) -> bool {

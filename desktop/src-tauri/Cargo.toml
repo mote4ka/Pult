@@ -1,6 +1,6 @@
 [package]
 name = "pult-desktop"
-version = "0.32.0"
+version = "0.32.8"
 description = "Local desktop workspace for Pult"
 edition = "2021"
 publish = false
@@ -13,6 +13,7 @@ path = "src/lib.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 sys-locale = "0.3"
 git2 = { version = "0.20", default-features = false }
 rfd = "0.15"

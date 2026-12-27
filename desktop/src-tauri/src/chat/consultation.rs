@@ -87,6 +87,7 @@ pub(crate) async fn consult(
                 crate::worker(state.clone(), move |db| db.verify_repository(&project,&stamp)).await?;
                 check(&state, &request)?;
             }
+            progress.skills = client.skill_inputs(&cfg, &request.text).await?;
             client.chat(&cfg, None, &prompt, &request.generation, &mut progress, &stream).await
         } => result,
     };

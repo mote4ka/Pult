@@ -6,6 +6,7 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
+.chat-page > .panes[hidden] { display: none; }
 .chat-pane, .pane-content, .pane-content > .chat {
   display: flex;
   flex-direction: column;
@@ -15,12 +16,35 @@
   max-width: none;
 }
 .chat-pane { position: relative; }
-.paired .chat-pane { min-width: min(100%, 350px); }
-.chat-pane + .chat-pane { border-left: 1px solid var(--edge); }
+.pane-divider {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 10px;
+  margin-inline: -5px;
+  touch-action: none;
+  cursor: col-resize;
+  user-select: none;
+  outline: none;
+}
+.pane-divider::before, .pane-divider::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 1px;
+  background: var(--edge);
+}
+.pane-divider::after { top: 50%; height: 34px; margin-top: -17px; width: 3px; border-radius: 2px; background: var(--dim); opacity: .5; }
+.pane-divider:is(:hover, :focus-visible, :active)::before { width: 2px; background: var(--accent); }
+.pane-divider:is(:hover, :focus-visible, :active)::after { opacity: 1; background: var(--accent); }
+.panes:has(.pane-divider:active) { cursor: col-resize; user-select: none; }
 .topline:has(.pane-bars) {
   container: toolbar / inline-size;
-  height: 49px;
-  padding-block: 0;
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding: 0 10px 1px;
   border-bottom: 1px solid var(--edge);
   overflow-x: auto;
   scrollbar-width: none;
@@ -37,43 +61,47 @@
   .topline .ml-auto { gap: 0; }
 }
 .pane-bars {
-  display: flex;
-  align-self: stretch;
-  min-width: 155px;
-  flex: 1;
+  order: -1;
+  flex: 0 0 calc(100% + 20px);
+  margin-inline: -10px;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.pane-bars, .tab-sample {
+  display: flex;
+  height: var(--tab-height);
+  background: color-mix(in srgb, var(--side) 88%, transparent);
+  box-shadow: inset 0 -1px var(--edge);
 }
 .pane-bar {
   display: flex;
   flex: 1;
   min-width: min(100%, 208px);
   align-items: center;
-  padding-inline: 6px;
-  border-left: 1px solid var(--edge);
 }
+.pane-bar + .pane-bar { box-shadow: inset 1px 0 var(--edge); }
 .chat-tabs {
-  flex: 1;
   display: flex;
-  gap: 4px;
+  align-self: stretch;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
-  min-width: 0;
-  align-items: stretch;
-  padding-top: 0;
 }
 .chat-tab {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: 8px;
+  border-right: 1px solid var(--edge);
   color: var(--dim);
-  min-width: min(104px, 100%);
-  max-width: min(224px, 100%);
-  flex: 0 0 auto;
+  min-width: min(96px, 100%);
+  max-width: min(var(--tab-width), 100%);
+  flex: none;
 }
+[data-equal=true] .chat-tab { width: var(--tab-width); }
 .chat-tab[data-active=true] { color: var(--ink); background: var(--chosen); }
-.pane-bar[data-focused=true] .chat-tab[data-active=true] { box-shadow: inset 0 -2px var(--accent); }
+.pane-bar[data-focused=true] .chat-tab[data-active=true] { background: var(--surface); }
+[data-accent=true] .pane-bar[data-focused=true] .chat-tab[data-active=true] { box-shadow: inset 0 2px var(--accent); }
 .chat-tab[data-before=true]::before, .chat-tab[data-after=true]::after {
   content: '';
   position: absolute;
@@ -81,29 +109,61 @@
   width: 3px;
   background: var(--accent);
   border-radius: 4px;
+  pointer-events: none;
 }
 .chat-tab[data-before=true]::before { left: 0; }
 .chat-tab[data-after=true]::after { right: 0; }
-.chat-tab button[role=tab], .chat-tab button[role=tab]:enabled:hover {
+.chat-tab .tab-label, .chat-tab .tab-label:enabled:hover {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  border: none;
+  border-radius: 0;
   background: none;
   color: inherit;
   font-size: 13px;
-  font-weight: 500;
-  cursor: grab;
-  padding: 7px 10px;
+  font-weight: 400;
+  line-height: 18px;
+  padding: 0 6px 0 10px;
   min-width: 0;
   flex: 1;
   justify-content: flex-start;
   outline-offset: -2px;
 }
-.chat-tab button[role=tab]:active { cursor: grabbing; }
-.chat-tab button[role=tab] svg { width: 14px; height: 14px; }
-.pane-bar[data-focused=true] .chat-tab[data-active=true] svg { color: var(--mint); }
-.chat-tab .close-tab { width: 22px; height: 22px; opacity: 0; margin-right: 5px; }
-.chat-tab .close-tab svg { width: 13px; height: 13px; }
-.chat-tab[data-active=true] .close-tab, .chat-tab:is(:hover,:focus-within) .close-tab { opacity: 1; }
+.chat-tab .tab-label:active { cursor: grabbing; }
+.chat-tab .thread-dot { margin: 0 2px; }
+.chat-tab .tab-label .tab-icon { width: 14px; height: 14px; fill: currentColor; fill-opacity: .22; }
+.chat-tab .tab-project {
+  flex: none;
+  max-width: min(10ch, var(--tab-width) - 96px);
+  color: var(--quiet);
+  font-size: 11px;
+}
+[data-project=false] .tab-project, [data-icons=false] .tab-icon { display: none; }
+.chat-tab .close-tab {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  margin-right: 5px;
+  color: inherit;
+}
+.chat-tab .close-tab svg { width: 14px; height: 14px; }
+.chat-tab .close-tab:enabled:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+@media (hover: hover) {
+  [data-close=false] .chat-tab[data-active=false]:not(:hover,:focus-within) .close-tab { opacity: 0; }
+}
 .chat-tab[data-active=false]:hover { color: var(--ink); background: var(--hover); }
-.pane-bar .pane-new, .pane-bar .pane-split { margin-left: 4px; width: 28px; height: 28px; }
+.pane-bar .pane-new, .pane-bar .pane-split { margin-inline: 3px; width: 24px; height: 24px; }
+.tab-settings { min-width: 0; }
+.tab-sample { margin-bottom: 20px; overflow: hidden; }
+.tab-sample .chat-tabs { overflow: hidden; }
+.tab-size { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+.tab-size input[type=range] { accent-color: var(--accent); width: auto; min-width: 80px; flex: 1; padding: 0; margin: 0; }
+.tab-size span { font-variant-numeric: tabular-nums; }
 .tab-drop {
   position: absolute;
   z-index: 8;
@@ -125,4 +185,3 @@
 .paired .dock { width: calc(100% - 16px); }
 .paired .pane-content .editor-actions { gap: 3px; flex-wrap: wrap; }
 .paired .pane-content .route select { max-width: 45%; }
-@media (hover: none) { .chat-tab .close-tab { opacity: 1; } }

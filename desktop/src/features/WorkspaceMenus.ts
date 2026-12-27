@@ -10,16 +10,17 @@ import type { Dialog } from './Dialogs'
 export function useWorkspaceMenus(open: (dialog: Dialog) => void, create: (id: string, group?: string) => void) {
   const menu = useMenu()
   const save = useWorkspace(s => s.save)
-  function chatMenu(e: MouseEvent, chat: Conversation, restored?: () => void) {
+  function chatMenu(e: MouseEvent, chat: Conversation, restored?: () => void, tabActions: Parameters<typeof menu>[2] = []) {
     const id = chat.id
     const running = !!useStreams.getState().jobs[id]
     menu(e, tr("Chat actions"), [
+      ...tabActions,
       ...chat.archived ? [
         { text: tr("Restore"), icon: ArchiveRestore, run: async () => {
           if (await save({ type: 'archiveChat', id, archived: false })) restored?.()
         } },
       ] : [
-        { text: tr("Rename"), icon: Pencil, run: () => open({ kind: 'renameChat', chat }) },
+        { text: tr("Rename"), icon: Pencil, separate: !!tabActions.length, run: () => open({ kind: 'renameChat', chat }) },
         { text: chat.pinned ? tr("Unpin") : tr("Pin"), icon: chat.pinned ? PinOff : Pin,
           run: () => save({ type: 'pinChat', id, pinned: !chat.pinned }) },
         { text: tr("Move"), icon: FolderInput, run: () => open({ kind: 'moveChat', chat }) },

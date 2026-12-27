@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
+import { LocalSkills, usePacks } from '../features/SkillLibrary'
 import { Answer } from '../features/Message'
 import { generate, useDocument } from './client'
 import { forReview, prepare, prompt, Queue, restore, states, task, type Plan, type Task } from './agents'
@@ -9,6 +10,7 @@ type Props = { project: string, models: LocalModel[], review: (text: string) => 
 
 export function Agents({ project, models, review }: Props) {
   const { data, save, stage, error } = useDocument(project, 'agents', restore)
+  const { packs, error: skillError } = usePacks()
   const [busy, lock] = useState(false)
   const [clear, confirmClear] = useState(false)
   const [note, write] = useState<string>()
@@ -63,6 +65,9 @@ export function Agents({ project, models, review }: Props) {
       <small>Заметка хранится в SQLite на устройстве. Для передачи выберите шаг ниже. Ответы могут содержать выдержки из заметки.</small>
     </div>
     <div className="local-card">
+      {skillError && <small className="warning">{skillError}</small>}
+      {!tasks.length && !busy && <LocalSkills text={goal} packs={packs} limit={6000}
+        insert={goal => update({ goal }, true)} />}
       <label>Цель работы
         <textarea disabled={!!tasks.length || busy} value={goal} onChange={e => update({ goal: e.target.value }, true)}
           maxLength={6000} placeholder="Что нужно получить в итоге?" />
@@ -104,6 +109,7 @@ export function Agents({ project, models, review }: Props) {
               {models.map(m => <option key={m.name}>{m.name}</option>)}
             </select>
           </label>
+          <LocalSkills text={t.input} packs={packs} limit={12000} insert={input => change(t, { input })} />
           <label>Входные данные
             <textarea maxLength={12000} value={t.input} onChange={e => change(t, { input: e.target.value })} />
           </label>

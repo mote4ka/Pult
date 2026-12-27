@@ -34,6 +34,7 @@ const TABLES: &[&str] = &[
     "turn_attachments",
     "turn_context_info",
     "local_documents",
+    "personal_memory",
 ];
 
 #[derive(Serialize)]
@@ -288,6 +289,11 @@ impl Store {
             "saved.local_documents",
             1,
         ))?;
+        db.execute_batch(&crate::memory::CREATE.replacen(
+            "personal_memory",
+            "saved.personal_memory",
+            1,
+        ))?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -326,6 +332,7 @@ impl Store {
                 [],
             )?;
         }
+        crate::memory::after_restore(&tx)?;
         // Never import a network route from a backup. Keep routes for the same local IDs.
         tx.execute(
             "DELETE FROM main.profile_proxies WHERE profile NOT IN (SELECT id FROM main.profiles)",

@@ -42,7 +42,7 @@ fn enabled(rules: &Rules, right: Right) -> bool {
 
 fn file_right(tool: &str) -> Option<Right> {
     match tool {
-        "project_list" | "project_read" => Some(Right::Read),
+        "project_list" | "project_read" | "project_image" => Some(Right::Read),
         "project_write" | "project_mkdir" => Some(Right::Write),
         "project_delete" => Some(Right::Delete),
         _ => None,
@@ -57,6 +57,15 @@ fn tools(rules: &Rules) -> Value {
         file_right(entry["name"].as_str().unwrap_or_default())
             .is_some_and(|right| enabled(rules, right))
     });
+    if enabled(rules, Right::Read) {
+        items.push(spec(
+            "project_image",
+            "Use view to inspect a PNG, JPEG or WebP (shown in chat steps). Use send to deliver an image in the reply without returning pixels to the model. Max 12 MiB and 24 MP.",
+            json!({"path":{"type":"string","description":if full {"Project-relative path or absolute path to a user-requested local image."} else {"Project-relative path with / separators."}},
+                   "mode":{"type":"string","enum":["view","send"]}}),
+            &["path", "mode"],
+        ));
+    }
     if enabled(rules, Right::GitRead) && enabled(rules, Right::Read) {
         items.push(spec(
             "project_git",
@@ -161,9 +170,7 @@ impl FileArea {
         Ok(())
     }
 
-    async fn dispatch(&mut self, call: &Value, stream: &Channel<Event>) -> Result<Output> {
-        let tool = call["tool"].as_str().ok_or(INVALID)?;
-        let args = &call["arguments"];
+    fn prepare(&mut self, args: &Value) -> Result<String> {
         if !args.is_object() || self.grant.operation.is_empty() {
             return Err(INVALID);
         }
@@ -178,6 +185,78 @@ impl FileArea {
         } else {
             String::new()
         };
+        Ok(location)
+    }
+
+    pub(crate) async fn picture(
+        &mut self,
+        args: &Value,
+        stream: &Channel<Event>,
+    ) -> Result<(String, Option<String>)> {
+        let location = self.prepare(args)?;
+        let view = match args["mode"].as_str() {
+            Some("send") => false,
+            Some("view") => true,
+            _ => return Err(INVALID),
+        };
+        let path = args["path"]
+            .as_str()
+            .filter(|s| s.len() <= 1024 && visible(s))
+            .ok_or(INVALID)?;
+        let external = Path::new(path).is_absolute();
+        if external && !self.full_access()? {
+            return Err(INVALID);
+        }
+        let mode = if view { "view" } else { "send" };
+        self.grant
+            .authorize(
+                Right::Read,
+                &[],
+                &format!("{location}project_image · {mode} · {path}"),
+                stream,
+            )
+            .await?;
+        self.verify_root()?;
+        let bytes = self.read_picture(path, external)?;
+        let target = (self.grant.store.clone(), self.grant.operation.clone());
+        let delivery = (!view).then(|| {
+            path.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(255)
+                .collect()
+        });
+        crate::agent_images::save(target, bytes, view, delivery).await
+    }
+
+    // Native Codex activity is not a request for additional permissions. Only
+    // snapshot linked files when read access is already allowed.
+    pub(crate) fn viewed_picture(&mut self, raw: &str) -> Option<Vec<u8>> {
+        let rules = self.grant.check(&self.grant.store.open().ok()?).ok()?;
+        if rules.get(&Right::Read) != Some(&Mode::Allow) {
+            return None;
+        }
+        let path = Path::new(raw);
+        let (slot, relative) = if path.is_absolute() {
+            self.grant
+                .roots
+                .iter()
+                .enumerate()
+                .find_map(|(i, link)| path.strip_prefix(&link.path).ok().map(|p| (i + 1, p)))?
+        } else {
+            (1, path)
+        };
+        self.select_root(slot).ok()?;
+        self.verify_root().ok()?;
+        self.read_picture(&relative.to_str()?.replace('\\', "/"), false)
+            .ok()
+    }
+
+    async fn dispatch(&mut self, call: &Value, stream: &Channel<Event>) -> Result<Output> {
+        let tool = call["tool"].as_str().ok_or(INVALID)?;
+        let args = &call["arguments"];
+        let location = self.prepare(args)?;
         if let Some(right) = file_right(tool) {
             let path = args["path"].as_str().ok_or(INVALID)?;
             if path.len() > 1024 || !visible(path) {
@@ -415,7 +494,9 @@ impl Run {
                 req.program = stem.to_owned();
             }
         }
-        if !allowed(&req.program)
+        // The verifier runs in Pult. Never resolve its reserved name from PATH.
+        if req.program.eq_ignore_ascii_case("pult-checks")
+            || !allowed(&req.program)
             || !req
                 .program
                 .bytes()

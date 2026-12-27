@@ -53,6 +53,7 @@ export type ProxySettings = {
   auth: { kind: 'none' } | { kind: 'keep' } | { kind: 'replace', username: string, password: string }
 }
 export interface Snapshot {
+  pendingMemories?: number
   proxies?: Record<string, ProxyInfo>
   permissions?: import('../state/agentPermissions').AgentPermissions
   draftScope?: string
@@ -65,11 +66,12 @@ export interface Snapshot {
 }
 export interface ToolAction {
   id: string
-  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan' | 'subagent'
+  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'image' | 'search' | 'tool' | 'compact' | 'plan' | 'subagent'
   status: 'running' | 'done' | 'failed'
   detail: string
   durationMs?: number | null
   exitCode?: number | null
+  image?: string
   change?: { id: string, added: number, removed: number, truncated: boolean }
 }
 export type Step = string | ToolAction
@@ -79,6 +81,7 @@ export interface Turn {
   elapsed?: number | null
   tokens?: number | null
   attachments?: FilePreview[]
+  deliveries?: [string, string][]
   steps?: Step[]
   cursor: string | null
   id: number

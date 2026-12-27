@@ -98,6 +98,50 @@ it('tracks a moving ledge, clips it to chat history and preserves its snow offsc
   view.unmount()
 })
 
+it('keeps settled snow on the scrolling content between wheel events and paint frames', () => {
+  const ctx = canvasContext()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const request = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(81)
+  const content = <div className="archive"><div className="feed">
+    <div className="question">Question</div><div className="code-block">Code</div>
+  </div></div>
+  const view = render(<div>{content}<Snowfall light={false} /></div>)
+  const archive = view.container.querySelector('.archive')!
+  const question = screen.getByText('Question')
+  const code = screen.getByText('Code')
+  vi.spyOn(archive, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 200))
+  let y = 165
+  vi.spyOn(question, 'getBoundingClientRect').mockImplementation(() => new DOMRect(12, y, 210, 36))
+  vi.spyOn(code, 'getBoundingClientRect').mockImplementation(() => new DOMRect(12, y + 80, 360, 40))
+  vi.spyOn(Math, 'random').mockReturnValue(.4)
+  const paint = () => {
+    ctx.translate.mockClear()
+    request.mock.calls.at(-1)![0](0)
+    // Only the floor is painted on the fixed canvas.
+    expect(ctx.translate.mock.calls).toEqual([[0, window.innerHeight]])
+  }
+  paint()
+  const profile = question.style.getPropertyValue('--snow-shape')
+  expect(profile).toMatch(/^polygon\(/)
+  expect(code.dataset.snowEdge).toBe('dark')
+  fireEvent.wheel(archive, { deltaY: 100 })
+  y -= 100
+  fireEvent.scroll(archive)
+  expect(question.style.getPropertyValue('--snow-shape')).toBe(profile)
+  paint()
+  expect(question.dataset.snowEdge).toBeUndefined()
+  expect(code.dataset.snowEdge).toBe('dark')
+  y += 100
+  fireEvent.scroll(archive)
+  paint()
+  expect(question.style.getPropertyValue('--snow-shape')).toBe(profile)
+  view.rerender(<div>{content}</div>)
+  expect(question.style.getPropertyValue('--snow-shape')).toBe('')
+  expect(code.dataset.snowEdge).toBeUndefined()
+  view.unmount()
+})
+
 it('suspends animation on hide, power saver and reduced motion and cleans up on unmount', () => {
   const motion = Object.assign(new EventTarget(), { matches: false })
   vi.stubGlobal('matchMedia', () => motion)

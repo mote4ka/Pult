@@ -1,8 +1,11 @@
+import { SkillPicker } from './Skills'
+import { HelperPicker } from './HelperPicker'
+import { helperName, useAssistant } from '../state/helpers'
 import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, UsersRound, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, Bot, Network, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, UsersRound, WandSparkles, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -84,6 +87,24 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const consultations = useConsultations(s => s.jobs.filter(j => j.scope === consultScope).length)
   useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
   const { selected: subagents, toggle: toggleSubagents } = useDelegation(consultScope)
+  const [skillPanel, showSkills] = useState('')
+  function closeSkills() {
+    showSkills('')
+    requestAnimationFrame(() => input.current?.focus())
+  }
+  const [helperPanel, showHelper] = useState('')
+  const assistant = useAssistant(consultScope,models)
+  const linked = !!project.files && !project.blocked.includes(current.id)
+  const helper = linked && !changed ? assistant.helper : undefined
+  const helperLabel = linked && profile && !changed && assistant.choice
+    ? (helper ? helperName(helper) : tr('Unavailable for this chat')) : undefined
+  const helperTitle = [tr('Assistant'), helperLabel, active && tr('For the next request')].filter(Boolean).join(' · ')
+  const shortHelper = helper?.provider === 'codex'
+    ? helper.model.replace(/^gpt-(\d+(?:\.\d+)?)-(.+)$/i, (_, version, name: string) =>
+      version + ' ' + name[0]!.toUpperCase() + name.slice(1).replaceAll('-', ' '))
+    : helper?.provider === 'ollama' ? helper.model.name : helper?.provider === 'cloud' ? helper.model : helperLabel
+  const agentsTitle = tr('Subagents are on for this chat and use extra quota from this account.')
+  const nightTitle = tr('Background request · one continuation after quota reset within 12 h')
   const nightReady = useNight(s => s.enabled && s.online)
   const waiting = useNight(s=>s.entries.find(entry=>entry.chat===chat.id))
   const [armed, arm] = useState('')
@@ -224,7 +245,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
 
   function enqueue(after: Dependency[] = []) {
     if (!canQueue || useStreams.getState().jobs[chat.id]?.operation !== job?.operation
-        || routing.drafts.get(key) !== draft || !queues.add(route, job?.operation ?? null, text, files, after, subagents)) return
+        || routing.drafts.get(key) !== draft || !queues.add(route, job?.operation ?? null, text, files, after, subagents, helper)) return
     updateDraft({ text: '', files: [], issue: undefined })
     input.current?.focus()
   }
@@ -263,6 +284,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     setBundle(noBundle)
     arm('')
     void transmit({
+      personal: true,
+      ...(helper ? {helper} : {}),
       ...(subagents ? {subagents:true} : {}),
       chat: chat.id, generation: { model: selection.model.id, effort: selection.effort, serviceTier: speed.tier },
       revision: data.revision, profile: profile.id, project: project.id, version: account.version,
@@ -406,9 +429,20 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           </div>}
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
+        {(helperLabel || overnight || subagents) && <div className="composer-modes">
+          {helperLabel && <button type="button" className="plain assistant-mode" onClick={()=>showHelper(consultScope)}
+            title={helperTitle} aria-label={helperTitle}>
+            <Bot aria-hidden="true" /><span className="mode-caption">{tr('Assistant')}</span>
+            <strong className="truncate">{shortHelper}</strong>
+          </button>}
+          {subagents && <span title={agentsTitle} aria-label={agentsTitle} role="note">
+            <Network aria-hidden="true" /><span>{tr('Subagents')}</span>
+          </span>}
+          {overnight && <span title={nightTitle} aria-label={nightTitle} role="note">
+            <Moon aria-hidden="true" /><span>{tr('Night mode')}</span>
+          </span>}
+        </div>}
         {waiting && <PendingNight entry={waiting}/>}
-        {overnight && <small className="subagent-tip">{tr('Background request · one continuation after quota reset within 12 h')}</small>}
-        {subagents && <small className="subagent-tip">{tr('Subagents are on for this chat and use extra quota from this account.')}</small>}
         <textarea ref={input} data-file-paste={composerId}
           onPaste={e => {
             if (!e.clipboardData.files?.length) return
@@ -433,12 +467,15 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
           <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing || sending} />
+          {attachEnabled && <button type="button" className="icon" aria-label={tr('Choose a skill')}
+            title={tr('Choose a skill')} disabled={sending} onClick={() => showSkills(consultScope)}><WandSparkles /></button>}
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
-          <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active} />
+          <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed} nextRequest={active}
+            verifier={{name:helperLabel, open:()=>showHelper(consultScope)}} />
           {nightReady && !active && !waiting && <button className="icon subagent-toggle" type="button"
             disabled={!attachEnabled} aria-pressed={overnight} title={tr('Night mode for the next request')}
             aria-label={tr('Night mode for the next request')} onClick={()=>arm(overnight ? '' : consultScope)}><Moon /></button>}
@@ -458,6 +495,14 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
+    {skillPanel === consultScope && profile && attachEnabled && !sending && <SkillPicker key={consultScope}
+      profile={profile} text={text} close={closeSkills} insert={next => {
+        updateDraft({ text: next })
+        closeSkills()
+      }} />}
+    {helperPanel === consultScope && profile && !changed && <HelperPicker key={consultScope}
+      scope={consultScope} models={models} main={selection.model?.label ?? chat.model ?? ''}
+      linked={linked} close={()=>showHelper('')} />}
     {panel === consultScope && profile && data && !changed && <Consultations key={consultScope}
       chat={chat.id} scope={consultScope} project={project} revision={data.revision} profiles={choices} accounts={accounts}
       draft={text} parent={profile} ready={!active && !busy && !loading && !!account?.ready}

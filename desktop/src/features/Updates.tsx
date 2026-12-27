@@ -7,7 +7,7 @@ import { useConsultations } from '../state/consultations'
 import { useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import { ReleaseNotes } from './ReleaseNotes'
-import mark from '../../mark.svg'
+import { AppIcon } from './AppIcon'
 
 export const localUpdates = /windows/i.test(navigator.userAgent)
 type LocalBuild = { name: string, version: string, sha256: string, installer: boolean }
@@ -153,7 +153,7 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
     drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''
   return <section className="update-panel">
     <div className="update-version">
-      <img src={mark} width={42} height={42} alt="" />
+      <AppIcon size={42} />
       <div><h4>Pult</h4><small>{tr("Version")} {currentBuild()}</small></div>
       <button className="plain" onClick={() => show(true)}>{tr("What's new")}</button>
       {notes && <ReleaseNotes close={() => show(false)} />}

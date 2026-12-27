@@ -1,3 +1,4 @@
+import { AppIcon } from './AppIcon'
 import { tr } from '../i18n'
 import { useAgents } from '../state/agents'
 import { useEffect, useRef, useState } from 'react'
@@ -164,10 +165,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
     </div>
   }
   return <aside inert={locked}>
-    <div className="side-logo"><svg className="brand-mark" aria-hidden="true" width="26" height="26" viewBox="0 0 32 32">
-      <rect x="1" y="1" width="30" height="30" rx="8" fill="var(--accent)" />
-      <path d="M7.5 22 12 10 M14 24 20 8 M21.5 21 25.5 11" stroke="var(--on-accent)" strokeWidth="2.7" strokeLinecap="round" />
-    </svg>Pult
+    <div className="side-logo"><AppIcon size={26} sidebar />Pult
       <button className="icon ml-auto" aria-label={tr("Hide sidebar")} onClick={collapse}><PanelLeftClose /></button>
     </div>
     <div className="quick">

@@ -39,6 +39,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 
 #[derive(Default)]
 pub struct Runtime {
+    pub(crate) assistants: crate::providers::assistant_api::Accounts,
     pub(crate) workers: background::Workers,
     pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,
@@ -161,6 +162,10 @@ impl Runtime {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[serde(default)]
+    personal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    helper: Option<crate::providers::checks::Helper>,
     #[serde(default)]
     subagents: bool,
     #[serde(default, rename = "maxSubagents")]
@@ -418,6 +423,9 @@ impl Store {
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
                 progress.context_info.record(&tx, id, session)?;
+                if let Some(memory) = &progress.memory {
+                    memory.finish(&tx)?;
+                }
                 // A policy edit invalidates even a thread that is still answering.
                 // Keep its answer, but never restore that thread's old tool set.
                 tx.execute(
@@ -441,6 +449,7 @@ impl Store {
             progress.tokens,
             &progress.steps,
             progress.step_offset,
+            progress.checks.as_ref().and_then(|d| d.usage.as_ref()),
         )?;
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
@@ -735,6 +744,41 @@ pub async fn send_codex_thread(
 }
 
 #[tauri::command]
+pub(crate) async fn sync_shared_skills(
+    state: State<'_, Store>,
+    library: State<'_, crate::library::Library>,
+    profile: Option<String>,
+) -> Result<usize> {
+    let _activity = state.activity(false)?;
+    let (repaired, expected) = crate::library::repair(&state, &library).await?;
+    if let Some(id) = profile.filter(|_| !expected.is_empty()) {
+        let cfg = state.config(&id)?;
+        if cfg.installed()
+            && !crate::providers::skills::catalog(&cfg, None)
+                .await?
+                .includes_shared(&expected)
+        {
+            return Err(Failure(
+                "Профиль пока не видит этот навык. Обновите список.",
+            ));
+        }
+    }
+    Ok(repaired)
+}
+
+#[tauri::command]
+pub(crate) async fn codex_skills(
+    state: State<'_, Store>,
+    profile: String,
+    change: Option<crate::providers::skills::Change>,
+) -> Result<crate::providers::skills::Catalog> {
+    let _activity = state.activity(false)?;
+    let config = state.config(&profile)?;
+    let _profile = queue::profile_guard(&state, &profile, false)?;
+    crate::providers::skills::catalog(&config, change).await
+}
+
+#[tauri::command]
 pub async fn send_message(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
@@ -763,7 +807,7 @@ async fn run_project(
     overnight: Option<(night::Mode, bool)>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
-    let prompt = request.prompt()?;
+    let mut prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let mut cfg = state.config(&request.profile)?;
@@ -791,6 +835,18 @@ async fn run_project(
         files: state.file_area(&request.project)?,
         ..Default::default()
     };
+    if let Some(helper) = request.helper.take() {
+        if progress.files.is_none() {
+            return Err(STALE);
+        }
+        progress.checks = Some(crate::providers::checks::Delegate::new(
+            helper,
+            &runtime.assistants,
+            &client.status,
+            &request.identity,
+            &request.version,
+        )?);
+    }
     if let Some(area) = &mut progress.files {
         area.bind(
             &request.operation,
@@ -810,6 +866,21 @@ async fn run_project(
             progress.resume_head = Some(head.clone());
         }
         None => {}
+    }
+    // Only desktop chat and user queue requests opt in. Keep preferences out of
+    // turns.text, context receipts, job payloads and verification prompts.
+    if request.personal {
+        progress.skills = tokio::select! {
+            biased;
+            _ = &mut stop => return Err(STOP),
+            skills = client.skill_inputs(&cfg, &request.text) => skills?,
+        };
+        progress.memory = crate::memory::TurnMemory::prepare(
+            &state.open()?,
+            &request.text,
+            &request.generation.model,
+            &mut prompt,
+        )?;
     }
     let id = state.begin(&request)?;
     progress.checkpoint = Some(checkpoint::Checkpoint::new(
@@ -844,6 +915,8 @@ mod tests {
     use super::*;
     pub(super) fn request() -> Request {
         Request {
+            personal: false,
+            helper: None,
             subagents: false,
             max_subagents: None,
             chat: "first".into(),
@@ -1305,6 +1378,58 @@ mod tests {
         assert!(db.begin(&b).is_err());
         assert_eq!(db.workspace().unwrap().revision, snapshot.revision);
     }
+    #[test]
+    fn personal_memory_only_commits_after_success_and_stays_out_of_transfers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let conn = db.open().unwrap();
+        let original = serde_json::json!({"version":"one","epoch":"one","codex":true,
+            "ollama":false,"mode":"review","entries":[{"id":"a","text":"personal preference",
+                "model":null,"pending":false,"updated":1}]});
+        conn.execute(
+            "INSERT INTO personal_memory VALUES(1,?1,0)",
+            [original.to_string()],
+        )
+        .unwrap();
+        for success in [false, true] {
+            let mut r = request();
+            r.personal = true;
+            r.text = "Запомни: краткие ответы".into();
+            r.revision = db.workspace().unwrap().revision;
+            let mut prompt = r.prompt().unwrap();
+            let progress = Progress {
+                memory: crate::memory::TurnMemory::prepare(
+                    &conn,
+                    &r.text,
+                    &r.generation.model,
+                    &mut prompt,
+                )
+                .unwrap(),
+                ..Default::default()
+            };
+            assert!(prompt.contains("personal preference"));
+            assert!(!serde_json::to_string(&r)
+                .unwrap()
+                .contains("personal preference"));
+            let id = db.begin(&r).unwrap();
+            let result = if success {
+                Ok(("hi".into(), "thread".into()))
+            } else {
+                Err(STOP)
+            };
+            db.complete(id, &result, &progress, 42).unwrap();
+            assert_eq!(
+                db.workspace().unwrap().pending_memories,
+                usize::from(success)
+            );
+        }
+        let history = serde_json::to_string(&db.history("first").unwrap()).unwrap();
+        assert!(!history.contains("personal preference"));
+    }
+
     #[test]
     fn only_a_completed_turn_can_resume_on_the_same_login() {
         let dir = tempfile::tempdir().unwrap();

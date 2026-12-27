@@ -35,6 +35,9 @@ const LOST: Failure =
 
 #[derive(Serialize, Deserialize)]
 struct Start {
+    // Bootstrap pipe only. This field is never part of a Request, database or replay packet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assistant: Option<crate::providers::assistant_api::Ticket>,
     file: PathBuf,
     source: PathBuf,
     language: String,
@@ -139,6 +142,12 @@ pub(crate) async fn start_agent(
         .insert(op.clone(), Proxy(tx));
     let _link = Link(&runtime.workers, op);
     let start = Start {
+        assistant: request
+            .helper
+            .as_ref()
+            .map(|h| h.ticket(&runtime.assistants))
+            .transpose()?
+            .flatten(),
         notify: notify.unwrap_or(false),
         remote: None,
         night: if night == Some(true) {
@@ -301,6 +310,7 @@ pub(super) async fn submit_remote(
     store.cursor(&request)?;
     permit.check(store, &request)?;
     let start = Start {
+        assistant: None,
         night: None,
         file: store.file.clone(),
         source: store.source.clone(),
@@ -323,6 +333,7 @@ pub(super) async fn submit_continuation(
     spawn_request(
         store,
         Start {
+            assistant: None,
             night: Some(mode),
             file: store.file.clone(),
             source: store.source.clone(),
@@ -414,6 +425,9 @@ async fn serve(mut start: Start) -> Result<()> {
     ));
     let stream = events();
     let runtime = Arc::new(Runtime::default());
+    if let Some(ticket) = start.assistant.take() {
+        runtime.assistants.attach(ticket)?;
+    }
     let operation = request.operation.clone();
     let mut timer = tokio::time::interval(Duration::from_millis(350));
     let mut listening = true;

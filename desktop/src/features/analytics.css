@@ -14,6 +14,10 @@
 .report-scroll thead th { position: sticky; top: 0; color: var(--dim); background: var(--panel); z-index: 1; }
 .report-scroll th:first-child { text-align: left; min-width: 125px; white-space: normal; overflow-wrap: anywhere; }
 .report-scroll tbody th { font-weight: 450; }
+.model-share { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--dim); }
+.model-share > span { flex: 1; max-width: 13rem; height: 5px; background: var(--edge); border-radius: 5px; }
+.model-share i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.usage-report > small { display: block; margin-top: 6px; }
 .report-scroll tbody tr:hover { background: var(--hover); }
 .estimate-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr); }
 .estimate-row > span:last-child, .calendar-rows > li > :last-child { text-align: right; justify-self: end; }

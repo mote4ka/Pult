@@ -43,6 +43,31 @@ impl Message {
     pub fn button(&mut self, label: impl Into<String>, command: impl Into<String>) {
         self.rows.push(vec![(label.into(), command.into())]);
     }
+    pub fn navigation(
+        &mut self,
+        l: super::Language,
+        cmd: &str,
+        start: usize,
+        size: usize,
+        more: bool,
+    ) {
+        let mut row = vec![];
+        if start > 0 {
+            row.push((
+                l.t("← Назад", "← Back", "← 上一页").into(),
+                format!("/{cmd}_{}", start.saturating_sub(size)),
+            ));
+        }
+        if more {
+            row.push((
+                l.next().into(),
+                format!("/{cmd}_{}", start.saturating_add(size)),
+            ));
+        }
+        if !row.is_empty() {
+            self.rows.push(row)
+        }
+    }
     pub fn plain(&mut self, text: &str) {
         self.units += text.encode_utf16().count();
         self.text.push_str(text);

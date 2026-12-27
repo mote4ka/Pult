@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { tr, type MessageKey } from '../i18n'
-import mark from '../../mark.svg'
+import { AppIcon } from './AppIcon'
 
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.32.8', "Faster skill search, compact chat indicators and image previews in agent steps and replies."],
+  ['0.32.7', "Search GitHub for individual skills and install them for all accounts. New profiles check the shared library automatically."],
+  ['0.32.6', "In Settings → Skills, browse installed packs and standalone skills. Install individual skills from GitHub for all accounts."],
+  ['0.32.5', "Install skills from GitHub once for Codex and Ollama. Browse by repository or group existing skills in Settings."],
+  ['0.32.4', "Set a default assistant in Settings and override it for individual chats."],
+  ['0.32.4', "Telegram shows quota bars and time to reset, with a single alert when a reset restores access."],
+  ['0.32.4', "Snow now scrolls with messages. The shield in the toolbar opens agent permissions."],
+  ['0.32.3', "Manage Codex skills by profile in Settings and choose skills in project chats."],
+  ['0.32.2', "Manage personal memory in Settings. Choose which chats receive your preferences and review suggestions from Codex."],
+  ['0.32.1', "Group usage by model in Accounts to see token totals and shares."],
+  ['0.32.1', "Drag the divider between chats to resize them. Double-click it to equalize their widths."],
+  ['0.32.1', "Choose an assistant in the model menu to delegate routine checks."],
   ['0.32.0', "Pult Service keeps night tasks running after you close the app."],
   ['0.31.0', "Subagents can read project files. Set their limit in General and see active time in chat."],
   ['0.31.0', "Night mode can resume a task once after a verified quota reset on the same account."],
@@ -67,7 +79,7 @@ export function ReleaseNotes({ close, previous }: { close: () => void, previous?
     return () => node.close()
   }, [])
   return <dialog ref={dialog} className="release-notes" aria-labelledby="release-title" onCancel={close}>
-    <img src={mark} width="44" height="44" alt="" />
+    <AppIcon size={44} />
     <h2 id="release-title">{tr("What's new")} · Pult {version}</h2>
     {changes.filter(([v]) => !previous || v === version.split('-')[0] || newer(v,previous)).map(([v, item]) =>
       <p key={item}><strong>{v}</strong> {tr(item)}</p>)}

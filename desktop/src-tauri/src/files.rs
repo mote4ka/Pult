@@ -425,6 +425,46 @@ impl FileArea {
         Err(FILE)
     }
 
+    pub(crate) fn read_picture(&self, path: &str, external: bool) -> Result<Vec<u8>> {
+        use crate::agent_images::{INVALID, MAX_BYTES};
+        let (dir, name) = if external {
+            let path = Path::new(path);
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| allowed(n))
+                .ok_or(INVALID)?;
+            let dir = self.external_dir(path.parent().ok_or(INVALID)?)?;
+            (
+                Dir::open_ambient_dir(dir, ambient_authority()).map_err(|_| INVALID)?,
+                name.to_owned(),
+            )
+        } else {
+            self.location(path)?
+        };
+        if !matches!(
+            name.rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .as_deref(),
+            Some("png" | "jpg" | "jpeg" | "webp")
+        ) || !dir
+            .symlink_metadata(&name)
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES as u64)
+        {
+            return Err(INVALID);
+        }
+        let mut bytes = Vec::new();
+        dir.open(name)
+            .map_err(|_| INVALID)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| INVALID)?;
+        if bytes.len() > MAX_BYTES {
+            return Err(INVALID);
+        }
+        Ok(bytes)
+    }
+
     fn read(dir: &Dir, name: &str) -> Result<String> {
         if !dir
             .symlink_metadata(name)

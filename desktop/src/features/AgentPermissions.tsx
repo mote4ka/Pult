@@ -27,8 +27,8 @@ export function AccessBadge({ policy, project, open }: { policy: AgentPermission
   const Icon = preset ? icons[preset] : Shield
   const label = preset ? tr(presets[preset]) : tr('Custom permissions')
   const title = tr('Agent permissions') + ' · ' + label
-  return <button type="button" className={'plain agent-badge' + (automatic(rules) ? ' elevated' : '')}
-    title={title} aria-label={title} onClick={open}><Icon size={15} />{label}</button>
+  return <button type="button" className={'icon permission-access' + (automatic(rules) ? ' elevated' : '')}
+    title={title} aria-label={title} onClick={open}><Icon size={15} aria-hidden="true" /></button>
 }
 
 export function PermissionsPanel({ dirty, pending, working }: {

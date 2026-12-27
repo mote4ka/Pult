@@ -1,14 +1,18 @@
 mod analytics;
+mod agent_images;
 mod attachments;
 mod changes;
 mod chat;
 mod companion;
 mod context;
 mod context_log;
+mod deepseek;
 mod domain;
 mod files;
 mod language;
+mod library;
 mod local_data;
+mod memory;
 mod ollama;
 mod permissions;
 mod project_tools;
@@ -203,6 +207,7 @@ pub fn run() {
             }
         })
         .manage(std::sync::Arc::new(files::PendingFolder::default()))
+        .manage(library::Library::default())
         .manage(Runtime::default())
         .manage(Approvals::default())
         .manage(chat::consultation::Consent::default())
@@ -229,6 +234,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             workspace,
             local_data::local_document,
+            memory::personal_memory,
+            providers::assistant_api::assistant_connection,
             ollama::ollama_models,
             ollama::ollama_chat,
             proxy::test_proxy,
@@ -249,6 +256,7 @@ pub fn run() {
             backup_workspace,
             restore_workspace,
             tray::connect_tray,
+            tray::set_winter_icon,
             language::configure_language,
             link_repository,
             permissions::save_permissions,
@@ -264,7 +272,16 @@ pub fn run() {
             schedules::schedules,
             usage_report,
             attachments::preview_image,
+            agent_images::agent_image,
             changes::preview_change,
+            chat::codex_skills,
+            library::shared_skills,
+            chat::sync_shared_skills,
+            library::github::search_skill_repos,
+            library::preview_skills,
+            library::discard_skill_preview,
+            library::install_skills,
+            library::remove_skills,
             providers::local::list_codex_threads,
             providers::local::read_codex_thread,
             chat::telegram::telegram,

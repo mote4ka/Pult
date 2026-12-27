@@ -3,12 +3,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { locale, tr } from '../i18n'
 import type { Snapshot } from '../ipc/workspace'
 import { ChartNoAxesCombined } from 'lucide-react'
-import { aggregate, midnights, period, type Group, type Totals, type DailyRow } from './report'
+import { aggregate, measuredTokens, partialTokens, midnights, period, type Group, type Totals, type DailyRow } from './report'
 import { TokenHeatmap } from './TokenHeatmap'
 import './analytics.css'
 
 const periods = [[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']] as const
-const groups = { profile: 'Accounts', project: 'Projects', chat: 'Chats' } as const
+const groups = { profile: 'Accounts', model: 'Models', project: 'Projects', chat: 'Chats' } as const
 
 function duration(ms: number) {
   const seconds = Math.round(ms / 1000)
@@ -17,14 +17,20 @@ function duration(ms: number) {
 }
 
 function metrics(row: Totals) {
-  function value(count: number, text: string) {
-    return count ? text + (count < row.requests ? '*' : '') : '—'
-  }
   return [
-    row.requests.toLocaleString(locale),
-    value(row.measured, row.tokens.toLocaleString(locale)),
-    value(row.timed, duration(row.elapsed)),
+    row.requests ? row.requests.toLocaleString(locale) : '—',
+    measuredTokens(row) ? row.tokens.toLocaleString(locale) + (partialTokens(row) ? '*' : '') : '—',
+    row.timed ? duration(row.elapsed) + (row.timed < row.requests ? '*' : '') : '—',
   ]
+}
+
+function ModelShare({row, total}: {row: Totals, total: Totals}) {
+  if (!total.tokens || !measuredTokens(row)) return null
+  const ratio = row.tokens / total.tokens
+  return <div className="model-share" title={tr('Share of recorded tokens')}>
+    <span><i style={{width:(100 * ratio) + '%'}} /></span>
+    {ratio.toLocaleString(locale,{style:'percent',maximumFractionDigits:1})}
+  </div>
 }
 
 function useUsage(start: number, end: number, revision: number) {
@@ -66,6 +72,7 @@ export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
   const { total, sorted } = useMemo(() => aggregate(rows ?? [], group, filter), [rows, group, filter])
   const names = useMemo(() => {
     const projects = new Map(data.projects.map(p => [p.id, p.name]))
+    if (group === 'model') return new Map<string,string>()
     if (group === 'project') return projects
     if (group === 'profile') return new Map(data.profiles.map(p => [p.id, p.name]))
     return new Map(data.chats.map(c => [c.id, (filter ? '' : (projects.get(c.project) ?? '') + ' / ') + (c.title || tr('New chat'))]))
@@ -76,7 +83,7 @@ export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
       pending={heat.pending} rows={heat.rows} profiles={data.profiles} />
     <section className="quota-settings usage-report" aria-label={tr('Usage statistics')}>
       <header className="analytics-heading"><ChartNoAxesCombined /><h2>{tr('Usage statistics')}</h2>
-        <small>{tr('Accounts, projects and chats')}</small></header>
+        <small>{tr('Accounts, models, projects and chats')}</small></header>
       <div className="quota-tools">
         <select aria-label={tr('Group by')} value={group} onChange={e => by(e.target.value as Group)}>
           {Object.entries(groups).map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
@@ -96,14 +103,22 @@ export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
           <div key={i}><small>{headers[i]}</small><strong>{value}</strong></div>)}</div>
         <div className="report-scroll">
           <table>
-            <thead><tr><th scope="col">{tr(groups[group])}</th>{headers.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
+            <thead><tr><th scope="col">{tr(groups[group])}</th>{headers.map(h => <th key={h} scope="col">{h}</th>)}
+              {!!total.helperCalls && <th scope="col">{tr('Assistant calls')}</th>}</tr></thead>
             <tbody>{sorted.map(([id, row]) => <tr key={id}>
-              <th scope="row">{names.get(id) ?? tr('Archived profile')}</th>
+              <th scope="row">{group === 'model' ? <>
+                {id || tr('Model not recorded')}
+                <ModelShare row={row} total={total} />
+              </> : names.get(id) ?? tr('Archived profile')}</th>
               {metrics(row).map((value, i) => <td key={i}>{value}</td>)}
+              {!!total.helperCalls && <td>{row.helperCalls?.toLocaleString(locale) ?? '—'}</td>}
             </tr>)}</tbody>
           </table>
         </div>
-        {(total.measured < total.requests || total.timed < total.requests) && <small>
+        {!!total.helperCalls && <small>
+          {tr('Tokens include assistants. Usage recorded for {0} of {1} assistant calls. Requests and time refer to the main chat.', total.helperMeasured ?? 0, total.helperCalls)}
+        </small>}
+        {((total.measured < total.requests || total.timed < total.requests) || partialTokens(total)) && <small>
           {tr('* Partial data. Tokens recorded for {0} of {1} requests, time for {2}. A dash means no data.', total.measured, total.requests, total.timed)}
         </small>}
       </>)}

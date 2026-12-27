@@ -62,6 +62,19 @@ it('reports full local calendar days and keeps missing measurements distinct fro
   expect(aggregate(rows, 'chat', 'missing').total.requests).toBe(0)
 })
 
+it('groups across accounts by historical model while keeping helper calls distinct from turns', () => {
+  const turn = { day:42, project:'p', profile:'first', chat:'a', model:'astra',
+    requests:1, measured:1, timed:1, tokens:120, elapsed:670 }
+  const rows = [turn, {...turn,profile:'second',tokens:50}, {...turn,model:'sol',tokens:30},
+    {...turn,model:'sol',requests:0,timed:0,measured:0,tokens:25,helperCalls:2,helperMeasured:1,elapsed:0},
+    {...turn,model:'',tokens:0}, {...turn,project:'q',model:'other',tokens:5}]
+  const report = aggregate(rows,'model','p')
+  expect(report.sorted.map(([name,t])=>[name,t.tokens])).toEqual([['astra',170],['sol',55],['',0]])
+  expect(report.total).toMatchObject({requests:4, helperCalls:2, helperMeasured:1, tokens:225, elapsed:2680})
+  expect(aggregate(rows,'profile','p').total).toEqual(report.total)
+  expect(monthUsage(rows,42,43,'').total).toEqual(aggregate(rows,'model','').total)
+})
+
 it('keeps prices in minor units, separated by currency, excluding expired subscriptions', () => {
   const monthly = parseFee('15,90', 'USD')!
   expect(monthly).toEqual({ currency: 'USD', cents: 1590 })

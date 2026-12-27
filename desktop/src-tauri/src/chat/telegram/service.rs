@@ -206,6 +206,19 @@ pub(super) async fn serve(store: &Store, run: &str, api: &Api) {
     }
 }
 
+// Only paginate existing lists in place. Never overwrite an alert, answer or
+// permission prompt just because it has a shortcut to a different view.
+fn page_callback(command: &str) -> bool {
+    command.split_once('_').is_some_and(|(name, arg)| {
+        matches!(
+            name,
+            "/limits" | "/projects" | "/chats" | "/tasks" | "/model" | "/account"
+        ) && !arg.is_empty()
+            && arg.len() < 12
+            && arg.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 async fn polling(store: &Store, run: &str, api: &Api) -> Result<()> {
     let mut retry = 2;
     loop {
@@ -255,13 +268,20 @@ async fn polling(store: &Store, run: &str, api: &Api) -> Result<()> {
                     let current = read(store)?;
                     if current.matches(&c) {
                         let owner = c.owner.ok_or(INVALID)?;
-                        let menu_id = msg["callback_query"]["message"]["message_id"]
-                            .as_i64()
-                            .filter(|_| text.starts_with("/alert_") && !reply.rows.is_empty());
-                        let result = if let Some(id) = menu_id {
-                            api.update_menu(owner, &current, id, &reply).await
-                        } else {
-                            api.send(owner, &current, reply).await
+                        let origin = &msg["callback_query"]["message"];
+                        let protected = origin["has_protected_content"].as_bool().unwrap_or(false);
+                        let result = match origin["message_id"].as_i64() {
+                            Some(id) if text.starts_with("/alert_") && !reply.rows.is_empty() => {
+                                api.update_menu(owner, &current, id, &reply).await
+                            }
+                            Some(id)
+                                if page_callback(&text)
+                                    && protected == current.protect
+                                    && !reply.rows.is_empty() =>
+                            {
+                                api.update_page(owner, &current, id, reply).await
+                            }
+                            _ => api.send(owner, &current, reply).await,
                         };
                         if let Err(p) = result {
                             beat(store, run, Some(p.label()))?;

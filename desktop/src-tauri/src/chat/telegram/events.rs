@@ -103,7 +103,7 @@ fn content(store: &Store, c: &Config, e: &Event) -> Result<Option<Message>> {
         if !c.access.limits {
             return Ok(None);
         }
-        return Ok(limits::render(store, l, &e.kind, &e.key)?.map(Message::from));
+        return limits::render(store, l, &e.kind, &e.key);
     }
     if !c.allowed(&e.project) {
         return Ok(None);
@@ -148,11 +148,11 @@ fn content(store: &Store, c: &Config, e: &Event) -> Result<Option<Message>> {
             )
         }
         "done" | "failed" | "stopped" => {
-            let Some((id,chat,answer))=db.query_row("SELECT t.id,c.title,CASE WHEN ?4 THEN t.answer ELSE '' END
+            let Some((id,chat,answer,chat_id))=db.query_row("SELECT t.id,c.title,CASE WHEN ?4 THEN t.answer ELSE '' END,c.id
                 FROM turns t JOIN operations o ON t.id=o.turn_id JOIN chats c ON c.id=t.chat
                 WHERE o.id=?1 AND t.project=?2 AND t.state=?3 AND c.archived=0 AND c.project=t.project",
                 params![e.key,e.project,e.kind,c.access.answers && e.kind=="done"],
-                |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()? else{return Ok(None)};
+                |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()? else{return Ok(None)};
             let icon = match e.kind.as_str() {
                 "done" => "✅",
                 "failed" => "⚠️",
@@ -168,6 +168,17 @@ fn content(store: &Store, c: &Config, e: &Event) -> Result<Option<Message>> {
                 m.markdown(&answer);
                 m.truncate(3900);
             }
+            let mut row = vec![(l.home()[1][1].into(), "/tasks".into())];
+            if c.access.history || c.access.control {
+                row.insert(
+                    0,
+                    (
+                        l.t("Открыть чат", "Open chat", "打开聊天").into(),
+                        format!("/chat_{}", &digest(&chat_id)[..12]),
+                    ),
+                );
+            }
+            m.rows.push(row);
             return Ok(Some(m));
         }
         _ => return Ok(None),

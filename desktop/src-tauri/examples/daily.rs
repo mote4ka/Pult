@@ -127,6 +127,7 @@ mod probe {
                 action,
                 finish,
                 tray::connect_tray,
+                tray::set_winter_icon,
                 crate::language::configure_language
             ])
             .on_page_load(|view, payload| {

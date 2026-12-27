@@ -9,6 +9,7 @@ import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
 
 import { copyItem, useMenu } from './ContextMenu'
+import { SentImages } from './AgentImages'
 import { Files } from './Attachments'
 import { duration, FileChanges, Steps, tokenCount } from './Activity'
 
@@ -69,6 +70,7 @@ export const Message = memo(function Message({ turn: t, name, running }: { turn:
       </Fragment>)}
       <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
       <FileChanges steps={t.steps} />
+      <SentImages steps={t.steps} deliveries={t.deliveries} />
       {t.answer && <Answer text={t.answer} />}
       {!running && t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">

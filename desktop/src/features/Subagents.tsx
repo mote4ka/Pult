@@ -77,7 +77,7 @@ export function Subagents({ agents, profile }: { agents: ToolAction[], profile: 
       })}
     </div>
     {active && <div className="subagent-info" role="status">
-      <small>{tr('Codex subagents')} · {profile}</small>
+      <small>{active.id.startsWith('verifier:') ? tr('Assistant') : tr('Codex subagents') + ' · ' + profile}</small>
       <strong>{nameOf(active)}</strong>
       {active.detail.includes(' · ') && <span>{active.detail.split(' · ')[1]}</span>}
       {active.status !== 'running' && active.durationMs != null && <span>{tr('Active time')} · {agentDuration(active.durationMs)}</span>}

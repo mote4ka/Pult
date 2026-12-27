@@ -40,8 +40,11 @@ function remember(key: string, value: string | null) {
 export function lastPosition(data: Snapshot) {
   const name = positionKey(data.draftScope)
   const projectId = read(name) ?? read('project') ?? ''
-  const chatId = read(name + ':' + projectId) ?? read('chat:' + projectId) ?? read('chat') ?? ''
+  const position = read(name + ':' + projectId)
+  const chatId = position ?? read('chat:' + projectId) ?? read('chat') ?? ''
   if (!data.projects.some(p => p.id === projectId)) return { projectId: '', chatId: '' }
+  // An explicit empty position means the user closed the last tab.
+  if (position === '') return { projectId, chatId: null }
   const found = data.chats.some(c => c.project === projectId && c.id === chatId && !c.archived)
   return { projectId, chatId: found ? chatId : '' }
 }
@@ -49,10 +52,10 @@ export function lastPosition(data: Snapshot) {
 interface Workspace {
   data: Snapshot | null
   projectId: string
-  chatId: string
+  chatId: string | null
   busy: boolean
   error: string
-  select: (id: string, chat?: string) => void
+  select: (id: string, chat?: string | null) => void
   clearError: () => void
   load: () => Promise<void>
   save: (change: Change) => Promise<boolean>
@@ -61,9 +64,9 @@ export const useWorkspace = create<Workspace>((set, get) => ({
   data: null, chatId: '', projectId: '', busy: false, error: '',
   select: (id, chat) => {
     const name = positionKey(get().data?.draftScope)
-    const saved = chat ?? read(name + ':' + id) ?? read('chat:' + id) ?? ''
+    const saved = chat === undefined ? read(name + ':' + id) ?? read('chat:' + id) ?? '' : chat
     remember(name, id)
-    remember(name + ':' + id, saved)
+    remember(name + ':' + id, saved === null ? '' : saved || null)
     set({ projectId: id, chatId: saved, error: '' })
   },
   clearError: () => set({ error: '' }),
@@ -89,7 +92,7 @@ export const useWorkspace = create<Workspace>((set, get) => ({
           if (saved && !next.chats.some(c => c.id === saved)) remember(key, null)
         }
         if (!next.projects.some(p => p.id === projectId)) select(next.projects[0]!.id)
-        else if (!next.chats.some(c => c.id === chatId)) select(projectId, '')
+        else if (chatId && !next.chats.some(c => c.id === chatId)) select(projectId, '')
       }
       if (change.type === 'reuseChat') select(change.project, change.id)
       if (change.type === 'createChat') {

@@ -63,6 +63,23 @@ it('saves selected projects, asks again for control, and keeps Telegram alerts s
   expect(localStorage.getItem('daily-settings')).toBe(local)
 })
 
+it('keeps reset and recovery separately selectable and explains coalesced alerts', async()=>{
+  const access={...paired.access,limits:true}
+  vi.mocked(invoke).mockResolvedValueOnce({...paired,access,notices:['reset','recovery']})
+    .mockResolvedValueOnce({...paired,access,notices:['reset']})
+  render(<Telegram />)
+  const group=await screen.findByRole('group',{name:'Лимиты аккаунтов'})
+  expect(group.textContent).toContain('одно уведомление')
+  expect(group.querySelectorAll('input')).toHaveLength(6)
+  const recovery=screen.getByLabelText<HTMLInputElement>('Лимит снова доступен')
+  const reset=screen.getByLabelText<HTMLInputElement>('Сброс лимита')
+  expect(recovery.checked && reset.checked).toBe(true)
+  fireEvent.click(recovery)
+  await waitFor(()=>expect(recovery.checked).toBe(false))
+  expect(reset.checked).toBe(true)
+  expect(invoke).toHaveBeenLastCalledWith('telegram',{action:{type:'configure',scope:'device',access,notices:['reset']}})
+})
+
 it('changes bot language and message protection without rewriting grants or notices', async () => {
   const en = { ...paired, language:'en' }
   vi.mocked(invoke).mockResolvedValueOnce(paired).mockResolvedValueOnce(en).mockResolvedValueOnce({ ...en, protect:true })

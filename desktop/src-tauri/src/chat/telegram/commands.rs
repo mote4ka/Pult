@@ -90,16 +90,41 @@ fn menu(c: &Config) -> Message {
     let l = c.language;
     let mut m = Message::heading(l.t("🔔 Уведомления", "🔔 Notifications", "🔔 通知"));
     m.plain(l.t(
-        "\nНажмите, чтобы включить или выключить. Права доступа меняются в Pult.",
-        "\nTap to toggle. Manage access in Pult.",
-        "\n点击开关通知。请在 Pult 中管理访问权限。",
+        "\n\n✓ Включено    ○ Выключено\nНажмите на событие, чтобы изменить настройку. Если сброс вернул доступ, придёт одно уведомление.",
+        "\n\n✓ On    ○ Off\nTap an event to toggle it. A reset that restores access sends just one alert.",
+        "\n\n✓ 已开启    ○ 已关闭\n点击切换通知。额度重置并恢复时只通知一次。",
     ));
-    for (name, _) in NOTICES {
-        let mark = if c.notice(name) { "✓" } else { "○" };
-        m.button(
-            format!("{mark} {}", l.notice(name)),
-            format!("/alert_{name}"),
-        );
+    let toggle = |key: &str, label: &str| {
+        let mark = if c.notice(key) { "✓" } else { "○" };
+        (format!("{mark} {label}"), format!("/alert_{key}"))
+    };
+    for [(a, left), (b, right)] in [
+        [
+            ("done", l.t("Готово", "Completed", "完成")),
+            ("failed", l.t("Ошибка", "Failed", "失败")),
+        ],
+        [
+            ("stopped", l.t("Остановка", "Stopped", "停止")),
+            ("permission", l.t("Разрешения", "Approvals", "批准")),
+        ],
+        [
+            ("schedule", l.t("По расписанию", "Scheduled", "定时启动")),
+            ("subscription", l.t("Подписка", "Subscription", "订阅")),
+        ],
+        [
+            ("warning", l.notice("warning")),
+            ("critical", l.notice("critical")),
+        ],
+        [
+            ("forecast", l.t("Менее часа", "Under 1 h", "不到一小时")),
+            ("exhausted", l.t("Лимит 0%", "Quota 0%", "额度 0%")),
+        ],
+        [
+            ("reset", l.t("Сброс", "Reset", "额度重置")),
+            ("recovery", l.t("Восстановлен", "Restored", "额度恢复")),
+        ],
+    ] {
+        m.rows.push(vec![toggle(a, left), toggle(b, right)]);
     }
     m.button(l.home()[2][1], "/language");
     m
@@ -121,6 +146,14 @@ fn language_menu(store: &Store, c: &Config, arg: &str) -> Result<Message> {
         .ok_or(INVALID)?;
     edit(store, c, |cfg| cfg.language = language)?;
     Ok(help(language))
+}
+
+fn selected(label: &str, current: bool) -> String {
+    if current {
+        format!("✓ {label}")
+    } else {
+        label.to_owned()
+    }
 }
 
 fn page(l: Language, lines: Vec<(String, String)>, cmd: &str, arg: &str) -> Message {
@@ -155,12 +188,17 @@ fn page(l: Language, lines: Vec<(String, String)>, cmd: &str, arg: &str) -> Mess
     };
     let mut m = Message::heading(title);
     let more = start + 10 < lines.len();
+    if lines.len() > 10 {
+        m.plain(&format!(
+            "   {}/{}",
+            start / 10 + 1,
+            lines.len().div_ceil(10)
+        ));
+    }
     for (label, cmd) in lines.into_iter().skip(start).take(10) {
         m.button(clip(&label.replace(['\r', '\n'], " "), 62), cmd);
     }
-    if more {
-        m.button(l.next(), format!("/{cmd}_{}", start + 10));
-    }
+    m.navigation(l, cmd, start, 10, more);
     m
 }
 
@@ -262,6 +300,7 @@ fn tasks(store: &Store, c: &Config, s: &Snapshot, stop: bool, arg: &str) -> Resu
     } else {
         arg.parse::<usize>().unwrap_or_default()
     };
+    let mut more = false;
     for t in list
         .into_iter()
         .filter(|t| c.allowed(&t.project))
@@ -288,7 +327,7 @@ fn tasks(store: &Store, c: &Config, s: &Snapshot, stop: bool, arg: &str) -> Resu
             continue;
         }
         if message.rows.len() == 10 {
-            message.button(l.next(), format!("/tasks_{}", start + 10));
+            more = true;
             break;
         }
         let label = s
@@ -297,8 +336,14 @@ fn tasks(store: &Store, c: &Config, s: &Snapshot, stop: bool, arg: &str) -> Resu
             .find(|chat| chat.id == t.chat && chat.project == t.project && !chat.archived)
             .map(|chat| title(c, chat))
             .unwrap_or_else(|| tag(&t.chat));
+        let elapsed = (crate::storage::now_millis() - t.started).max(0) / 1000;
         let mut row = vec![(
-            format!("{status} · {}", clip(&label, 36)),
+            format!(
+                "{status} · {}:{:02} · {}",
+                elapsed / 60,
+                elapsed % 60,
+                clip(&label, 36)
+            ),
             format!("/chat_{}", tag(&t.chat)),
         )];
         if c.access.control && !t.cancelled {
@@ -318,6 +363,7 @@ fn tasks(store: &Store, c: &Config, s: &Snapshot, stop: bool, arg: &str) -> Resu
             )
             .into());
     }
+    message.navigation(l, "tasks", start, 10, more);
     Ok(if message.rows.is_empty() {
         l.t(
             "Нет фоновых задач в доступных проектах.",
@@ -372,7 +418,7 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
     let _guard = store.activity(false)?;
     if cmd == "limits" {
         return if c.access.limits {
-            limits::summary(store, l).map(Message::from)
+            limits::summary(store, l, arg)
         } else {
             Ok(l.t(
                 "Включите доступ к лимитам в Pult.",
@@ -399,7 +445,7 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                 .map(|p| p.name.as_str())
                 .unwrap_or("—");
             let mut m = Message::heading(&format!(
-                "Pult {VERSION} · {}",
+                "🟢 Pult {VERSION} · {}",
                 l.t("на связи", "online", "在线")
             ));
             for (label, value) in [
@@ -422,7 +468,18 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                     c.access.projects.len().to_string(),
                 ),
             ] {
-                m.plain(&format!("\n{label} · {value}"));
+                if value.trim() != "—" {
+                    m.plain(&format!("\n{label}   "));
+                    m.bold(value.trim());
+                }
+            }
+            let home = l.home();
+            if !c.access.projects.is_empty() {
+                let mut row = vec![(home[0][0].into(), "/projects".into())];
+                if c.allowed(&c.project) {
+                    row.push((home[0][1].into(), "/chats".into()));
+                }
+                m.rows.push(row);
             }
             if c.access.control && active.is_some() {
                 m.rows.push(vec![
@@ -436,6 +493,19 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                     ),
                 ]);
             }
+            let mut row = Vec::new();
+            if !c.access.projects.is_empty() {
+                row.push((home[1][1].into(), "/tasks".into()));
+            }
+            if c.access.limits {
+                row.push((home[1][0].into(), "/limits".into()));
+            }
+            if c.access.history && active.is_some() {
+                row.push((home[0][2].into(), "/history".into()));
+            }
+            if !row.is_empty() {
+                m.rows.push(row);
+            }
             return Ok(m);
         }
         "projects" => {
@@ -444,7 +514,12 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                 s.projects
                     .iter()
                     .filter(|p| c.allowed(&p.id))
-                    .map(|p| (p.name.clone(), format!("/project_{}", tag(&p.id))))
+                    .map(|p| {
+                        (
+                            selected(&p.name, p.id == c.project),
+                            format!("/project_{}", tag(&p.id)),
+                        )
+                    })
                     .collect(),
                 cmd,
                 arg,
@@ -485,7 +560,7 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                     .filter(|t| !t.archived && t.project == c.project)
                     .map(|t| {
                         (
-                            format!("{} · {}", title(c, t), t.turns),
+                            format!("{} · {}", selected(&title(c, t), t.id == c.chat), t.turns),
                             format!("/chat_{}", tag(&t.id)),
                         )
                     })
@@ -615,7 +690,10 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                 )
                 .into());
             }
-            lines.push((p.name.clone(), format!("/account_{key}")))
+            lines.push((
+                selected(&p.name, p.id == c.profile),
+                format!("/account_{key}"),
+            ))
         }
         return Ok(page(l, lines, cmd, arg));
     }
@@ -666,7 +744,13 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
                     )
                     .into());
                 }
-                lines.push((desc, format!("/model_{key}")))
+                lines.push((
+                    selected(
+                        desc.trim(),
+                        chat.model.as_deref() == Some(m.id.as_str()) && chat.effort == effort,
+                    ),
+                    format!("/model_{key}"),
+                ))
             }
         }
         return Ok(page(l, lines, cmd, arg));
@@ -711,6 +795,8 @@ pub(super) async fn dispatch(store: &Store, c: &Config, text: &str) -> Result<Me
             .into());
     }
     let request = Request {
+        personal: false,
+        helper: None,
         project: c.project.clone(),
         chat: c.chat.clone(),
         profile: c.profile.clone(),

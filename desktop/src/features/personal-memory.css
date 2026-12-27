@@ -1,0 +1,26 @@
+.personal-memory { min-width: 0; overflow-wrap: anywhere; }
+.personal-memory .memory-mode { padding: 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; }
+.personal-memory .prefs-language { margin: 0; font-size: 14px; }
+.personal-memory .prefs-language select { margin: 0; }
+.memory-mode small { display: block; margin-top: 8px; }
+.memory-head, .memory-summary, .memory-actions, .personal-memory li {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.memory-head, .memory-summary, .personal-memory li { justify-content: space-between; }
+.personal-memory h4 { font-size: 15px; font-weight: 600; }
+.personal-memory > h4, .memory-head { margin: 22px 0 10px; }
+.personal-memory h4 span { font-size: 13px; font-weight: 450; color: var(--dim); margin-left: 6px; }
+.personal-memory ul { padding: 0; margin: 0; list-style: none; }
+.personal-memory li { border-top: 1px solid var(--edge); padding: 10px 0; }
+.memory-copy { flex: 1 1 210px; font-size: 14px; min-width: 0; line-height: 1.5; }
+.memory-copy small { margin-top: 3px; display: block; }
+.memory-actions { margin-left: auto; font-size: 13px; justify-content: flex-end; gap: 5px; }
+.memory-actions button svg, .memory-head button svg { width: 15px; height: 15px; }
+.memory-editor { width: 100%; }
+.memory-editor input { margin: 0 0 8px; padding: 10px; width: 100%; background: var(--panel); }
+.memory-editor small { margin-right: auto; }
+.memory-summary { padding: 10px 0 14px; border-top: 1px solid var(--edge); }
+.memory-error { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 8px 0; }
+.memory-count { margin-left: auto; background: var(--chosen); color: var(--ink); border-radius: 9px; font-size: 12px; padding: 0 5px; }
+.memory-notice { position: relative; }
+.memory-notice::after { content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%; right: 1px; top: 2px; background: var(--mint); }

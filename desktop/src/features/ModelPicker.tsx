@@ -1,7 +1,7 @@
 import { tr, type MessageKey } from '../i18n'
 import { create } from 'zustand'
 import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Infinity as Maximum, RotateCcw, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Infinity as Maximum, RotateCcw, Zap } from 'lucide-react'
 import type { Change, Conversation } from '../ipc/workspace'
 import { Popup } from './Popup'
 import { useWorkspace } from '../state/workspace'
@@ -207,7 +207,8 @@ function ReasoningSlider({ model, effort, save, models, speed }: {
   </div>
 }
 
-export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed }: {
+export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed, verifier }: {
+  verifier?: { name?:string, open:()=>void }
   chat: Selection, models: Model[], disabled: boolean, nextRequest?: boolean, speed: Speed, onPick?: (model: string, effort: string | null) => void,
 }) {
   const classic = useContext(ClassicPicker)
@@ -282,6 +283,10 @@ export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed
         {model.efforts.map(value => <button key={value} className="plain" aria-disabled={busy && !pending} aria-pressed={value === effort}
           onClick={() => void pick(model, value)}>{effortName(value)}{value === effort && <Check className="ml-auto" />}</button>)}
       </>}
+      {verifier && <button type="button" className="plain verification-link" aria-label={tr('Assistant')}
+        onClick={()=>{open(undefined); verifier.open()}}>
+        <Bot aria-hidden="true"/>{tr('Assistant')}<small className="truncate">{verifier.name ?? tr('Off')}</small>
+      </button>}
     </Popup>}
   </div>
 }

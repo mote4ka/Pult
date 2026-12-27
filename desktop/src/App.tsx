@@ -2,8 +2,9 @@ import { useNightStatus } from './features/NightMode'
 import { Schedules } from './features/Schedules'
 import { Local } from './local/Local'
 import { CodexReview } from './local/CodexReview'
-import { Cpu, Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
+import { Cpu, Columns2, RotateCcw, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
+import { useTabStyle } from './features/TabSettings'
 import { useChatTabs } from './state/chatTabs'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
@@ -14,7 +15,7 @@ import { draftTargets, type DraftTarget } from './state/draftAccess'
 import { DraftsDialog } from './features/Drafts'
 import { ContextMenus, useMenu } from './features/ContextMenu'
 import { useWorkspaceMenus } from './features/WorkspaceMenus'
-import { Download, Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
+import { Brain, Download, Search, Settings2, Users, Power, CalendarDays, CircleHelp, ChevronRight, ClipboardList, FileText, FolderSync, LockKeyhole, MessageSquare, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, ShieldCheck, SquarePen, SquareTerminal } from 'lucide-react'
 import { Startup } from './features/ReleaseNotes'
 import { PendingUpdate, localUpdates, useUpdates } from './features/Updates'
 import { Wallpaper } from './features/Wallpaper'
@@ -26,7 +27,7 @@ import { ClassicPicker } from './features/ModelPicker'
 import { foreground, needsThemeChoice, useThemes } from './state/themes'
 import { Sidebar } from './features/Sidebar'
 import { LocalChat, useLocalChats } from './features/LocalChats'
-import mark from '../mark.svg'
+import { AppIcon, WinterIcon, useWindowIcon } from './features/AppIcon'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
@@ -120,11 +121,12 @@ function Workspace() {
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null)
   const [ollama, showOllama] = useState(false)
+  const tabStyle = useTabStyle()
   const [workbench, inspect] = useState(false)
   const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
   const updates = useUpdates(settings.autoCheck)
-  const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | 'Updates' | null>(null)
+  const [preferences, showPreferences] = useState<'General' | 'Chat tabs' | 'Agent permissions' | 'Personal memory' | 'Updates' | null>(null)
   const [draftsOpen, showDrafts] = useState(false)
   const manageDrafts = () => showDrafts(true)
   const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number }>()
@@ -149,7 +151,7 @@ function Workspace() {
     return !!useStreams.getState().jobs[id] || useAgents.getState().tasks.some(t => t.chat === id)
   }
   const detached = useAgents(s => s.tasks.some(t => t.chat === chatId))
-  const answering = useStreams(s => !!s.jobs[chatId]) || detached
+  const answering = useStreams(s => !!chatId && !!s.jobs[chatId]) || detached
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
   function setPool(value: boolean) {
@@ -168,6 +170,7 @@ function Workspace() {
   const [searching, showSearch] = useState(false)
   const themes = useThemes()
   useEffect(() => { void load() }, [load])
+  useWindowIcon(themes.winter)
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   useEffect(() => {
@@ -212,7 +215,26 @@ function Workspace() {
   })
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || e.repeat || e.altKey || e.shiftKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (e.isComposing || e.repeat || e.altKey || e.defaultPrevented || busy || dialog || !project || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      if (!pool && !local) {
+        if (e.code === 'KeyT' && e.shiftKey) {
+          e.preventDefault()
+          tabs.reopen()
+          return
+        }
+        if (chat && e.code === 'KeyW' && !e.shiftKey) {
+          e.preventDefault()
+          tabs.close(chat.id)
+          return
+        }
+        if (chat && e.code === 'Tab') {
+          e.preventDefault()
+          const ids = tabs.panes.flatMap(p => p.tabs)
+          tabs.select(ids[(ids.indexOf(chat.id) + (e.shiftKey ? -1 : 1) + ids.length) % ids.length]!)
+          return
+        }
+      }
+      if (e.shiftKey) return
       if (e.code === 'Digit1' || e.code === 'Digit2') {
         e.preventDefault()
         showSearch(false)
@@ -232,8 +254,8 @@ function Workspace() {
     return () => window.removeEventListener('keydown', keys)
   })
   const list = data?.chats.filter(c => c.project === project?.id && !c.archived) ?? []
-  const chat = list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, book)) ?? list[0]
-  const tabs = useChatTabs(scope, project?.id ?? '', list.map(c => c.id), chat?.id ?? '', count => {
+  const chat = chatId === null ? undefined : list.find(c => c.id === chatId) ?? list.find(c => !emptyChat(c, book)) ?? list[0]
+  const tabs = useChatTabs(source, chat?.id ?? '', count => {
     if (count * 365 + 300 > window.innerWidth) collapse(true)
   })
   const multiple = tabs.panes.length > 1
@@ -243,9 +265,12 @@ function Workspace() {
     }
   }, [chatId, chat?.id, projectId, project?.id])
   useEffect(() => {
-    if (review && (!tabs.panes.some(p => p.active === review.chat) || pool || local ||
-      !data?.profiles.some(p => p.id === review.id && project && available(project, p)))) setReview(undefined)
-  }, [review, tabs.panes, pool, local, data, project])
+    if (!review) return
+    const conversation = tabs.chats.get(review.chat)
+    const owner = conversation && tabs.projects.get(conversation.project)
+    if (!tabs.panes.some(p => p.active === review.chat) || pool || local || !owner ||
+      !data?.profiles.some(p => p.id === review.id && available(owner, p))) setReview(undefined)
+  }, [review, tabs.panes, tabs.chats, tabs.projects, pool, local, data])
   function chooseRecipient(p?: Profile, recover?: number) {
     clearError()
     setReview(p && chat ? { chat: chat.id, id: p.id, recover } : undefined)
@@ -284,7 +309,7 @@ function Workspace() {
     return true
   }
   if (!data || !project) return <div className="empty h-screen">
-    <img src={mark} width={44} alt="" /><h2>Pult</h2>
+    <WinterIcon.Provider value={themes.winter}><AppIcon size={44} /></WinterIcon.Provider><h2>Pult</h2>
     <p>{error || tr("Opening projects…")}</p>
     {error && <button onClick={() => void load()}>{tr("Retry")}</button>}
   </div>
@@ -302,7 +327,7 @@ function Workspace() {
   }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
-  const showTabs = !local && !pool && !!chat
+  const showTabs = !local && !pool && tabs.panes.length > 0
   const projectActions = [
     ...!pool && chat ? [{ text: tr('Task card'), icon: ClipboardList, run: () => open({ kind: 'task', chat }) }] : [],
     { text: 'Ollama', icon: Cpu, run: () => showOllama(true) },
@@ -311,7 +336,7 @@ function Workspace() {
     { text: tr('Refresh list'), icon: RefreshCw, run: () => { void load(); refreshUsage() } },
   ]
   const importReady = data.sourceAvailable && !data.imported
-  return <div onContextMenu={e => {
+  return <WinterIcon.Provider value={themes.winter}><div onContextMenu={e => {
     if (busy || (e.target as Element).closest('dialog, .popup')) return
     menu(e, tr("Pult actions"), [
       { text: tr("New chat"), icon: SquarePen, run: () => create(project.id) },
@@ -346,7 +371,7 @@ function Workspace() {
           <button onContextMenu={e => projectMenu(e, project)} className="plain location" title={tr("Rename project")} aria-label={tr("Rename project")} onClick={() => open({ kind: 'renameProject' })}>
             <span className="truncate">{project.name}</span><Pencil />
           </button>
-          {showTabs && <div ref={setTabHost} className="pane-bars" />}
+          {showTabs && <div ref={setTabHost} className="pane-bars" {...tabStyle.attributes} />}
           <div className="ml-auto flex items-center gap-1">
             <button className={`plain project-files${project.files ? ' linked' : ''}`} title={project.roots?.join('\n') || project.files || tr("Local project folder")} aria-label={tr("Working folder")} onClick={() => open({ kind: 'files' })}>
               <FolderSync /><span className="truncate">{project.files ? project.files.split(/[\\/]/).at(-1) : tr("Folder")}</span>
@@ -374,6 +399,8 @@ function Workspace() {
             showSearch(false)
             useWorkspace.getState().select(projectId, chatId)
           }} />
+        {!!data.pendingMemories && <button className="icon memory-notice" title={tr('Memory suggestions ({0})',data.pendingMemories)}
+          aria-label={tr('Memory suggestions ({0})',data.pendingMemories)} onClick={() => showPreferences('Personal memory')}><Brain /></button>}
         {localUpdates && !pool && <button className="icon" title={tr('Local update')} aria-label={tr('Local update')}
           onClick={() => showPreferences('Updates')}><Download /></button>}
       </header>
@@ -443,34 +470,45 @@ function Workspace() {
           {project.note ? <p>{project.note}</p> : <p className="muted">{tr("Record your goal, decisions and next step.")}</p>}
         </section>
         <Repository project={project} />
-      </> : chat ? <ChatPanes tabHost={tabHost} tabs={tabs} chats={list} busy={busy} menu={chatMenu}
+      </> : <>
+        {showTabs && <ChatPanes tabHost={tabHost} tabs={tabs} busy={busy}
+          menu={(event, owner) => chatMenu(event, owner, undefined, [
+            { text: tr('Close tab'), icon: X, run: () => tabs.close(owner.id) },
+            { text: tr('Reopen closed tab'), icon: RotateCcw, disabled: !tabs.closed.length, run: tabs.reopen },
+            { text: tr('Tab settings'), icon: Settings2, run: () => showPreferences('Chat tabs') },
+          ])}
           newTab={owner => {
             tabs.select(owner.id)
-            void save({ type:'createChat', project:project.id, group:owner.group ?? undefined })
+            void save({ type:'createChat', project:owner.project, group:owner.group ?? undefined })
           }}>
-        {(conversation, focused) => {
-          const pendingReview = review?.chat === conversation.id ? review : undefined
-          return <Chat key={conversation.id + ':' + (composers[conversation.id] ?? 0)} chat={conversation} secondary={!focused}
-            project={project} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
-            background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
-            glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
-            manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
-            openImport={importReady ? () => open({ kind: 'import' }) : undefined}
-            target={pendingReview && profiles.find(p => p.id === pendingReview.id)}
-            transfer={pendingReview?.transfer} recover={pendingReview?.recover}
-            review={(p, recover) => {
-              clearError()
-              setReview(p ? {chat:conversation.id, id:p.id, recover} : undefined)
-            }} />
-        }}
-      </ChatPanes> :
-        <div className="empty"><h2>{tr("No active chats in this project")}</h2><button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button></div>}
+          {(conversation, focused) => {
+            const pendingReview = review?.chat === conversation.id ? review : undefined
+            return <Chat key={conversation.id + ':' + (composers[conversation.id] ?? 0)} chat={conversation} secondary={!focused}
+              project={tabs.projects.get(conversation.project)!} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
+              background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
+              glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
+              manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
+              openImport={importReady ? () => open({ kind: 'import' }) : undefined}
+              target={pendingReview && profiles.find(p => p.id === pendingReview.id)}
+              transfer={pendingReview?.transfer} recover={pendingReview?.recover}
+              review={(p, recover) => {
+                clearError()
+                setReview(p ? {chat:conversation.id, id:p.id, recover} : undefined)
+              }} />
+          }}
+        </ChatPanes>}
+        {!chat && <div className="empty">
+          <h2>{list.length ? tr('No open tabs') : tr('No active chats in this project')}</h2>
+          <button className="primary" onClick={() => void create(project.id)}>{tr("Start chat")}</button>
+          {tabs.closed.length > 0 && <button className="plain" onClick={tabs.reopen}>{tr('Reopen closed tab')}</button>}
+        </div>}
+      </>}
     </main>
     </ClassicPicker.Provider>
     {workbench && project.files && <Workbench project={project} key={project.id+':'+project.policy} close={() => inspect(false)} />}
     <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
-    {preferences && <Preferences initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
+    {preferences && <Preferences accounts={accounts} profiles={profiles} currentProfile={routing.resolve(project, profiles, chat).current.id} tabStyle={tabStyle} initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
     {ollama && <dialog key={project.id} className="ollama-dialog" aria-label="Ollama"
       ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => showOllama(false)}>
       <button className="icon" aria-label={tr('Close')} onClick={() => showOllama(false)}><X /></button>
@@ -481,5 +519,5 @@ function Workspace() {
     {draftsOpen && <DraftsDialog book={book} entries={draftTargets(book, data, accounts)} routing={routing}
       data={data} busy={busy} open={openDraft} close={() => showDrafts(false)} />}
     {dialog && dialogProject && <Dialogs created={guide} proxyChanged={refreshUsage} model={dialog} data={data} project={dialogProject} close={() => open(null)} />}
-  </div>
+  </div></WinterIcon.Provider>
 }

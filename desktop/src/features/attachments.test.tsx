@@ -7,6 +7,7 @@ import { hasDraft, prepareFiles, type Upload } from '../state/attachments'
 import { draftKey } from '../state/routing'
 import { recordAction } from '../state/streams'
 import { tr } from '../i18n'
+import { SentImages } from './AgentImages'
 import { Steps } from './Activity'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
@@ -64,6 +65,59 @@ it('enlarges legacy thumbnails and uses the sent image directly while a job is a
   fireEvent.click(screen.getByTitle(item.name))
   expect(screen.getByAltText(item.name).getAttribute('src')).toBe(data)
   expect(invoke).not.toHaveBeenCalled()
+})
+
+it('groups nine views, respects intervening follow-ups and opens the stored image by key', async () => {
+  mockViewer()
+  const src = 'data:image/jpeg;base64,AAAA'
+  vi.mocked(invoke).mockResolvedValue(src)
+  const steps = Array.from({length:9}, (_, i) =>
+    ({id:String(i), image:'snap-' + i, status:'done', kind:'view', detail:'img' + i + '.png'} as const))
+  const {container, rerender} = render(<Steps live steps={steps} />)
+  expect(screen.getByText(tr('Viewed images · {0}',9))).toBeDefined()
+  expect((await screen.findAllByRole('img'))).toHaveLength(9)
+  expect(invoke).toHaveBeenCalledTimes(9)
+  fireEvent.click(screen.getByTitle('img2.png'))
+  expect(invoke).toHaveBeenCalledWith('agent_image', {id:'snap-2',large:true})
+  expect(screen.getByRole('dialog')).toBeDefined()
+  fireEvent.click(screen.getByLabelText(tr('Close')))
+  rerender(<Steps live steps={steps} offset={2} additions={[{after:6, text:'Pause'}]} />)
+  expect(Array.from(container.querySelectorAll('.step-list > *'), el => el.textContent))
+    .toEqual([tr('Viewed images · {0}',4),'Pause',tr('Viewed images · {0}',5)])
+  rerender(<Steps steps={[steps[0]!, {...steps[1]!, status:'failed'}, steps[2]!, 'note', steps[3]!,
+    {id:'old',status:'done',kind:'view',detail:'old.png'}]} />)
+  expect(container.querySelectorAll('.agent-views')).toHaveLength(3)
+  expect(container.querySelectorAll('.tool-failed')).toHaveLength(1)
+  expect(screen.getByText('old.png')).toBeDefined()
+})
+
+it('defers invisible previews and keeps a missing snapshot out of the viewer', async () => {
+  let enter!: () => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback:(items:{isIntersecting:boolean}[])=>void) {
+      enter = () => callback([{isIntersecting:true}])
+    }
+    observe() {}
+    disconnect() {}
+  })
+  try {
+    vi.mocked(invoke).mockRejectedValue(new Error('unavailable'))
+    render(<SentImages deliveries={[['expired','old.png']]} />)
+    expect(invoke).not.toHaveBeenCalled()
+    await act(async () => enter())
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect((screen.getByTitle('old.png · ' + tr('Image preview unavailable.')) as HTMLButtonElement).disabled).toBe(true)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('shows delivered images outside collapsed history without a model-controlled image URL', async () => {
+  const item = {id:'delivery',kind:'image',status:'done',detail:'test.jpg',image:'key'} as const
+  vi.mocked(invoke).mockResolvedValue('data:image/jpeg;base64,AAAA')
+  const {container} = render(<><Steps steps={['newer work']}/><SentImages deliveries={[[item.image,item.detail]]} /></>)
+  const img = await screen.findByRole('img')
+  expect(img.closest('.work-steps')).toBeNull()
+  expect(container.querySelectorAll('.agent-thumbnail')).toHaveLength(1)
+  expect(invoke).toHaveBeenCalledWith('agent_image',{id:'key',large:false})
 })
 
 const existing: Upload = { kind: 'document', name: 'first.txt', text: 'one' }

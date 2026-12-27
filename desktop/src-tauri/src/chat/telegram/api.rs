@@ -92,6 +92,13 @@ impl Api {
         let mut obj: Value = serde_json::from_slice(&body).map_err(|_| Problem::Network)?;
         match status {
             200 if obj["ok"] == true => Ok(obj["result"].take()),
+            400 if method.starts_with("editMessage")
+                && obj["description"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("message is not modified")) =>
+            {
+                Ok(Value::Null)
+            }
             400 if obj["description"].as_str().is_some_and(|s| {
                 s.contains("entities") || s.contains("entity") || s.contains("URL")
             }) =>
@@ -157,6 +164,26 @@ impl Api {
             "editMessageReplyMarkup",
             json!({
                 "chat_id":owner, "message_id":message_id, "reply_markup":inline_buttons(c,message)
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_page(
+        &self,
+        owner: i64,
+        c: &Config,
+        message_id: i64,
+        mut message: Message,
+    ) -> std::result::Result<(), Problem> {
+        message.truncate(4000);
+        self.call(
+            "editMessageText",
+            json!({
+                "chat_id":owner, "message_id":message_id, "text":message.text,
+                "entities":message.entities, "reply_markup":inline_buttons(c,&message),
+                "link_preview_options":{"is_disabled":true},
             }),
         )
         .await?;

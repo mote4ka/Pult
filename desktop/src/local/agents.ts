@@ -42,7 +42,9 @@ export function restore(body: string): Plan {
 }
 
 export function prompt(plan: Plan, item: Task) {
-  const parts = ['Роль — ' + item.role, item.input, 'Ожидаемый результат\n' + item.expected]
+  // Keep explicit skill mentions ahead of the role. Never scan notes or earlier replies.
+  const prefix = item.input.match(/^(?:\s*\$[\p{L}\p{N}_.-]+(?=\s|$))+/u)?.[0] ?? ''
+  const parts = [(prefix ? prefix.trim() + '\n' : '') + 'Роль — ' + item.role, item.input.slice(prefix.length), 'Ожидаемый результат\n' + item.expected]
   if (item.memory && plan.memory.trim()) parts.push('Заметка проекта\n' + plan.memory)
   if (item.previous) {
     for (const prior of plan.tasks) {

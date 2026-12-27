@@ -217,10 +217,9 @@ aside {
   display: flex; align-items: center; gap: var(--nav-gap); font-size: 19px; font-weight: 650;
   letter-spacing: -.5px; padding: 0 0 14px var(--nav-inset);
 }
-.side-logo .brand-mark, aside button.plain > svg { width: var(--nav-icon); height: var(--nav-icon); }
-[data-theme=codex] .side-logo .brand-mark { display: none; }
+.side-logo .brand-mark { flex: none; width: 26px; height: 26px; }
+aside button.plain > svg { width: var(--nav-icon); height: var(--nav-icon); }
 [data-theme=claude] .side-logo { font: 600 21px/1.25 Georgia, serif; }
-[data-theme=claude] .side-logo .brand-mark { display: none; }
 [data-theme=claude] .side-logo .icon { order: -1; margin-inline: -8px; }
 [data-theme=claude] .quick .plain:first-child svg { color: var(--accent); }
 aside button.plain, .popup .plain { margin: 0; color: var(--dim); font-size: 14px; font-weight: 450; }

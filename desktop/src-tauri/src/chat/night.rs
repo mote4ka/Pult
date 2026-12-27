@@ -231,6 +231,8 @@ pub(super) fn defer(
         |row| row.get(0),
     )?;
     let request = Request {
+        personal: false,
+        helper: None,
         operation: Uuid::new_v4().to_string(),
         project: r.project.clone(),
         profile: r.profile.clone(),

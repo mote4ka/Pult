@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { Network, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GripVertical, ListOrdered, Paperclip, Pause, Pencil, Play, X } from 'lucide-react'
+import { helperName } from '../state/helpers'
+import { Bot, Network, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GripVertical, ListOrdered, Paperclip, Pause, Pencil, Play, X } from 'lucide-react'
 import { useWorkspace } from '../state/workspace'
 import { tr } from '../i18n'
 import type { ChatQueue, MessageQueues } from '../state/messageQueue'
 import './message-queue.css'
 
 const reasons = {
+  helper: 'Assistant unavailable. Remove it from the queued message before resuming.',
   dependency: 'A required task did not succeed. Review it before continuing.',
   manual: 'Queue paused',
   interrupted: 'The last request did not finish. Check the chat before resuming.',
@@ -46,6 +48,7 @@ export function MessageQueue({ queues, q, recipient, same, operation, ready, sav
     </header>
     {!same ? <small role="status">{tr('Return to the original account to view this queue.')}</small> : <>
       {q.paused && <small role="status">{tr(reasons[q.paused])}</small>}
+      {items.some(i=>i.restoredWithoutHelper) && <small>{tr('Restored messages have no assistant.')}</small>}
       {!collapsed && <ol>
         {items.map((item, index) => {
           const label = index + 1
@@ -85,6 +88,10 @@ export function MessageQueue({ queues, q, recipient, same, operation, ready, sav
               <span className="queue-preview" title={[item.text, ...item.files.map(f => f.name)].join('\n')}>
                 {item.text || item.files[0]?.name}
               </span>
+              {item.helper && <button type="button" className="plain unlink-after" disabled={!!editing}
+                title={tr('Remove assistant and pause') + ' · ' + helperName(item.helper)}
+                aria-label={tr('Remove assistant and pause') + ' · ' + helperName(item.helper)}
+                onClick={()=>queues.removeHelper(q.chat,item.id)}><Bot /><X /></button>}
               {item.subagents && <Network aria-label={tr('Codex subagents')} />}
               {!!item.after?.length && <button className="plain unlink-after" disabled={!!editing}
                 title={tr('Remove dependencies and pause') + ' · ' + item.after.map(([id,op]) =>

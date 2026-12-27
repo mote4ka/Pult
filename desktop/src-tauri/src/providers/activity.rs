@@ -20,6 +20,8 @@ pub struct Action {
     pub exit_code: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<crate::changes::Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 fn clip(text: &str) -> String {
@@ -40,11 +42,14 @@ impl Action {
             duration_ms: None,
             exit_code: None,
             change: None,
+            image: None,
         }
     }
 
     pub fn project(call: &Value, id: &str) -> Self {
         let kind = match call["tool"].as_str() {
+            Some("project_image") if call["arguments"]["mode"] == "send" => "image",
+            Some("project_image") => "view",
             Some("project_read" | "project_external_read") => "read",
             Some("project_write" | "project_mkdir") => "write",
             Some("project_delete") => "edit",
@@ -118,6 +123,7 @@ impl Action {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            "imageGeneration" => ("image", "Codex".into()),
             "imageView" => ("view", filename(item["path"].as_str().unwrap_or_default())),
             "webSearch" => ("search", clip(item["query"].as_str().unwrap_or_default())),
             "mcpToolCall" => ("tool", clip(item["tool"].as_str().unwrap_or_default())),
@@ -135,7 +141,7 @@ impl Action {
             "running"
         } else if matches!(
             item["status"].as_str(),
-            Some("failed" | "declined" | "cancelled" | "canceled" | "interrupted")
+            Some("error" | "failed" | "declined" | "cancelled" | "canceled" | "interrupted")
         ) || item["success"] == false
             || item["exitCode"].as_i64().is_some_and(|v| v != 0)
         {

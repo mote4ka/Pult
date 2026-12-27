@@ -197,6 +197,76 @@ async fn run_with_agents(
     .map(|p| p.0)
 }
 
+#[tokio::test]
+async fn images_use_authorized_snapshots_and_can_complete_without_text() {
+    let (_dir, db, root, id) = crate::files::tests::fixture();
+    image::RgbImage::new(8, 8)
+        .save(root.join("frame.png"))
+        .unwrap();
+    let data = std::fs::read(root.join("frame.png")).unwrap();
+    let mut files = db.file_area(&id).unwrap().unwrap();
+    let operation = uuid::Uuid::new_v4().to_string();
+    files.bind(&operation, "codex", Default::default());
+    let mut progress = Progress {
+        checkpoint: Some(crate::chat::checkpoint::image_fixture(&db, &operation)),
+        files: Some(files),
+        ..Default::default()
+    };
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let (reply, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+        server.start().await;
+        for (i, path, mode, ok) in [
+            (31, "../frame.png", "send", false),
+            (32, "frame.png", "view", true),
+            (33, "frame.png", "send", true),
+        ] {
+            server.send(json!({"id":i,"method":"item/tool/call","params":{
+                "threadId":THREAD,"turnId":"current","tool":"project_image","arguments":{"path":path,"mode":mode}
+            }})).await;
+            let mut line = String::new();
+            server.0.read_line(&mut line).await.unwrap();
+            let result: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(result["result"]["success"], ok);
+            assert_eq!(line.contains("data:image/jpeg;base64,"), mode == "view");
+        }
+        use base64::Engine;
+        for item in [
+            json!({"id":"native","type":"imageView","path":root.join("frame.png")}),
+            json!({"id":"private","type":"imageView","path":db.file}),
+            json!({"id":"generated","type":"imageGeneration","status":"completed","result":base64::engine::general_purpose::STANDARD.encode(data)}),
+        ] {
+            server.send(json!({"method":"item/completed","params":{"threadId":THREAD,"turnId":"current","item":item}})).await;
+        }
+        server.end().await;
+    });
+    assert_eq!(reply.unwrap(), "");
+    let rows = json!(progress.steps);
+    assert_eq!(rows[0]["status"], "failed");
+    assert_eq!(rows[1]["kind"], "view");
+    assert_eq!(rows[2]["kind"], "image");
+    for i in [1, 2, 3, 5] {
+        assert!(rows[i]["image"].is_string());
+    }
+    assert!(rows[4]["image"].is_null());
+    assert!(!rows.to_string().contains("base64"));
+    for _ in 0..105 {
+        progress.record(&Event::Commentary("more work".into()));
+    }
+    assert!(progress.delivered_image);
+    let stored = db.history(&id).unwrap().pop().unwrap();
+    assert_eq!(stored.deliveries.len(), 2);
+    assert_eq!(stored.deliveries[0].0, rows[2]["image"]);
+    assert_eq!(stored.deliveries[0].1, "frame.png");
+    let db = db.open().unwrap();
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM agent_images", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        4
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn active_for_28_minutes_then_completes() {
     let (mut pipe, remote) = Pipe::simulated();
@@ -583,4 +653,163 @@ async fn subagent_two_rounds_use_the_parent_project_without_write_access() {
         std::fs::read_to_string(root.join("child.txt")).unwrap(),
         "alpha"
     );
+}
+#[tokio::test]
+async fn verification_failure_is_returned_to_the_active_parent_and_stops_the_batch() {
+    use crate::{
+        permissions::{Mode, Right},
+        providers::checks::{Delegate, Helper},
+    };
+    let (_dir, db, root, id) = crate::files::tests::fixture();
+    // Only the synthetic package in this temporary directory can run.
+    std::fs::write(root.join("package.json"),r#"{"private":true,"scripts":{"check":"node -e \"console.log('first ok')\"","test":"node -e \"console.log('error fixture');process.exit(2)\"","build":"node -e \"require('fs').writeFileSync('wrong','1')\""}} "#).unwrap();
+    let mut rules = crate::permissions::effective(&db.open().unwrap(), &id).unwrap();
+    rules.insert(Right::Build, Mode::Allow);
+    db.change_rules(1, Some(&id), Some(&rules)).unwrap();
+    let mut progress = Progress {
+        files: db.file_area(&id).unwrap(),
+        checks: Some(
+            Delegate::new(
+                Helper::Direct,
+                &Default::default(),
+                &Account::default(),
+                "",
+                "",
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    progress
+        .files
+        .as_mut()
+        .unwrap()
+        .bind("op", "codex", Default::default());
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let (result, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+        let start = server.receive("thread/start").await;
+        assert!(start["params"]["developerInstructions"]
+            .as_str()
+            .unwrap()
+            .contains("pult-checks"));
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+            "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
+        server.receive("turn/start").await;
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        server.send(json!({"method":"item/tool/call","id":55,"params":{"threadId":THREAD,"turnId":"current","tool":"project_exec",
+            "arguments":{"program":"pult-checks","args":["npm:check","npm:test","npm:build"],"cwd":"."}}})).await;
+        let mut line = String::new();
+        server.0.read_line(&mut line).await.unwrap();
+        let result: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(result["id"], 55);
+        assert_eq!(result["result"]["success"], false);
+        let report: Value = serde_json::from_str(
+            result["result"]["contentItems"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report["returnToMain"], true, "{report}");
+        assert_eq!(report["checks"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(report["checks"][0]["exit"], 0);
+        assert_eq!(report["checks"][1]["exit"], 2);
+        assert!(report["checks"][1]["evidence"]
+            .as_str()
+            .unwrap()
+            .contains("error fixture"));
+        server.delta("current", "parent handles failure").await;
+        server.end().await;
+    });
+    assert_eq!(result.unwrap(), "parent handles failure");
+    assert!(!root.join("wrong").exists());
+    assert!(
+        matches!(&progress.steps[0],Step::Action(a) if a.kind=="subagent" && a.status=="failed")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn memory_tool_only_accepts_current_parent_turn_without_project_access() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(crate::memory::CREATE).unwrap();
+    db.execute("INSERT INTO personal_memory VALUES(1,?1,0)",[json!({"version":"one","epoch":"one","codex":true,"ollama":false,"mode":"review","entries":[]}).to_string()]).unwrap();
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let mut progress = Progress {
+        memory: crate::memory::TurnMemory::prepare(&db, "hello", "test", &mut "hello".to_string())
+            .unwrap(),
+        ..Default::default()
+    };
+    let (reply, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+        let start = server.receive("thread/start").await;
+        assert_eq!(
+            start["params"]["dynamicTools"],
+            json!([crate::memory::spec()])
+        );
+        let rules = start["params"]["developerInstructions"].as_str().unwrap();
+        assert!(rules.contains(crate::memory::TOOL));
+        assert!(rules.contains("Never access files"));
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai","sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
+        server.receive("turn/start").await;
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        for (i, (thread, turn)) in [("child", "current"), (THREAD, "old"), (THREAD, "current")]
+            .iter()
+            .enumerate()
+        {
+            server.send(json!({"method":"item/tool/call","id":90+i,"params":{"threadId":thread,"turnId":turn,"tool":crate::memory::TOOL,"arguments":{"text":"hello"}}})).await;
+            let mut line = String::new();
+            server.0.read_line(&mut line).await.unwrap();
+            let result: Value = serde_json::from_str(&line).unwrap();
+            if i < 2 {
+                assert_eq!(result["error"]["code"], -32601)
+            } else {
+                assert_eq!(result["result"]["success"], true)
+            }
+        }
+        server.delta("current", "ok").await;
+        server.end().await;
+    });
+    assert_eq!(reply.unwrap(), "ok");
+    assert!(progress.steps.is_empty());
+    progress.memory.unwrap().finish(&db).unwrap();
+    assert_eq!(
+        db.query_row("SELECT pending FROM personal_memory", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_skill_input_preserves_text_and_project_sandbox() {
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let skill =
+        json!({"type":"skill","name":"demo","path":std::env::temp_dir().join("demo/SKILL.md")});
+    let mut progress = Progress {
+        skills: vec![skill.clone()],
+        ..Progress::default()
+    };
+    let (reply, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+        let req = server.receive("thread/start").await;
+        assert_eq!(req["params"]["sandbox"], "read-only");
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+            "sandbox":{"type":"readOnly"},"cwd":req["params"]["cwd"]}})).await;
+        let turn = server.receive("turn/start").await;
+        assert_eq!(
+            turn["params"]["input"],
+            json!([{"type":"text","text":"hello"},skill])
+        );
+        assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], false);
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        server.delta("current", "ok").await;
+        server.end().await;
+    });
+    assert_eq!(reply.unwrap(), "ok");
 }

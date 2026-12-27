@@ -33,6 +33,25 @@ it('claims each head once, locks it until acknowledgement and restores failed su
   expect(queues.chats.get(route.chat)?.items.map(i => i.text)).toEqual(['one'])
 })
 
+it('drops helper handles on disk and lets a queued task proceed without a revoked helper', () => {
+  const queues = new MessageQueues('scope', true, vi.fn())
+  const helper = {provider:'cloud', api:'deepseek', model:'model-x', connection:'old-handle'} as const
+  queues.add(route, 'running', 'check project', [], [], false, helper)
+  const head = queues.chats.get(route.chat)!.items[0]!
+  expect(head.helper).toEqual(helper)
+  expect(JSON.stringify(localStorage)).not.toContain('old-handle')
+  expect(JSON.stringify(localStorage)).not.toContain('deepseek')
+  const restored = new MessageQueues('scope', true, vi.fn()).chats.get(route.chat)!
+  expect(restored.paused).toBe('restored')
+  expect(restored.items[0]?.helper).toBeUndefined()
+  expect(restored.items[0]?.restoredWithoutHelper).toBe(true)
+  queues.removeHelper(route.chat, head.id)
+  const q = queues.chats.get(route.chat)!
+  expect(q.paused).toBe('manual')
+  expect(q.items[0]?.text).toBe('check project')
+  expect(q.items[0]?.helper).toBeUndefined()
+})
+
 it('restores text paused and scoped to the original recipient, never partial file messages', () => {
   const book = new DraftBook('scope', vi.fn())
   book.queues.add(route, 'turn', 'ordinary', [])

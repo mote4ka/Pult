@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { history, type Snapshot } from '../ipc/workspace'
+import { useHelpers } from '../state/helpers'
 import { useAgents } from '../state/agents'
 import type { ChatQueue } from '../state/messageQueue'
 import { draftKey, type Routing } from '../state/routing'
@@ -76,14 +77,22 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
         queues.pause(q.chat, 'interrupted')
         return
       }
+      const helper=item.helper
+      if (helper && (!project?.files || project.blocked.includes(q.profile) ||
+          (helper.provider==='cloud' && useHelpers.getState().connections[helper.api]?.id !== helper.connection))) {
+        queues.pause(q.chat,'helper')
+        return
+      }
       const operation = crypto.randomUUID()
       if (!queues.claim(q, operation)) return
       const delivered = () => queues.settle(q.chat, operation, true)
       const restore = () => queues.settle(q.chat, operation, false)
       void transmit({
+        personal: true,
         chat: q.chat, project: q.project, profile: q.profile, identity: q.identity, revision: data.revision,
         generation: { model: model.id, effort: selection.effort, serviceTier: tier },
         version: account.version, text: item.text, context: '', fresh: false, approval: null,
+        ...(item.helper ? {helper:item.helper} : {}),
         ...(item.subagents ? {subagents:true} : {}),
         ...(item.files.length ? { attachments: item.files } : {}),
       }, rows, () => refresh(q.profile), restore, undefined, delivered, background, operation)
@@ -93,6 +102,6 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
     })
     return () => { current = false }
   }, [q, queues, after, waiting, detached, recipientMatches, job, agent, busy, reviewing, checking, completed,
-    account, selection?.allowed, selection?.model, selection?.effort, tier, chat?.turns, data.revision, background])
+    account, project, selection?.allowed, selection?.model, selection?.effort, tier, chat?.turns, data.revision, background])
   return null
 }
