@@ -3230,6 +3230,8 @@ describe('Account tools', () => {
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
       if (cmd === 'workspace') return state
       if (cmd === 'history') return []
+      if (cmd === 'project_memory') return [{id:'quota', version:'1',decision:'Quota handoff',author:'Web 1',source:'A',updated:1,created:1,visibility:'project'}]
+      if (cmd === 'approve_context') return 'reviewed'
       if (cmd === 'inspect_profile') return status(args.profile)
       if (cmd === 'choose_profile') return [state, status(args.choice.profile)]
     }) as typeof invoke)
@@ -3246,6 +3248,29 @@ describe('Account tools', () => {
     await screen.findByText('Доступность моделей')
     expect(screen.queryByLabelText(close)).toBeNull()
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
+  })
+
+  it('offers the verified Web recipient with project memory when the current account runs out of quota', async () => {
+    mockPool()
+    saveLink(undefined,'atlas',1,{profile:'a',identity:'login-a'})
+    saveLink(undefined,'atlas',2,{profile:'b',identity:'login-b'})
+    render(<App />)
+    const button=await screen.findByRole('button',{name:'Проверить переход на «Личный»'})
+    expect(button.closest('.account-suggestion')?.textContent).toContain('Личный · Web 2')
+    fireEvent.click(screen.getByText('С памятью'))
+    fireEvent.click(button)
+    expect((await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value).toContain('Quota handoff')
+    fireEvent.click(screen.getByText('Проверить в чате Pult · Личный'))
+    await screen.findByRole('dialog',{name:'Перейти в Личный'})
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile',expect.anything())
+    fireEvent.click(screen.getByText('Перейти с контекстом'))
+    await screen.findByLabelText('Убрать контекст')
+    expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
+    expect(invoke).toHaveBeenCalledWith('approve_context',{review:expect.objectContaining({
+      identity:'login-b',profile:'b',memory:{project:'atlas',model:'m',records:[{id:'quota',version:'1'}]}
+    })})
+    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith('web_chat',expect.anything())
   })
 
   it('offers a compatible account at zero quota and switches only after confirmation', async () => {

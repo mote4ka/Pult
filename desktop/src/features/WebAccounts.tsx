@@ -5,7 +5,7 @@ import { quotaText, tr } from '../i18n'
 import type { Profile } from '../ipc/workspace'
 import type { Accounts, Status } from './Usage'
 import type { Links, WebLink } from './webLinks'
-import { switchKey, withMemory, verifiedProfile, type ChatDestination } from './webTransfer'
+import { type useMemorySwitch, verifiedProfile, type ChatDestination } from './webTransfer'
 
 // Only the linked CLI profile reports quota. Never infer the site's login.
 function indicator(link: WebLink | undefined, profiles: Profile[], accounts: Accounts, verified?: Profile) {
@@ -29,26 +29,16 @@ function indicator(link: WebLink | undefined, profiles: Profile[], accounts: Acc
 type Props = {
   project:string, projectName?:string, scope?:string, chatDestination?:ChatDestination,
   slots:number[], links:Links, profiles:Profile[], accounts:Accounts,
-  active?:number, recipient?:string, disabled:boolean,
+  active?:number, recipient?:string, disabled:boolean, switcher?:ReturnType<typeof useMemorySwitch>,
   visit:(slot:number)=>void, visitReviewed?:(slot:number)=>void, choose?:(profile:Profile)=>void, hide?:(slot:number)=>void
 }
 
-export function WebAccounts({project,projectName,scope,chatDestination,slots,links,profiles,accounts,active,recipient,disabled,visit,visitReviewed,choose,hide}:Props) {
-  const [memory,show]=useState<number | 'browse'>()
-  const preference = switchKey(scope, project)
-  const [assist,enable] = useState(() => withMemory(preference))
-  const [storageError,report] = useState(false)
-  function toggle() {
-    enable(!assist)
-    try {
-      if (assist) localStorage.removeItem(preference)
-      else localStorage.setItem(preference, 'on')
-      report(false)
-    } catch { report(true) }
-  }
+export function WebAccounts({project,projectName,scope,chatDestination,slots,links,profiles,accounts,active,recipient,disabled,visit,visitReviewed,choose,hide,switcher}:Props) {
+  const [browsing,show]=useState(false)
+  const destination=switcher?.destination
   function select(slot: number, chat?: Profile) {
     if (!chat || !choose) { visit(slot); return }
-    if (assist && recipient !== chat.id && chatDestination) show(slot)
+    if (switcher?.assist && recipient !== chat.id && chatDestination) switcher.prepare(slot)
     else choose(chat)
   }
   const strip = useRef<HTMLDivElement>(null)
@@ -86,16 +76,15 @@ export function WebAccounts({project,projectName,scope,chatDestination,slots,lin
     </div>
     {next && <button className="web-add" disabled={disabled} onClick={()=>visit(next)}
       title={tr('Add Web {0} to this project',next)} aria-label={tr('Add Web {0} to this project',next)}><Plus/>Web</button>}
-    {choose && slots.length > 1 && <button className="web-assist" disabled={disabled}
-      aria-pressed={assist} title={tr('Review project memory before switching Web accounts')}
-      onClick={toggle}>{tr('With memory')}</button>}
-    <button className="web-memory-open" disabled={disabled} onClick={()=>show('browse')}
+    {switcher && slots.length > 1 && <button className="web-assist" disabled={disabled}
+      aria-pressed={switcher.assist} title={tr('Review project memory before switching Web accounts')}
+      onClick={switcher.toggle}>{tr('With memory')}</button>}
+    <button className="web-memory-open" disabled={disabled} onClick={()=>show(true)}
       title={tr('Shared memory')} aria-label={tr('Shared memory')}><BookOpen/><span>{tr('Memory')}</span></button>
   </div>
-  {storageError && <small role="alert">{tr('Could not save this selection on the device.')}</small>}
-  {memory && <WebMemory key={JSON.stringify([scope,project,active])} project={project} name={projectName}
+  {switcher?.preferenceError && <small role="alert">{tr('Could not save this selection on the device.')}</small>}
+  {(browsing || destination) && <WebMemory key={JSON.stringify([scope,project,active])} project={project} name={projectName}
     scope={scope} chatDestination={chatDestination}
-    slots={slots} active={active} disabled={disabled} close={()=>show(undefined)} visit={visitReviewed ?? visit}
-    switchTo={memory === 'browse' ? undefined : memory}
-    choose={memory === 'browse' ? undefined : choose}/>}</>
+    slots={slots} active={active} disabled={disabled} close={()=>{show(false); switcher?.prepare(undefined)}} visit={visitReviewed ?? visit}
+    switchTo={destination} choose={destination ? choose : undefined}/>}</>
 }

@@ -4,7 +4,7 @@ import { useLinks, webBadge, webTabs } from './webLinks'
 import { remembered } from './CodexWeb'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
-import { stillLinked, type WebTransfer, type ChatDestination } from './webTransfer'
+import { stillLinked, useMemorySwitch, verifiedProfile, type WebTransfer, type ChatDestination } from './webTransfer'
 import type { Turn } from '../ipc/workspace'
 import { LinkAttachment } from './LinkAttachment'
 import { orchestratedSend, resetTeam, sameWorker, teamBusy, teamPending, useOrchestrator, useTeams, stopTeam } from '../state/team'
@@ -209,6 +209,13 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const allowedProfiles=choices.filter(p=>!project.blocked.includes(p.id))
   const chatDestination:ChatDestination | undefined=active || loading || locked || preparing || attachment ? undefined : {
     profiles:allowedProfiles,accounts,open:memory=>review(allowedProfiles.find(p=>p.id===memory.profile),undefined,memory)
+  }
+  const switcher = useMemorySwitch(data?.draftScope, project.id)
+  function reviewSwitch(next: Profile, recover?: number) {
+    const slot = switcher.assist && chatDestination && slots.find(n =>
+      verifiedProfile(links[n], allowedProfiles, accounts)?.id === next.id)
+    if (slot && next.id !== current.id) switcher.prepare(slot)
+    else review(next, recover)
   }
   const reviewedMemory=webTransfer ?? (attachment && target?.id===profile?.id && recover===undefined ? bundle.memory : undefined)
   const teamIdle = !active && !busy && !loading && !queue && !waiting && !overnight && linked
@@ -449,7 +456,8 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           } else if (channel && id === profile?.id && !changed) switchChannel('')
           else {
             if (channel === 'auto') switchChannel('')
-            review(choices.find(p => p.id === id))
+            const next = choices.find(p => p.id === id)
+            if (next) reviewSwitch(next)
           }
         }}>
         <option value="auto">Авто · Codex</option>
@@ -466,7 +474,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
             ? <button className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Connect profile")}</button>
             : <Usage compact status={account} />}
           {auto && (eligible ? <small>{profile.name}</small> : recommended
-            ? <button className="plain" disabled={busy || loading} onClick={()=>review(recommended.profile)}>Перейти · {recommended.profile.name}</button>
+            ? <button className="plain" disabled={busy || loading} onClick={()=>reviewSwitch(recommended.profile)}>Перейти · {recommended.profile.name}</button>
             : <small>Нет доступного профиля Codex. Проверьте аккаунты или откройте Web.</small>)}
           {changed ? <small className="warning">{tr("Sign-in changed. Select the recipient again.")}</small>
             : account?.ready && <small>{seen && !fresh ? tr("Resuming session") : tr("New session")}</small>}
@@ -477,13 +485,13 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
       {!local && (job?.background || service || (!active && !orchestrating && background)) && <small className="agent-mode">{service?.cancelled ? tr('Stopping…') : detached ? tr('Running separately') : tr('Background mode')}</small>}
       {!local && project.files && data?.permissions && <AccessBadge policy={data.permissions} project={project.id} open={openPermissions} />}
       {!local && back && <button className="plain return" disabled={active || busy || loading}
-        onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
+        onClick={() => reviewSwitch(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
     {reply && <WebMemory project={project.id} name={project.name} slots={slots} disabled={busy}
       scope={data?.draftScope} chatDestination={chatDestination}
       initial={{decision:reply.answer,author:reply.model?.slice(0,120) || 'Pult',source:tr('Chat reply #{0}',reply.id)}}
       visit={connectWeb} close={()=>rememberReply(undefined)}/>}
-    <WebAccounts project={project.id} projectName={project.name} slots={slots} links={links} profiles={allowedProfiles} accounts={accounts}
+    <WebAccounts switcher={switcher} project={project.id} projectName={project.name} slots={slots} links={links} profiles={allowedProfiles} accounts={accounts}
       scope={data?.draftScope} chatDestination={chatDestination}
       recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
       disabled={active || busy || loading || locked || !!preparing || !!target}
@@ -506,7 +514,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
       : tr('This chat is queued in a separate process.')}</div>}
     {!local && !(auto && recommended && !eligible) && !active && !target && (!profile || account) && (unavailable || remaining <= 20 || runningLow) &&
       <AccountSuggestion {...{ project, profiles, accounts, chat, current, forecasts, rows }}
-        review={p => review(p, attachment ? undefined : interrupted?.id)}
+        review={p => reviewSwitch(p, attachment ? undefined : interrupted?.id)}
         disabled={busy || loading || !!preparing} images={hasImages} compare={!unavailable}
         above={unavailable || runningLow ? 0 : remaining} />}
     {chat.turns > 0 || pending ? <div className="conversation-body"><section className="archive" ref={log} aria-label={tr("Chat history")} onScroll={e => {

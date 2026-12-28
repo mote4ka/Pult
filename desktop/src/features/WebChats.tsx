@@ -1,7 +1,7 @@
 import { WebChat, type Connection } from './WebChat'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
-import { switchKey, withMemory, type ChatDestination } from './webTransfer'
+import { useMemorySwitch, type ChatDestination } from './webTransfer'
 import { useLinks, saveWebTabs, webTabs, slotForProfile } from './webLinks'
 import { tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
@@ -39,10 +39,7 @@ type Props = { connection?:Connection, chatDestination?:ChatDestination, forceCo
 
 export function WebChats({project,projectName,initialSlot,requestedSlot,suspended,close,connection,chatDestination,forceCodex,clearRequest}: Props) {
   const scope=connection?.scope
-  const preference=switchKey(scope,project)
-  const [assist,enable]=useState(()=>withMemory(preference))
-  const [preferenceError,report]=useState(false)
-  const [destination,prepare]=useState<number>()
+  const {assist, toggle, preferenceError, destination, prepare} = useMemorySwitch(scope, project)
   const links=useLinks(scope,project)
   const [tabs,setTabs]=useState(()=>webTabs(scope,project,links,remembered(project,initialSlot).slot))
   const savedTabs=useRef(tabs)
@@ -176,14 +173,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
       </select>
       {service==='codex' && <button className="web-assist" disabled={locked}
         title={tr('Review project memory before switching Web accounts')} aria-pressed={assist}
-        onClick={()=>{
-          enable(!assist)
-          try {
-            if (assist) localStorage.removeItem(preference)
-            else localStorage.setItem(preference,'on')
-            report(false)
-          } catch { report(true) }
-        }}><BookOpen/>{tr('With memory')}</button>}
+        onClick={toggle}><BookOpen/>{tr('With memory')}</button>}
       <small className="truncate">История на сайте</small>
       <button className="icon" disabled={locked} aria-label={tr('Codex Web home')} onClick={()=>navigate('home')}><House/></button>
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>

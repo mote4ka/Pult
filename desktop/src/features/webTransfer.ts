@@ -1,3 +1,4 @@
+import { useState, useSyncExternalStore } from 'react'
 import type { Profile } from '../ipc/workspace'
 import type { Selection } from '../local/Memory'
 import type { Accounts, Status } from './Usage'
@@ -33,6 +34,34 @@ export function switchKey(scope:string | undefined, project:string) {
 export function withMemory(key:string) {
   try { return localStorage.getItem(key)==='on' }
   catch { return false }
+}
+
+const preferenceChanged = 'pult-memory-switch'
+function subscribe(refresh: () => void) {
+  window.addEventListener('storage', refresh)
+  window.addEventListener(preferenceChanged, refresh)
+  return () => {
+    window.removeEventListener('storage', refresh)
+    window.removeEventListener(preferenceChanged, refresh)
+  }
+}
+
+// Split panes share a project preference, never the open preview or its text.
+export function useMemorySwitch(scope: string | undefined, project: string) {
+  const key = switchKey(scope, project)
+  const saved = useSyncExternalStore(subscribe, () => withMemory(key))
+  const [temporary, setTemporary] = useState<boolean>()
+  const [destination, prepare] = useState<number>()
+  const assist = temporary ?? saved
+  function toggle() {
+    try {
+      if (assist) localStorage.removeItem(key)
+      else localStorage.setItem(key, 'on')
+      setTemporary(undefined)
+      window.dispatchEvent(new Event(preferenceChanged))
+    } catch { setTemporary(!assist) }
+  }
+  return { assist, toggle, preferenceError:temporary !== undefined, destination, prepare }
 }
 
 // Missing pins mean "latest". Invalid or unavailable pins require a new
