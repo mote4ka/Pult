@@ -131,6 +131,7 @@ pub(crate) async fn start_agent(
     let mut request = request;
     let _activity = state.activity(false)?;
     request.authorize_context(&approvals)?;
+    request.check_delivery(true)?;
     request.prompt()?;
     state.cursor(&request)?;
     let op = request.operation.clone();

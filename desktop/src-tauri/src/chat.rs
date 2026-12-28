@@ -265,6 +265,16 @@ impl Request {
         Ok(())
     }
 
+    // A Web memory grant covers only the reviewed foreground recipient.
+    fn check_delivery(&self, delegated: bool) -> Result<()> {
+        if self.review.as_ref().is_some_and(|r| r.memory.is_some())
+            && (delegated || self.personal || self.subagents || self.helper.is_some())
+        {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+
     fn prompt(&self) -> Result<String> {
         if self.max_subagents.is_some_and(|n| !(1..=8).contains(&n)) {
             return Err(STALE);
@@ -880,16 +890,7 @@ async fn run_project(
     background: Option<(Config, Option<(night::Mode, bool)>)>,
     mut team: Option<&mut team::Runner>,
 ) -> Result<()> {
-    // A Web memory grant covers only the reviewed foreground recipient.
-    if request.review.as_ref().is_some_and(|r| r.memory.is_some())
-        && (request.personal
-            || request.helper.is_some()
-            || request.subagents
-            || team.is_some()
-            || background.is_some())
-    {
-        return Err(STALE);
-    }
+    request.check_delivery(team.is_some() || background.is_some())?;
     let (checked, overnight) = background.unzip();
     let overnight = overnight.flatten();
     let started = std::time::Instant::now();
@@ -1121,6 +1122,57 @@ mod tests {
         });
         eprintln!("project turn future: {bytes} bytes");
         assert!(bytes < 32 * 1024, "project turn future uses {bytes} bytes");
+    }
+
+    #[test]
+    fn reviewed_web_memory_cannot_enter_a_worker_or_include_personal_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("source"),
+        };
+        db.open().unwrap().execute(
+            "INSERT INTO project_memory(project,id,version,decision,source,author,created,updated)
+             VALUES('first','note','v1','summary','CSV','Web 1',1,1)",
+            [],
+        ).unwrap();
+        let mut r = request();
+        let tokens = Approvals::default();
+        r.context = "Review\n\n[CSV · Web 1]\nsummary".into();
+        let review = Review {
+            project: r.project.clone(),
+            chat: r.chat.clone(),
+            profile: r.profile.clone(),
+            identity: r.identity.clone(),
+            version: r.version.clone(),
+            fresh: r.fresh,
+            context: r.context.clone(),
+            memory: Some(
+                serde_json::from_value(serde_json::json!({
+                    "project":"first","model":"test","records":[{"id":"note","version":"v1"}]
+                }))
+                .unwrap(),
+            ),
+            shared: vec![],
+            revision: 0,
+            stamp: None,
+        };
+        r.approval = Some(tokens.issue(&db, review).unwrap());
+        r.authorize_context(&tokens).unwrap();
+        r.check_delivery(false).unwrap();
+        assert!(r.check_delivery(true).is_err());
+        r.personal = true;
+        assert!(r.check_delivery(false).is_err());
+        r.personal = false;
+        r.subagents = true;
+        assert!(r.check_delivery(false).is_err());
+        r.subagents = false;
+        db.open()
+            .unwrap()
+            .execute("UPDATE project_memory SET version='v2'", [])
+            .unwrap();
+        assert!(db.begin(&r).is_err());
+        assert!(db.history("first").unwrap().is_empty());
     }
 
     #[test]
