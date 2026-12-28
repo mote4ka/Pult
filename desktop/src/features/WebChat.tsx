@@ -4,7 +4,8 @@ import type { Profile } from '../ipc/workspace'
 import { statusText, tr } from '../i18n'
 import type { useCliInstall, useLogin } from './Setup'
 import { recipient, type Accounts } from './Usage'
-import { readLinks, saveLink, type WebLink } from './webLinks'
+import { useLinks, saveLink, type WebLink } from './webLinks'
+import { chatReady } from './webTransfer'
 
 export interface Connection {
   project: string
@@ -26,9 +27,10 @@ export interface Connection {
 
 export function WebChat({ project, scope, slot, requested, profiles, accounts, preferred, login, installer,
   busy, error, refresh, open, manage, add, autoOpen }: Connection & { slot: number }) {
-  const [link, setLink] = useState(() => readLinks(scope, project)[slot])
+  const links = useLinks(scope, project)
+  const link = links[slot]
   const [selection, select] = useState(() => {
-    const taken=Object.values(readLinks(scope,project)).map(item=>item?.profile)
+    const taken=Object.values(links).map(item=>item?.profile)
     const unused=profiles.filter(p=>!taken.includes(p.id))
     return requested || link?.profile || (unused.some(p=>p.id===preferred) ? preferred : unused[0]?.id)
   })
@@ -46,7 +48,6 @@ export function WebChat({ project, scope, slot, requested, profiles, accounts, p
   function remember(next?: WebLink) {
     const saved = saveLink(scope, project, slot, next)
     warn(!saved)
-    if (saved) setLink(next)
     return saved
   }
 
@@ -55,7 +56,7 @@ export function WebChat({ project, scope, slot, requested, profiles, accounts, p
   useEffect(() => {
     if (!confirmed || login.pending || !account) return
     confirm(undefined)
-    if (profile?.id !== confirmed || !account.ready || !account.identity || account.stale || changed) return
+    if (profile?.id !== confirmed || !chatReady(account) || changed) return
     if (link && link.profile !== confirmed) return
     if (remember({ profile: confirmed, identity: account.identity }) && autoOpen && !busy) void open(profile)
   }, [confirmed, login.pending, account, profile, autoOpen, busy, open, changed, link])
@@ -87,7 +88,7 @@ export function WebChat({ project, scope, slot, requested, profiles, accounts, p
         <button disabled={locked} onClick={() => void installer.install(project, profile.id)}>
           <Download />{installer.progress ? tr('Downloading Codex CLI…') : tr('Install Codex CLI now')}
         </button>
-      </> : account.ready && account.identity && !account.stale ? <>
+      </> : chatReady(account) ? <>
         <small className="truncate" title={recipient(account)}>{recipient(account)}</small>
         <button className="primary" disabled={locked} onClick={() => {
           if (linked || (storageError && !link)) { void open(profile); return }

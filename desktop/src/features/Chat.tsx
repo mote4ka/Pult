@@ -1,6 +1,6 @@
 import { dispatch, channelKey } from '../state/dispatch'
 import { Unified } from './Unified'
-import { readLinks, webBadge, webTabs } from './webLinks'
+import { useLinks, webBadge, webTabs } from './webLinks'
 import { remembered } from './CodexWeb'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
@@ -82,7 +82,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
     try { localStorage.setItem(channelPreference,next) } catch { /* Session only. */ }
   }
   const choices = profiles.filter(p => available(project, p))
-  const links = useMemo(() => readLinks(data?.draftScope, project.id), [data?.draftScope, project.id])
+  const links = useLinks(data?.draftScope, project.id)
   const slots = useMemo(()=>webTabs(data?.draftScope,project.id,links,remembered(project.id,project.webSlot??1).slot),
     [data?.draftScope,project.id,project.webSlot,links])
   const { profile, current, back, changed } = routing.resolve(project, profiles, chat)

@@ -2,7 +2,7 @@ import { WebChat, type Connection } from './WebChat'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
 import { switchKey, withMemory, type ChatDestination } from './webTransfer'
-import { readLinks, saveWebTabs, webTabs } from './webLinks'
+import { useLinks, saveWebTabs, webTabs, slotForProfile } from './webLinks'
 import { tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, BookOpen, ExternalLink, House, RefreshCw } from 'lucide-react'
@@ -43,7 +43,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
   const [assist,enable]=useState(()=>withMemory(preference))
   const [preferenceError,report]=useState(false)
   const [destination,prepare]=useState<number>()
-  const links=readLinks(scope,project)
+  const links=useLinks(scope,project)
   const [tabs,setTabs]=useState(()=>webTabs(scope,project,links,remembered(project,initialSlot).slot))
   const savedTabs=useRef(tabs)
   const [tabError,tabWarn]=useState(false)
@@ -57,7 +57,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
     if (connection?.login.device?.project===project) return {...saved,service:'codex' as const}
     if (requestedSlot) return {service:'codex' as const,slot:requestedSlot}
     if (connection?.requested) {
-      const match=tabs.find(n=>links[n]?.profile===connection.requested)
+      const match=slotForProfile(links,connection.requested,connection.accounts[connection.requested]?.identity)
       if (match) return {service:'codex' as const,slot:match}
     }
     return forceCodex ? {...saved, service:'codex' as const} : saved

@@ -1,4 +1,9 @@
 export const chatMessages = {
+  "See linked account limits and switch Web profiles with pinned notes directly in chat.": ["Проверяйте лимиты связанных аккаунтов и переключайте Web-профили с закреплёнными записями прямо в чате.", "直接在聊天中查看关联账号额度，携带固定记录切换网页账号。"],
+  "Use {0} in chat": ["Выбрать {0} в чате", "在聊天中使用 {0}"],
+  "Open Web {0} for {1}": ["Открыть Web {0} для {1}", "为 {1} 打开 Web {0}"],
+  "Relink profile": ["Перепривязать", "重新关联"],
+  "Switch to {0} without memory": ["Перейти к {0} без памяти", "切换至 {0}，不附加记忆"],
   "Review project memory before switching Web accounts": ["Предпросмотр памяти проекта при смене Web-аккаунта", "切换网页账号前预览项目记忆"],
   "With memory": ["С памятью", "携带记忆"],
   "This preference will only apply until you leave Web.": ["Настройка действует до выхода из Web.", "此设置仅在退出网页视图前有效。"],

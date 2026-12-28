@@ -1,6 +1,6 @@
 import type { Profile } from '../ipc/workspace'
 import type { Selection } from '../local/Memory'
-import type { Accounts } from './Usage'
+import type { Accounts, Status } from './Usage'
 import { readLinks, type WebLink } from './webLinks'
 
 export type WebTransfer = WebLink & {
@@ -10,11 +10,15 @@ export type ChatDestination = {
   profiles:Profile[], accounts:Accounts, open:(transfer:WebTransfer)=>void
 }
 
+export function chatReady(status?: Status): status is Status & {ready:true} {
+  return !!status?.ready && !!status.identity && !status.stale && !status.inspectionFailed &&
+    !status.login && !status.missingCli && !status.windows?.some(w => w.left <= 0 || w.left > 100 || !Number.isFinite(w.left))
+}
+
 export function verifiedProfile(link:WebLink | undefined, profiles:Profile[], accounts:Accounts) {
   const profile=link && profiles.find(p=>p.id===link.profile && p.enabled)
   const status=profile && accounts[profile.id]
-  return profile && status?.ready && !status.stale && !status.inspectionFailed && !status.login &&
-    !status.missingCli && status.identity && status.identity===link.identity ? profile : undefined
+  return profile && chatReady(status) && status.identity === link.identity ? profile : undefined
 }
 
 export function stillLinked(scope:string | undefined, transfer:WebTransfer) {

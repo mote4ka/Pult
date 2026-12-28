@@ -11,7 +11,8 @@ import { useTabStyle } from './features/TabSettings'
 import { useChatTabs } from './state/chatTabs'
 import { WebChats } from './features/WebChats'
 import type { WebTransfer } from './features/webTransfer'
-import { readLinks, webBadge } from './features/webLinks'
+import { useLinks, slotForProfile, webBadge } from './features/webLinks'
+import { chatReady } from './features/webTransfer'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -57,7 +58,8 @@ const dateLabel = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateStrin
 })
 const eventLabel = (p: Profile) => p.eventKind === 'end' ? tr("Expires") : tr("Renews")
 
-function Account({ p, project, open, now, status, remember, connect, signingIn }: {
+function Account({ p, project, open, now, status, remember, connect, signingIn, visitWeb, openInChat }: {
+  visitWeb: (slot:number) => void, openInChat: () => void
   signingIn: boolean
   connect: () => void
   p: Profile, project: Project, open: (model: Dialog) => void, now: Date, status: Status | undefined, remember: () => void,
@@ -65,6 +67,8 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   const { data, save, busy } = useWorkspace()
   const menu = useMenu()
   const proxy = useWorkspace(s => s.data?.proxies?.[p.id])
+  const links = useLinks(data?.draftScope, project.id)
+  const slot = slotForProfile(links, p.id, status?.identity)
   const pin = project.pinned === p.id
   const allowed = canUse(project, p.id)
   const pinLabel = pin ? tr("Unpin") : tr("Pin")
@@ -81,7 +85,15 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
       <Avatar />
       <div className="min-w-0 flex-1"><strong className="block">{p.name}</strong>
         <small className="block">Codex CLI{p.id.startsWith('legacy:') && tr(" · Stage 0")}
-          {allowed && p.enabled && webBadge(readLinks(data?.draftScope, project.id), p.id, status?.identity)}</small>
+          {allowed && p.enabled && webBadge(links, p.id, status?.identity)}</small>
+        {allowed && p.enabled && <div className="account-shortcuts">
+          {chatReady(status) && <button className="plain" disabled={busy || signingIn}
+            aria-label={tr('Use {0} in chat', p.name)} onClick={openInChat}>{tr('Open chat')}</button>}
+          {slot && <button className="plain" disabled={busy || signingIn}
+            aria-label={tr('Open Web {0} for {1}', slot, p.name)} onClick={() => visitWeb(slot)}>
+            {links[slot] ? 'Web ' + slot : '＋ Web'}
+          </button>}
+        </div>}
         <button className="plain proxy-link" aria-label={tr("Proxy for {0}", p.name)}
           title={tr("Profile proxy")} data-enabled={!!proxy?.enabled} disabled={busy || signingIn}
           onClick={() => open({kind:'proxy',profile:p})}><Globe />
@@ -360,7 +372,7 @@ function Workspace() {
   const planHost = {project,profiles,accounts,chat:chat?.id,revision:data.revision,scope:data.draftScope,refresh:refreshUsage}
   const setup = profiles.find(p => p.id === setupId)
   const openProfileChat = async (setup: Profile) => {
-    if (busy || !available(project, setup) || !accounts[setup.id]?.ready) return
+    if (busy || !available(project, setup) || !chatReady(accounts[setup.id])) return
     const route = routing.resolve(project, profiles, chat)
     const switching = route.current.id !== setup.id || route.changed
     if (switching && chat && !emptyChat(chat, book) && !hasJob(chat.id)) {
@@ -542,7 +554,8 @@ function Workspace() {
           disabled={busy || answering} review={p => { setPool(false); chooseRecipient(p) }} />}
         <section aria-label={tr("Profiles")}>
           <div className="grid-row columns" aria-hidden="true"><span>{tr("Profile")}</span><span className="limits">{tr("Sign-in and limits")}</span><span>{tr("Subscription reminder")}</span><span>{tr("In project")}</span><span className="text-center">{tr("In pool")}</span></div>
-          {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending} connect={() => guide(p.id)} remember={() => void routing.choose(project, chat, p, true)} />)}
+          {profiles.map(p => <Account p={p} project={project} open={open} key={p.id} now={now} status={accounts[p.id]} signingIn={p.id === login.pending}
+            visitWeb={slot => openTool('web', p.id, slot)} openInChat={() => void openProfileChat(p)} connect={() => guide(p.id)} remember={() => void routing.choose(project, chat, p, true)} />)}
         </section>
         <p className="hint">{tr("The subscription date is only for reminders. You can sign in without it. Pult checks the recipient and limits before sending.")}</p>
         <UsageReport data={data} now={now} />

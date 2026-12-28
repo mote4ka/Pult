@@ -26,6 +26,14 @@ main > .web-workspace {
 .web-tab button + button { border-left:1px solid var(--edge); border-radius:0 8px 8px 0; }
 .web-tab button:hover:enabled, .web-accounts .web-add:hover:enabled { color:var(--ink); background:var(--chosen); }
 .web-tab span { max-width:108px; font-weight:400; }
+.web-tab .web-status { font-size:11px; color:var(--mint); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.web-tab .web-status[data-warn=true] { color:var(--muted); }
+.web-accounts .web-assist { flex:none; white-space:nowrap; background:transparent; }
+.web-accounts .web-assist[aria-pressed=true] { border-color:var(--mint); color:var(--mint); }
+@container (max-width: 400px) {
+  .web-accounts .web-assist { padding-inline:4px; }
+  .web-tab span { max-width:66px; }
+}
 .web-tools {
   display: flex;
   align-items: center;

@@ -3,7 +3,8 @@ import { ArrowRightLeft, RefreshCw, X } from 'lucide-react'
 import { quotaText, tr } from '../i18n'
 import type { Forecasts } from './forecast'
 import type { Conversation, Profile, Project, Turn } from '../ipc/workspace'
-import { canUse } from '../state/workspace'
+import { canUse, useWorkspace } from '../state/workspace'
+import { useLinks, webBadge } from './webLinks'
 import type { Target } from '../state/routing'
 import type { Accounts, Model } from './Usage'
 import { effortName, generation } from './ModelPicker'
@@ -25,6 +26,8 @@ export function AccountSuggestion({ project, profiles, accounts, chat, current, 
   chat: Conversation, current: Target, review: (p: Profile) => void, disabled: boolean, images?: boolean, above?: number,
 }) {
   const suggestions = useContext(Suggestions)!
+  const scope = useWorkspace(s => s.data?.draftScope)
+  const links = useLinks(scope, project.id)
   const best = nextAccount(project, chat, profiles, accounts, current, Math.floor(Date.now() / 1000), images, forecasts, rows, above)
   const active = accounts[current.id]
   if (!best || (compare && active && best.score <= projected(active, forecasts[current.id]))) return null
@@ -35,7 +38,7 @@ export function AccountSuggestion({ project, profiles, accounts, chat, current, 
   return <div className="account-suggestion">
     <ArrowRightLeft aria-hidden="true" />
     <div>
-      <strong>{tr('Suggested account')} · {profile.name}</strong>
+      <strong>{tr('Suggested account')} · {profile.name}{webBadge(links, profile.id, accounts[profile.id]?.identity)}</strong>
       <small>{model.label}{effort && ' · ' + effortName(effort)} · {tr('{0}% left · {1}', remaining, quotaText(label))}</small>
       {best.resume && <small>{tr('This account has context from this chat.')}</small>}
       {best.score < left && <small>{tr('Estimated minimum before reset or in one hour · {0}%', Math.floor(best.score))}</small>}

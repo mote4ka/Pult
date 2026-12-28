@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { remembered } from './CodexWeb'
 import { WebChats } from './WebChats'
-import { readLinks, saveLink, webTabs } from './webLinks'
+import { readLinks, saveLink, webTabs, slotForProfile } from './webLinks'
 
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
 let resize: ()=>void
@@ -113,4 +113,12 @@ it('serializes a slow native launch and a switch back to Pult',async()=>{
   finish()
   await waitFor(()=>expect(invoke).toHaveBeenLastCalledWith('pause_web_chat'))
   expect(remembered('slow')).toEqual({service:'codex',slot:1})
+})
+
+it('prefers a matching login over a stale duplicate and never preselects an occupied slot for a new profile', () => {
+  const links = {1:{profile:'a',identity:'old'},3:{profile:'a',identity:'new'}}
+  expect(slotForProfile(links,'a','new')).toBe(3)
+  expect(slotForProfile(links,'b')).toBe(2)
+  const full = Object.fromEntries(Array.from({length:9},(_,i)=>[i+1,links[1]]))
+  expect(slotForProfile(full,'b')).toBeUndefined()
 })

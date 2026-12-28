@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, BookOpen, Copy, MessageSquare, Pin, PinOff, X } from 'lucide-react'
 import { tr } from '../i18n'
 import { formatEntries, reference, MemoryPanel, MemoryProvider, useProjectMemory, type Entry, type MemoryDraft } from '../local/Memory'
-import { readLinks } from './webLinks'
+import { useLinks } from './webLinks'
+import type { Profile } from '../ipc/workspace'
 import { readPins, stillLinked, switchKey, verifiedProfile, type ChatDestination } from './webTransfer'
 import { possibleSecret } from '../local/transfer'
 import { estimateSharedTokens } from '../state/contextBudget'
 import './webMemory.css'
 
 type Props = {
-  initial?:MemoryDraft,
+  initial?:MemoryDraft, choose?:(profile:Profile)=>void,
   scope?:string, switchTo?:number, chatDestination?:ChatDestination,
   project:string, name?:string, slots:number[], active?:number, disabled:boolean,
   close:()=>void, visit:(slot:number)=>void
@@ -27,7 +28,7 @@ function current(chosen:Entry[], entries:Entry[]) {
     row.decision===e.decision && row.source===e.source && row.author===e.author))
 }
 
-function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,scope,chatDestination}:Props) {
+function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,scope,chatDestination,choose}:Props) {
   const [draft,seed]=useState(initial)
   const {entries,loading,error,load}=useProjectMemory()
   const dialog=useRef<HTMLDialogElement>(null)
@@ -43,7 +44,8 @@ function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,
   const [discard,ask]=useState(false)
   const stale=!current(chosen,entries)
   const busy=loading || copying || disabled || !slots.includes(target)
-  const profile=chatDestination && verifiedProfile(readLinks(scope,project)[target],chatDestination.profiles,chatDestination.accounts)
+  const links=useLinks(scope,project)
+  const profile=chatDestination && verifiedProfile(links[target],chatDestination.profiles,chatDestination.accounts)
   const account=profile && chatDestination?.accounts[profile.id]
   const pinned=!!pins?.length && pins.length===chosen.length && pins.every((p,i)=>
     p.id===chosen[i]?.id && p.version===chosen[i]?.version)
@@ -197,6 +199,11 @@ function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,
       </div>
     </MemoryPanel>}
     {switchTo && !discard && <footer>
+      {choose && profile && <button className="plain" disabled={busy} onClick={()=>{
+        if (dialog.current?.querySelector('.memory-edit')) { ask(true); return }
+        close()
+        choose(profile)
+      }}>{tr('Switch to {0} without memory', profile.name)}</button>}
       <button className="plain" disabled={busy} onClick={()=>{
         if (dialog.current?.querySelector('.memory-edit')) { ask(true); return }
         close()

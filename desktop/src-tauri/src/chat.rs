@@ -1735,6 +1735,7 @@ mod tests {
             )
             .unwrap();
         let review = |chat: &str| Review {
+            memory: None,
             project: "first".into(),
             chat: chat.into(),
             profile: "codex".into(),

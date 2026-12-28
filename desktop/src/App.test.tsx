@@ -2420,6 +2420,90 @@ describe('Account setup', () => {
     } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
   })
 
+  it.each([
+    [{identity:'new-login'},'Перепривязать'],
+    [{ready:false,windows:[{label:'Неделя',left:0,reset:null}]},'0%'],
+    [{stale:true},'Проверить снова'],
+    [{login:'login',ready:false,identity:''},'Требуется вход'],
+  ])('keeps an unavailable Web login out of direct switching · %s', async (change, label) => {
+    const state = seed()
+    saveLink(undefined,'atlas',2,{profile:'b',identity:'b'})
+    mock(state,(cmd,args)=>{
+      if (cmd==='inspect_profile') return {...signedIn, identity:args.profile, ...(args.profile==='b' ? change : {})}
+      if (cmd==='history') return []
+    })
+    render(<App/>)
+    const slot=await screen.findByLabelText('Открыть Web 2 в этом окне')
+    await waitFor(()=>expect(slot.textContent).toContain(label))
+    expect(screen.queryByLabelText('Выбрать Web 2 в чате · Личный')).toBeNull()
+    expect(readLinks(undefined,'atlas')[2]?.identity).toBe('b')
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile',expect.anything())
+  })
+
+  it('reviews the pinned Web memory from the normal chat without opening a website or moving the source draft', async () => {
+    const state = seed()
+    const account = (id:string) => ({...signedIn, identity:id,
+      windows:[{label:'5 ч',left:83,reset:null},{label:'Неделя',left:id==='a' ? 76 : 0.4,reset:null}]})
+    const entry = {id:'note',version:'v1',decision:'Pinned decision',source:'Export',author:'Web 1',updated:1,created:1,visibility:'project'}
+    mock(state,(cmd,args)=>{
+      if (cmd==='inspect_profile') return account(args.profile)
+      if (cmd==='history') return []
+      if (cmd==='project_memory') return [{...entry,id:'latest',decision:'Private decision'},entry]
+      if (cmd==='choose_profile') return [state,account(args.choice.profile)]
+      if (cmd==='approve_context') return 'single-use'
+    })
+    saveLink(undefined,'atlas',1,{profile:'a',identity:'a'})
+    saveLink(undefined,'atlas',2,{profile:'b',identity:'b'})
+    localStorage.setItem('pult.web.switch:["","atlas"]:pins', JSON.stringify([{id:'note',version:'v1'}]))
+    render(<App/>)
+    const second=await screen.findByLabelText('Выбрать Web 2 в чате · Личный')
+    expect(second.textContent).toContain('<1%')
+    expect(second.title).toContain('Неделя')
+    fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Private draft'}})
+    fireEvent.click(screen.getByText('С памятью'))
+    fireEvent.click(second)
+    const preview=await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement
+    expect(preview.value).toContain('Pinned decision')
+    expect(preview.value).not.toContain('Private')
+    fireEvent.click(screen.getByLabelText('Закрыть предпросмотр'))
+    expect(screen.getByDisplayValue('Private draft')).toBeTruthy()
+    expect(invoke).not.toHaveBeenCalledWith('choose_profile',expect.anything())
+    fireEvent.click(second)
+    fireEvent.click(await screen.findByText('Проверить в чате Pult · Личный'))
+    expect((await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toBe(preview.value)
+    fireEvent.click(screen.getByText('Перейти с контекстом'))
+    await screen.findByLabelText('Убрать контекст')
+    expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b')
+    expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('')
+    expect(vi.mocked(invoke).mock.calls.map(([cmd])=>cmd)).not.toContain('web_chat')
+    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+  })
+
+  it('opens the linked Web slot from Accounts and returns to the verified profile in the project chat', async () => {
+    const state = seed()
+    const account = (id:string) => ({...signedIn, identity:id})
+    mock(state,(cmd,args)=>{
+      if(cmd==='inspect_profile') return account(args.profile)
+      if(cmd==='history') return []
+      if(cmd==='choose_profile') return [state,account(args.choice.profile)]
+    })
+    saveLink(undefined,'atlas',1,{profile:'a',identity:'a'})
+    saveLink(undefined,'atlas',4,{profile:'b',identity:'b'})
+    vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+    try {
+      render(<App/>)
+      fireEvent.click(await screen.findByRole('button',{name:/Аккаунты/}))
+      fireEvent.click(await screen.findByLabelText('Открыть Web 4 для Личный'))
+      expect((await screen.findByLabelText('Веб-профиль') as HTMLSelectElement).value).toBe('4')
+      expect((screen.getByLabelText('Профиль чата') as HTMLSelectElement).value).toBe('b')
+      fireEvent.click(screen.getByLabelText('Вернуться в чат Pult'))
+      fireEvent.click(screen.getByRole('button',{name:/Аккаунты/}))
+      fireEvent.click(await screen.findByLabelText('Выбрать Личный в чате'))
+      await waitFor(()=>expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b'))
+      expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('switches linked Web recipients in chat and opens the exact website without changing the draft', async () => {
     const state=seed()
     const account=(id:string)=>({...signedIn,identity:id,user:id+'@example.org'})
@@ -2495,7 +2579,7 @@ describe('Account setup', () => {
       expect(preview.readOnly).toBe(true)
       expect(preview.value).toBe(text)
       expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_') || cmd==='approve_context')).toBe(false)
-      if(mode==='unlink') saveLink('db','atlas',2)
+      if(mode==='unlink') act(()=>{ saveLink('db','atlas',2) })
       fireEvent.click(screen.getByText('Перейти с контекстом'))
       if(mode==='unlink'){
         expect(invoke).not.toHaveBeenCalledWith('choose_profile',expect.anything())

@@ -6,6 +6,7 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.39.0', 'See linked account limits and switch Web profiles with pinned notes directly in chat.'],
   ['0.38.0', 'Preview pinned notes when switching Web accounts and attach them to a linked Pult chat.'],
   ['0.37.2', 'Save chat replies to project memory and review optional local summaries from Ollama.'],
   ['0.37.1', 'Share the project note and all saved entries with every step in an agent plan.'],
