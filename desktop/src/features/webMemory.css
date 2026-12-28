@@ -1,6 +1,5 @@
 .web-accounts .web-memory-open { flex:none; margin-left:auto; background:transparent; color:var(--mint); }
 .web-accounts { container-type:inline-size; }
-@container (max-width: 430px) { .web-memory-open span { display:none; } }
 dialog.web-memory {
   width:min(660px,94vw); max-height:92vh; padding:0;
   background:var(--panel); overflow-wrap:anywhere; overscroll-behavior:contain;
