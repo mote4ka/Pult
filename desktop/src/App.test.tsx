@@ -2688,6 +2688,70 @@ describe('Account setup', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it('verifies two Web device logins separately and restores the selected profile and both drafts on restart', async () => {
+    const state = {...seed(),draftScope:'two-devices'}
+    const connected = new Set<string>()
+    let complete!: () => void
+    const account = (profile:string) => connected.has(profile)
+      ? {...signedIn,identity:'id-'+profile,user:profile}
+      : loggedOut
+    mock(state,(cmd,args)=>{
+      if (cmd==='inspect_profile') return account(args.profile)
+      if (cmd==='history') return []
+      if (cmd==='choose_profile') return [state,account(args.choice.profile)]
+      if (cmd==='login_profile') {
+        args.link.onmessage('TEST-'+args.profile)
+        return new Promise<void>(resolve=>{
+          complete=()=>{ connected.add(args.profile); resolve() }
+        })
+      }
+    })
+    const bounds=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(250,150,740,550))
+    vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+    const recipient=()=> (screen.getByLabelText('Получатель') as HTMLSelectElement).value
+    const type=(value:string)=>fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value}})
+    async function login(slot:number,profile:string) {
+      const picker = await screen.findByLabelText('Профиль чата') as HTMLSelectElement
+      expect(picker.value).toBe(profile)
+      fireEvent.click(await screen.findByText('Подключить чат'))
+      await screen.findByText('TEST-'+profile)
+      await waitFor(()=>expect(invoke).toHaveBeenCalledWith('web_action',expect.objectContaining({slot,action:'device'})))
+      expect((screen.getByLabelText('Веб-профиль') as HTMLSelectElement).disabled).toBe(true)
+      await act(async()=>complete())
+      await waitFor(()=>expect(readLinks(state.draftScope,'atlas')[slot]).toEqual({profile,identity:'id-'+profile}))
+    }
+    try {
+      const first=render(<App/>)
+      const shortcut=await screen.findByLabelText('Codex Web')
+      expect(shortcut.isConnected).toBe(true)
+      fireEvent.click(shortcut)
+      await login(1,'a')
+      await waitFor(()=>expect(recipient()).toBe('a'))
+      type('Draft in A')
+      fireEvent.click(screen.getByLabelText('Добавить Web 2 в проект'))
+      await login(2,'b')
+      // A draft rules out an automatic account change on successful sign-in.
+      expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='choose_profile')).toHaveLength(1)
+      fireEvent.click(await screen.findByText('Открыть чат'))
+      fireEvent.click(await screen.findByText('Перейти'))
+      await waitFor(()=>expect(recipient()).toBe('b'))
+      expect(screen.queryByDisplayValue('Draft in A')).toBeNull()
+      type('Draft in B')
+      first.unmount()
+      useWorkspace.setState({data:null,projectId:'',chatId:''})
+      render(<App/>)
+      await screen.findByDisplayValue('Draft in B')
+      expect(recipient()).toBe('b')
+      fireEvent.click(await screen.findByLabelText('Выбрать Web 1 в чате · Студия'))
+      fireEvent.click(await screen.findByText('Перейти'))
+      await screen.findByDisplayValue('Draft in A')
+      expect(recipient()).toBe('a')
+      expect(JSON.stringify(localStorage)).not.toContain('TEST-')
+      expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='login_profile')).toHaveLength(2)
+      expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+    } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
+  },15000)
+
   it.each(['success', 'cancel', 'limited'])('connects Codex Web to chat via device code · %s', async outcome => {
     const user = userEvent.setup()
     const state = initial()

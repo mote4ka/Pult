@@ -179,6 +179,8 @@ function Workspace() {
   const teamActive = useTeams(s => !!chatId && teamBusy(s.jobs[chatId]))
   const answering = useStreams(s => !!chatId && !!s.jobs[chatId]) || detached || teamActive
   const [setupId, setSetupId] = useState<string | null>()
+  // An inspection may finish in the same frame as explicit navigation.
+  const initialGuideDismissed = useRef(false)
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
   const [webProfile, setWebProfile] = useState<string>()
   const [webSlot, setWebSlot] = useState<number>()
@@ -192,6 +194,7 @@ function Workspace() {
     showTool(next)
   }
   function setPool(value: boolean) {
+    initialGuideDismissed.current = true
     showTool(null)
     library.open()
     setSetupId(null)
@@ -213,7 +216,7 @@ function Workspace() {
   const open = (value: Dialog | null) => { clearError(); openDialog(value) }
   const project = data?.projects.find(p => p.id === projectId) ?? data?.projects[0]
   useEffect(() => {
-    if (welcome || !data || !project || setupId !== undefined || busy || dialog || preferences || draftsOpen || searching || local) return
+    if (initialGuideDismissed.current || welcome || !data || !project || setupId !== undefined || busy || dialog || preferences || draftsOpen || searching || local) return
     if (data.chats.some(c => c.turns > 0) || Array.from(routing.drafts.values()).some(hasDraft)) {
       setSetupId(null)
       return
