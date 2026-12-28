@@ -1909,6 +1909,76 @@ describe('Account setup', () => {
     } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
   },15000)
 
+  it.each(['send','unlink','blocked','stale'])('reviews Web memory in a linked chat with explicit account and model checks · %s',async mode=>{
+    const state=seed()
+    state.draftScope='db'
+    state.chats[0]!.turns=1
+    if(mode==='blocked') state.projects[0]!.blocked=['b']
+    const account=(id:string)=>({...signedIn,identity:id,user:id+'@example.org'})
+    const note={id:'one',version:'v1',decision:'Selected summary',author:'Web 1',source:'CSV',updated:1,created:1,visibility:'project'}
+    mock(state,(cmd,args)=>{
+      if(cmd==='inspect_profile') return account(args.profile)
+      if(cmd==='history') return [{id:1,profile:'a',text:'Private question',answer:'Private reply',state:'done',cursor:'a'}]
+      if(cmd==='project_memory') return [note,{...note,id:'two',decision:'Private note'}]
+      if(cmd==='choose_profile') return [state,account(args.choice.profile)]
+      if(cmd==='approve_context') {
+        if (mode==='stale') throw 'Записи изменились. Обновите память проекта и проверьте выбор.'
+        return 'memory-token'
+      }
+    })
+    saveLink('db','atlas',1,{profile:'a',identity:'a'})
+    saveLink('db','atlas',2,{profile:'b',identity:'b'})
+    vi.stubGlobal('ResizeObserver',class { observe(){} disconnect(){} })
+    try {
+      render(<App/>)
+      await screen.findByText('Private reply')
+      fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Private draft'}})
+      fireEvent.click(await screen.findByLabelText('Открыть Web 1 в этом окне'))
+      fireEvent.click(await screen.findByText('С памятью'))
+      fireEvent.click(screen.getByLabelText('Открыть Web 2 в этом окне'))
+      const text=(await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value
+      expect(text).toContain('Selected summary')
+      expect(text).not.toContain('Private')
+      const action='Проверить в чате Pult · Личный'
+      if(mode==='blocked') {
+        expect(screen.queryByText(action)).toBeNull()
+        return
+      }
+      fireEvent.click(await screen.findByText(action))
+      const preview=await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+      expect(preview.readOnly).toBe(true)
+      expect(preview.value).toBe(text)
+      expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_') || cmd==='approve_context')).toBe(false)
+      if(mode==='unlink') saveLink('db','atlas',2)
+      fireEvent.click(screen.getByText('Перейти с контекстом'))
+      if(mode==='unlink'){
+        expect(invoke).not.toHaveBeenCalledWith('choose_profile',expect.anything())
+        expect(invoke).not.toHaveBeenCalledWith('approve_context',expect.anything())
+        return
+      }
+      await waitFor(()=>expect(invoke).toHaveBeenCalledWith('choose_profile',{choice:expect.objectContaining({
+        profile:'b',identity:'b',memory:{model:'m',project:'atlas',records:[{id:'one',version:'v1'}]}
+      })}))
+      await waitFor(()=>expect(invoke).toHaveBeenCalledWith('approve_context',{review:expect.objectContaining({
+        chat:'atlas',project:'atlas',profile:'b',identity:'b',version:'1',shared:[],context:text,
+        memory:{model:'m',project:'atlas',records:[{id:'one',version:'v1'}]}
+      })}))
+      expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_'))).toBe(false)
+      if(mode==='stale') {
+        await screen.findByText(/Записи изменились/,{selector:'dialog [role=alert]'})
+        expect(screen.queryByLabelText('Убрать контекст')).toBeNull()
+        return
+      }
+      await screen.findByLabelText('Убрать контекст')
+      const field=screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+      expect(field.value).toBe('')
+      fireEvent.change(field,{target:{value:'Continue'}})
+      fireEvent.click(screen.getByLabelText('Отправить'))
+      await waitFor(()=>expect(vi.mocked(invoke).mock.calls.find(([cmd])=>cmd.startsWith('send_'))?.[1])
+        .toMatchObject({request:{profile:'b',text:'Continue',context:text,approval:'memory-token',generation:expect.objectContaining({model:'m'})}}))
+    } finally { vi.unstubAllGlobals() }
+  },15000)
+
   it('creates a separate profile from Web without leaving the slot or replacing an existing login', async () => {
     const state = seed()
     const user = userEvent.setup()

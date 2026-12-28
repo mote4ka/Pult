@@ -5,15 +5,16 @@ import { tr } from '../i18n'
 import type { Profile } from '../ipc/workspace'
 import type { Accounts } from './Usage'
 import type { Links } from './webLinks'
+import { verifiedProfile, type ChatDestination } from './webTransfer'
 
 type Props = {
-  project:string, projectName?:string,
+  project:string, projectName?:string, scope?:string, chatDestination?:ChatDestination,
   slots:number[], links:Links, profiles:Profile[], accounts:Accounts,
   active?:number, recipient?:string, disabled:boolean,
-  visit:(slot:number)=>void, choose?:(profile:Profile)=>void, hide?:(slot:number)=>void
+  visit:(slot:number)=>void, visitReviewed?:(slot:number)=>void, choose?:(profile:Profile)=>void, hide?:(slot:number)=>void
 }
 
-export function WebAccounts({project,projectName,slots,links,profiles,accounts,active,recipient,disabled,visit,choose,hide}:Props) {
+export function WebAccounts({project,projectName,scope,chatDestination,slots,links,profiles,accounts,active,recipient,disabled,visit,visitReviewed,choose,hide}:Props) {
   const [memory,show]=useState(false)
   const strip = useRef<HTMLDivElement>(null)
   const next = Array.from({length:9},(_,i)=>i+1).find(n=>!slots.includes(n))
@@ -28,11 +29,7 @@ export function WebAccounts({project,projectName,slots,links,profiles,accounts,a
   return <><div className="web-accounts" role="group" aria-label={tr('Web accounts in this project')}>
     <div ref={strip} className="web-strip">
       {slots.map(slot=>{
-        const link=links[slot]
-        const profile=link && profiles.find(p=>p.id===link.profile && p.enabled)
-        const status=profile && accounts[profile.id]
-        const verified=profile && status?.ready && !status.stale && !status.inspectionFailed &&
-          !status.login && !status.missingCli && status.identity===link?.identity ? profile : undefined
+        const verified=verifiedProfile(links[slot],profiles,accounts)
         const current=active===slot || (!!verified && recipient===verified.id)
         const chat=choose && verified
         const open=tr('Open Web {0} in this window',slot)
@@ -54,6 +51,7 @@ export function WebAccounts({project,projectName,slots,links,profiles,accounts,a
     <button className="web-memory-open" disabled={disabled} onClick={()=>show(true)}
       title={tr('Shared memory')} aria-label={tr('Shared memory')}><BookOpen/><span>{tr('Memory')}</span></button>
   </div>
-  {memory && <WebMemory key={JSON.stringify([project,active])} project={project} name={projectName}
-    slots={slots} active={active} disabled={disabled} close={()=>show(false)} visit={visit}/>}</>
+  {memory && <WebMemory key={JSON.stringify([scope,project,active])} project={project} name={projectName}
+    scope={scope} chatDestination={chatDestination}
+    slots={slots} active={active} disabled={disabled} close={()=>show(false)} visit={visitReviewed ?? visit}/>}</>
 }

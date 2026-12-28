@@ -10,7 +10,7 @@ export type Entry = MemoryDraft & Reference & { created: number, updated: number
 type Change = ({ type: 'save', original?: Reference } & MemoryDraft) | { type: 'delete', original: Reference }
 export type Selection = { project: string, model: string, records: Reference[], all?: boolean }
 
-function reference({ id, version }: Reference) { return { id, version } }
+export function reference({ id, version }: Reference) { return { id, version } }
 function matches(entry: Entry, query: string) {
   return [entry.decision, entry.author, entry.source].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))
 }
@@ -45,7 +45,7 @@ function useLibrary(project: string) {
 
 const Library = createContext<ReturnType<typeof useLibrary> | null>(null)
 
-function formatEntries(entries: Entry[]) {
+export function formatEntries(entries: Entry[]) {
   return entries.map(e => '\n\n[' + e.source + ' · ' + e.author + ']\n' + e.decision).join('')
 }
 

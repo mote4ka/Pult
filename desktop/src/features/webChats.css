@@ -46,5 +46,8 @@ main > .web-workspace {
   border: 1px solid var(--edge);
 }
 .web-tools small { color: var(--quiet); margin-left: auto; }
+.web-tools .web-assist { flex:none; font-size:13px; padding:5px 9px; gap:6px; }
+.web-tools .web-assist svg { width:14px; height:14px; }
+.web-tools .web-assist[aria-pressed=true] { color:var(--mint); border-color:var(--mint); background:var(--chosen); }
 .web-issue { padding: 24px; text-align: center; }
 .web-issue button { margin-top: 12px; }

@@ -500,6 +500,8 @@ pub struct Selection {
     version: String,
     revision: i64,
     remember: bool,
+    #[serde(default)]
+    memory: Option<crate::memory::Selection>,
 }
 
 impl Store {
@@ -509,6 +511,18 @@ impl Store {
         }
         if !current_settings(db, choice.revision)? {
             return Err(STALE);
+        }
+        // Check again inside select_verified's write transaction, before a
+        // stale handoff can replace the project's pinned account.
+        if let Some(memory) = &choice.memory {
+            memory.verify(db, &choice.project, None)?;
+            if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM context_blocks WHERE project=?1 AND profile=?2)",
+                params![choice.project, choice.profile],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(UNAVAILABLE);
+            }
         }
         if db.query_row(
             "SELECT EXISTS(SELECT 1 FROM profile_logins WHERE profile=?1 AND identity<>?2)",
@@ -899,6 +913,50 @@ mod tests {
             fresh: false,
         }
     }
+    #[test]
+    fn stale_or_blocked_web_memory_cannot_pin_a_recipient() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("source"),
+        };
+        let db = store.open().unwrap();
+        db.execute(
+            "INSERT INTO project_memory(project,id,version,decision,source,author,created,updated)
+             VALUES('first','note','v1','summary','CSV','Web 1',1,1)",
+            [],
+        )
+        .unwrap();
+        let choice: Selection = serde_json::from_value(serde_json::json!({
+            "project":"first","profile":"codex","identity":"A","version":"1",
+            "remember":true,"revision":0,"memory":{
+                "project":"first","model":"m","records":[{"id":"note","version":"v1"}]
+            }
+        }))
+        .unwrap();
+        let account = Account {
+            identity: "A".into(),
+            version: "1".into(),
+            ready: true,
+            ..Account::default()
+        };
+        store.check_selection(&db, &choice).unwrap();
+        db.execute("UPDATE project_memory SET version='v2'", [])
+            .unwrap();
+        assert!(store.select_verified(&choice, &account).is_err());
+        db.execute("UPDATE project_memory SET version='v1'", [])
+            .unwrap();
+        db.execute(
+            "INSERT INTO context_blocks(project,profile) VALUES('first','codex')",
+            [],
+        )
+        .unwrap();
+        assert!(store.select_verified(&choice, &account).is_err());
+        assert_eq!(store.workspace().unwrap().revision, 0);
+        db.execute("DELETE FROM context_blocks", []).unwrap();
+        assert!(store.select_verified(&choice, &account).is_ok());
+    }
+
     #[test]
     fn only_the_confirmed_text_can_be_sent_to_its_original_recipient() {
         let dir = tempfile::tempdir().unwrap();
@@ -1466,6 +1524,7 @@ mod tests {
             version: "1".into(),
             revision: db.workspace().unwrap().revision,
             remember,
+            memory: None,
         };
         let status = |who: &str| Account {
             identity: who.into(),

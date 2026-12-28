@@ -31,10 +31,16 @@ dialog.web-memory {
 .web-memory .memory-edit { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .web-memory .memory-edit textarea { min-height:95px; }
 .web-memory .memory-next textarea { min-height:58px; }
-.web-memory .web-review { display:grid; padding:20px; gap:12px; }
+.web-memory .web-review { display:grid; grid-template-columns:minmax(0,1fr); padding:18px 20px; gap:10px; }
+.web-memory footer { border-top:1px solid var(--edge); padding:10px 20px; }
+.web-memory:has(.memory-edit) footer { display:none; }
+.web-memory .web-review .web-to-chat { color:var(--mint); max-width:100%; white-space:normal; }
+.web-memory .web-review .local-row .plain { font-size:13px; }
+.web-memory .web-review .local-row .primary { margin-left:auto; }
 .web-memory .web-review label { display:flex; align-items:center; gap:12px; }
 .web-memory .web-review select { width:auto; margin:0; padding:6px; }
-.web-memory .web-review textarea { height:32vh; font-size:13px; line-height:1.6; user-select:text; }
+.web-memory .web-review textarea { height:clamp(120px,28vh,360px); font-size:13px; line-height:1.6; user-select:text; }
+.web-memory:has(footer) .web-review textarea { height:clamp(96px,calc(90vh - 442px),320px); }
 .web-memory .web-review > button { justify-self:start; }
 .web-memory .memory-edit .local-row { flex-wrap:wrap; }
 .local-summary { grid-column:1/-1; display:grid; min-width:0; gap:6px; }

@@ -1,4 +1,5 @@
 import { hasDraft } from './attachments'
+import type { Selection } from '../local/Memory'
 import { useState } from 'react'
 import type { DraftBook } from './drafts'
 import { invoke } from '@tauri-apps/api/core'
@@ -64,7 +65,7 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     setRoutes(prev => prev[chat] ? prev : { ...prev, [chat]: { current } })
   }
 
-  async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean) {
+  async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean, memory?:Selection) {
     const { data, busy } = useWorkspace.getState()
     const expected = accounts[profile.id]
     if (busy || !data || !expected?.ready || !available(project, profile)) return false
@@ -73,7 +74,7 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     try {
       const [snapshot, status] = await invoke<[Snapshot, Status]>('choose_profile', {
         choice: { project: project.id, profile: profile.id, revision: data.revision,
-          identity: expected.identity, version: expected.version, remember },
+          identity: expected.identity, version: expected.version, remember, ...(memory && {memory}) },
       })
       const target = { id: profile.id, identity: status.identity }
       if (chat) {

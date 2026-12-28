@@ -7,6 +7,7 @@ import { Cpu, Columns2, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
 import { useChatTabs } from './state/chatTabs'
 import { WebChats } from './features/WebChats'
+import type { WebTransfer } from './features/webTransfer'
 import { readLinks, webBadge } from './features/webLinks'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
@@ -131,7 +132,7 @@ function Workspace() {
   const [preferences, showPreferences] = useState<'General' | 'Agent permissions' | 'Updates' | null>(null)
   const [draftsOpen, showDrafts] = useState(false)
   const manageDrafts = () => showDrafts(true)
-  const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number, fromWeb?: boolean }>()
+  const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number, fromWeb?: boolean, memory?:WebTransfer }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
   const { accounts, now, update, checking, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
@@ -449,7 +450,15 @@ function Workspace() {
           <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
         </div>}
       </div>
-      {tool === 'web' ? <WebChats key={project.id} project={project.id} projectName={project.name} initialSlot={project.webSlot ?? 1} requestedSlot={webSlot}
+      {tool === 'web' ? <WebChats key={JSON.stringify([data.draftScope,project.id])} project={project.id} projectName={project.name} initialSlot={project.webSlot ?? 1} requestedSlot={webSlot}
+        chatDestination={chat && !answering && !login.pending ? {
+          profiles:profiles.filter(p=>available(project,p) && !project.blocked.includes(p.id)),accounts,
+          open:memory=>{
+            clearError()
+            setPool(false)
+            setReview({chat:chat.id,id:memory.profile,fromWeb:true,memory})
+          }
+        } : undefined}
         connection={{ project: project.id, profiles: profiles.filter(p => available(project, p)), accounts,
           preferred: routing.resolve(project, profiles, chat).current.id, requested: webProfile, scope: data.draftScope,
           add: () => open({kind:'newProfile'}), login, installer,
@@ -510,14 +519,14 @@ function Workspace() {
             background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
             glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
             connectWeb={slot => { useWorkspace.getState().select(project.id, conversation.id); openTool('web', '', slot) }}
-            fromWeb={pendingReview?.fromWeb}
+            fromWeb={pendingReview?.fromWeb} webTransfer={pendingReview?.memory}
             manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}
             openImport={importReady ? () => open({ kind: 'import' }) : undefined}
             target={pendingReview && profiles.find(p => p.id === pendingReview.id)}
             transfer={pendingReview?.transfer} recover={pendingReview?.recover}
-            review={(p, recover) => {
+            review={(p, recover, memory) => {
               clearError()
-              setReview(p ? {chat:conversation.id, id:p.id, recover} : undefined)
+              setReview(p ? {chat:conversation.id, id:p.id, recover, memory, fromWeb:!!memory} : undefined)
             }} />
         }}
       </ChatPanes> :

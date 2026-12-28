@@ -115,6 +115,7 @@ async fn two_profile_handoff() {
             version: status.version.clone(),
             revision,
             remember: false,
+            memory: None,
         };
         db.select_verified(&choice, status).unwrap();
         grants.revoke("first").unwrap();

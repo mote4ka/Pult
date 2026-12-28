@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { invoke } from '@tauri-apps/api/core'
 import { WebAccounts } from './WebAccounts'
 import { WebChats } from './WebChats'
+import { WebMemory } from './WebMemory'
+import { saveWebTabs } from './webLinks'
 import type { Entry } from '../local/Memory'
 
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),Channel:class {}}))
@@ -42,6 +44,92 @@ beforeEach(()=>{
   }) as typeof invoke)
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+
+it('previews just the latest project entry before a tab switch, allows cancel and skips clipboard on request',async()=>{
+  saveWebTabs(undefined,'p',[1,2])
+  const view=render(<WebChats project="p" initialSlot={1} close={()=>{}}/>)
+  const slot=()=> (screen.getByLabelText('Веб-профиль') as HTMLSelectElement).value
+  const next=()=>fireEvent.click(screen.getByLabelText('Открыть Web 2 в этом окне'))
+  expect(screen.getByText('С памятью').getAttribute('aria-pressed')).toBe('false')
+  click('С памятью')
+  next()
+  const preview=await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement
+  expect(preview.value).toContain('Selected note')
+  expect(preview.value).not.toContain('Private note')
+  expect(slot()).toBe('1')
+  fireEvent.click(screen.getByLabelText('Закрыть предпросмотр'))
+  expect(slot()).toBe('1')
+  view.unmount()
+  render(<WebChats project="p" initialSlot={1} close={()=>{}}/>)
+  expect(screen.getByText('С памятью').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.change(screen.getByLabelText('Веб-профиль'),{target:{value:'2'}})
+  await screen.findByLabelText('Предпросмотр памяти')
+  click('Открыть Web 2 без копирования')
+  expect(slot()).toBe('2')
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  click('С памятью')
+  fireEvent.click(screen.getByLabelText('Открыть Web 1 в этом окне'))
+  expect(slot()).toBe('1')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps pinned revisions in selection order and never replaces missing pins with newer content',async()=>{
+  const panel=(scope:string)=><WebMemory project="p" scope={scope} slots={[1,2]} active={1}
+    switchTo={2} disabled={false} close={()=>{}} visit={visit}/>
+  const first=render(panel('db-a'))
+  await screen.findByLabelText('Предпросмотр памяти')
+  click('Изменить выбор')
+  click('Сбросить выбор')
+  fireEvent.click(screen.getByLabelText('Private note'))
+  fireEvent.click(screen.getByLabelText('Selected note'))
+  click('Продолжить работу')
+  click('Закрепить для смены Web')
+  expect(JSON.stringify(localStorage)).not.toMatch(/Private note|Selected note|Ollama/)
+  first.unmount()
+  entries.unshift(row('latest','Newer note'))
+  const second=render(panel('db-a'))
+  const text=(await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value
+  expect(text).toMatch(/Private note[\s\S]+Selected note/)
+  expect(text).not.toContain('Newer note')
+  second.rerender(panel('db-b'))
+  expect((await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value).toContain('Newer note')
+  entries[1]={...entries[1]!,version:'v2'}
+  second.rerender(panel('db-a'))
+  await screen.findByText(/Закреплённые записи изменились/)
+  expect(screen.queryByLabelText('Предпросмотр памяти')).toBeNull()
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  click('Открепить записи')
+  expect(screen.queryByText(/Закреплённые записи изменились/)).toBeNull()
+})
+
+it('opens a newly added Web slot exactly once after reviewing a summary in an empty project',async()=>{
+  entries=[]
+  render(<WebChats project="p" initialSlot={1} close={()=>{}}/>)
+  click('С памятью')
+  fireEvent.click(screen.getByLabelText('Добавить Web 2 в проект'))
+  await screen.findByText(/Сохраните первый итог/)
+  click('Сохранить итог')
+  fireEvent.change(screen.getByLabelText('Итог работы'),{target:{value:'From Web 1'}})
+  click('Сохранить и продолжить')
+  await screen.findByLabelText('Предпросмотр памяти')
+  click('Скопировать и открыть Web 2')
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  expect((screen.getByLabelText('Веб-профиль') as HTMLSelectElement).value).toBe('2')
+  expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('From Web 1'))
+})
+
+it('does not re-open assisted review after a manual copy and open',async()=>{
+  saveWebTabs(undefined,'p',[1,2])
+  render(<WebChats project="p" initialSlot={1} close={()=>{}}/>)
+  click('С памятью')
+  await preview()
+  fireEvent.change(screen.getByLabelText('Веб-профиль для продолжения'),{target:{value:'2'}})
+  click('Скопировать и открыть Web 2')
+  await waitFor(()=>expect((screen.getByLabelText('Веб-профиль') as HTMLSelectElement).value).toBe('2'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(clipboard.writeText).toHaveBeenCalledTimes(1)
+})
 
 async function summaryForm(value:string) {
   render(tabs('p',1))

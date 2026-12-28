@@ -4,6 +4,7 @@ import { readLinks, webBadge, webTabs } from './webLinks'
 import { remembered } from './CodexWeb'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
+import { stillLinked, type WebTransfer, type ChatDestination } from './webTransfer'
 import type { Turn } from '../ipc/workspace'
 import { LinkAttachment } from './LinkAttachment'
 import { useNight, PendingNight } from './NightMode'
@@ -43,13 +44,15 @@ import type { Accounts } from './Usage'
 
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
   chat: Conversation, project: Project, profiles: Profile[], accounts: Accounts, refresh: (profile: string) => void, guide: (profile: string) => void, routing: Routing,
-  target: Profile | undefined, review: (p?: Profile, recover?: number) => void, recover?: number,
+  target: Profile | undefined, review: (p?: Profile, recover?: number, memory?:WebTransfer) => void, recover?: number,
+  webTransfer?:WebTransfer,
   secondary?: boolean, background: boolean, forecasts: Forecasts, transfer?: string, manageDrafts: () => void, openPermissions: () => void,
   openImport: (() => void) | undefined,
   connectWeb: (slot?:number) => void, fromWeb?: boolean,
 }
 
-const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[] }
+const noBundle = { scope: '', text: '', fresh: false, approval: null as string | null, sources: [] as SharedSource[],
+  memory:undefined as WebTransfer | undefined, model:undefined as string | undefined }
 
 function AccountChange({ from, to }: { from: string, to: string }) {
   return <div className="account-change" role="note"><UserRoundCheck />
@@ -57,7 +60,7 @@ function AccountChange({ from, to }: { from: string, to: string }) {
   </div>
 }
 
-export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport, connectWeb, fromWeb }: Props) {
+export function Chat({ secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, webTransfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport, connectWeb, fromWeb }: Props) {
   const { data, busy, save } = useWorkspace()
   const channelPreference = channelKey(data?.draftScope, chat.id)
   const [channel,setChannel] = useState<'auto' | 'local' | ''>(() => {
@@ -141,6 +144,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const remaining = Math.min(100, ...(account?.windows.map(w => w.left) ?? []))
   const [dragging, setDragging] = useState(false)
   const attachment = bundle.scope === scope ? bundle.text : ''
+  const memoryChanged=!!attachment && !!bundle.memory && (selection.model?.id!==bundle.model ||
+    !stillLinked(data?.draftScope,bundle.memory))
   const fresh = bundle.scope === scope ? bundle.fresh : !!draft.fresh
   useEffect(() => {
     if (bundle.scope && (bundle.scope !== scope || !profile || changed)) setBundle(noBundle)
@@ -148,7 +153,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
   const newer = rows.filter(t => t.state === 'done' && t.id > (fresh ? 0 : seen)).length
   const targetStatus = target && accounts[target.id]
   const hasInput = !!text.trim() || !!files.length
-  const canSend = eligible && !local && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
+  const canSend = eligible && !memoryChanged && !local && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
     ? canSteer(job, profile?.id, account?.identity)
     : selection.allowed && account?.ready && chat.turns === rows.length)
   const queues = routing.book.queues
@@ -160,6 +165,11 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
     (!job || (!job.ending && !job.steering && job.profile === current.id && job.identity === current.identity)) &&
     !(hasImages && selection.model?.images === false)
   const loading = chat.turns !== rows.length && !error
+  const allowedProfiles=choices.filter(p=>!project.blocked.includes(p.id))
+  const chatDestination:ChatDestination | undefined=active || loading || locked || preparing || attachment ? undefined : {
+    profiles:allowedProfiles,accounts,open:memory=>review(allowedProfiles.find(p=>p.id===memory.profile),undefined,memory)
+  }
+  const reviewedMemory=webTransfer ?? (attachment && target?.id===profile?.id && recover===undefined ? bundle.memory : undefined)
 
   useEffect(() => {
     if (account?.ready && !changed) routing.track(chat.id, current)
@@ -228,9 +238,17 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
 
   async function accept(context: string, startFresh: boolean, pin: boolean, stamp: string | null, revision: number, sources: SharedSource[]) {
     if (!target || !targetStatus) return
+    const memory=context ? reviewedMemory : undefined
+    const model=memory ? generation(chat,targetStatus.models).model?.id : undefined
+    if (memory && (!model || project.id!==memory.project || memory.profile!==target.id || memory.text!==context ||
+      targetStatus.identity!==memory.identity || targetStatus.version!==memory.version || !stillLinked(data?.draftScope,memory))) {
+      useWorkspace.setState({error:tr('Sign-in changed. Select the recipient again.')})
+      return
+    }
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
-    if (switching && !await routing.choose(project, chat, target, pin)) return
+    const records=memory && model ? {project:memory.project,model,records:memory.records} : undefined
+    if (switching && !await routing.choose(project, chat, target, pin, records)) return
     if (switching && profile && target.id !== profile.id) {
       follow.current = true
       const after = rows.at(-1)?.id ?? 0
@@ -243,6 +261,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         approval = await invoke<string>('approve_context', { review: {
           project: project.id, chat: chat.id, profile: target.id, version: targetStatus.version,
           identity: targetStatus.identity, context, shared: sources, fresh: startFresh, stamp, revision,
+          ...(records && {memory:records}),
         } })
       } catch (e) {
         useWorkspace.setState({ error: describe(e) })
@@ -250,7 +269,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       }
     }
     if (local || fromWeb) switchChannel('')
-    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources })
+    setBundle({ text: approval ? context : '', fresh: startFresh, scope: nextScope, approval, sources, memory, model })
     setError('')
     review()
   }
@@ -280,6 +299,10 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
 
   async function send() {
     if (!canSend || !data || !account || !profile) return
+    if (attachment && bundle.memory && !stillLinked(data.draftScope,bundle.memory)) {
+      setError(tr('Sign-in changed. Select the recipient again.'))
+      return
+    }
     follow.current = true
     if (job) {
       setError('')
@@ -317,7 +340,8 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       } else {
         updateDraft(rejected)
         // A preflight failure consumes the one-time grant. Offer the text for a new review.
-        setUnsent({key:scope,text,context:attachment})
+        // A rejected memory approval must be rebuilt from current SQLite rows.
+        setUnsent({key:scope,text,context:bundle.memory ? '' : attachment})
       }
     }, undefined, delivered, background || overnight, undefined, overnight)
   }
@@ -387,9 +411,11 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         onClick={() => review(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
     {reply && <WebMemory project={project.id} name={project.name} slots={slots} disabled={busy}
+      scope={data?.draftScope} chatDestination={chatDestination}
       initial={{decision:reply.answer,author:reply.model?.slice(0,120) || 'Pult',source:tr('Chat reply #{0}',reply.id)}}
       visit={connectWeb} close={()=>rememberReply(undefined)}/>}
-    <WebAccounts project={project.id} projectName={project.name} slots={slots} links={links} profiles={choices.filter(p=>!project.blocked.includes(p.id))} accounts={accounts}
+    <WebAccounts project={project.id} projectName={project.name} slots={slots} links={links} profiles={allowedProfiles} accounts={accounts}
+      scope={data?.draftScope} chatDestination={chatDestination}
       recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
       disabled={active || busy || loading || locked || !!preparing || !!target}
       choose={async next=>{
@@ -476,9 +502,10 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
       {local ? <Unified key={chat.id} {...{project,chat,rows,routing,locked,lock}} /> : <div className="compose">
         {glass && <Glass theme={theme} placement={chat.turns || pending ? 'dock' : 'welcome'} />}
         {attachment && <div className="attachment">
-          <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{tr("Shared context")}</button>
+          <button className="plain" title={tr("Edit context")} onClick={() => review(profile)}><Paperclip />{bundle.memory ? tr('Shared memory')+' · Web '+bundle.memory.slot : tr("Shared context")}</button>
           <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
+        {memoryChanged && <small className="warning" role="alert">{tr('The model or Web link changed. Review or remove the attached memory.')}</small>}
         {attachEnabled && <>
           {!!saved.length && <button className="plain" disabled={active || sending || !!preparing} onClick={switchDraft}>
             <Undo2 />{tr("Switch draft ({0} saved)", saved.length)}
@@ -556,6 +583,7 @@ export function Chat({ secondary, background, forecasts, openPermissions, theme,
         review(profile)
       }} />}
     {target && targetStatus && !active && !loading && <Handoff chat={chat}
+      memory={reviewedMemory}
       unsent={unsent?.key === scope && unsent.text === text && !changed && !!profile && !attachment && failure
         ? {text:target.id !== profile.id ? text : '',context:unsent.context} : undefined}
       profiles={choices} accounts={accounts} recover={recover} localText={transfer} initial={target.id === profile?.id ? [attachment,extra?.key === consultScope && extra.text].filter(Boolean).join('\n\n') : ''}

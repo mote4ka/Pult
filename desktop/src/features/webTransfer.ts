@@ -1,0 +1,46 @@
+import type { Profile } from '../ipc/workspace'
+import type { Selection } from '../local/Memory'
+import type { Accounts } from './Usage'
+import { readLinks, type WebLink } from './webLinks'
+
+export type WebTransfer = WebLink & {
+  project:string, slot:number, version:string, text:string, records:Selection['records']
+}
+export type ChatDestination = {
+  profiles:Profile[], accounts:Accounts, open:(transfer:WebTransfer)=>void
+}
+
+export function verifiedProfile(link:WebLink | undefined, profiles:Profile[], accounts:Accounts) {
+  const profile=link && profiles.find(p=>p.id===link.profile && p.enabled)
+  const status=profile && accounts[profile.id]
+  return profile && status?.ready && !status.stale && !status.inspectionFailed && !status.login &&
+    !status.missingCli && status.identity && status.identity===link.identity ? profile : undefined
+}
+
+export function stillLinked(scope:string | undefined, transfer:WebTransfer) {
+  const link=readLinks(scope,transfer.project)[transfer.slot]
+  return link?.profile===transfer.profile && link.identity===transfer.identity
+}
+
+// Preferences never contain text, credentials, or an automatic send destination.
+export function switchKey(scope:string | undefined, project:string) {
+  return 'pult.web.switch:'+JSON.stringify([scope ?? '',project])
+}
+export function withMemory(key:string) {
+  try { return localStorage.getItem(key)==='on' }
+  catch { return false }
+}
+
+// Missing pins mean "latest". Invalid or unavailable pins require a new
+// selection, never a silent substitution with another project's last entry.
+export function readPins(key:string):Selection['records'] | undefined {
+  try {
+    const raw=localStorage.getItem(key+':pins')
+    if (raw===null) return undefined
+    const pins=JSON.parse(raw)
+    if (Array.isArray(pins) && pins.length<=12 && pins.every(p=>
+      typeof p?.id==='string' && p.id && typeof p.version==='string' && p.version) &&
+      new Set(pins.map(p=>p.id)).size===pins.length) return pins
+  } catch { /* fail closed */ }
+  return []
+}

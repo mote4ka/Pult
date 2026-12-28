@@ -1,9 +1,11 @@
 import { WebChat, type Connection } from './WebChat'
 import { WebAccounts } from './WebAccounts'
+import { WebMemory } from './WebMemory'
+import { switchKey, withMemory, type ChatDestination } from './webTransfer'
 import { readLinks, saveWebTabs, webTabs } from './webLinks'
 import { tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, ExternalLink, House, RefreshCw } from 'lucide-react'
+import { ArrowLeft, BookOpen, ExternalLink, House, RefreshCw } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { remember, remembered, sites, type Site } from './CodexWeb'
 import './webChats.css'
@@ -33,10 +35,14 @@ export function viewport(node: HTMLElement) {
   if (right > left && bottom > top) return {left,top,right,bottom}
 }
 
-type Props = { connection?:Connection, forceCodex?:boolean, project:string, projectName?:string, initialSlot?:number, requestedSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
+type Props = { connection?:Connection, chatDestination?:ChatDestination, forceCodex?:boolean, project:string, projectName?:string, initialSlot?:number, requestedSlot?:number, suspended?:boolean, close:()=>void, clearRequest?:()=>void }
 
-export function WebChats({project,projectName,initialSlot,requestedSlot,suspended,close,connection,forceCodex,clearRequest}: Props) {
+export function WebChats({project,projectName,initialSlot,requestedSlot,suspended,close,connection,chatDestination,forceCodex,clearRequest}: Props) {
   const scope=connection?.scope
+  const preference=switchKey(scope,project)
+  const [assist,enable]=useState(()=>withMemory(preference))
+  const [preferenceError,report]=useState(false)
+  const [destination,prepare]=useState<number>()
   const links=readLinks(scope,project)
   const [tabs,setTabs]=useState(()=>webTabs(scope,project,links,remembered(project,initialSlot).slot))
   const savedTabs=useRef(tabs)
@@ -57,6 +63,11 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
     return forceCodex ? {...saved, service:'codex' as const} : saved
   })
   const visible=tabs.includes(slot) ? tabs : [...tabs,slot]
+  function requestVisit(next:number) {
+    if (locked || next===slot) return
+    if (service==='codex' && assist) prepare(next)
+    else visit(next)
+  }
   function visit(next:number) {
     if (locked || next===slot) return
     clearRequest?.()
@@ -160,16 +171,31 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
         {Object.entries(sites).map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select>
       <select disabled={locked} aria-label="Веб-профиль" title="Отдельные входы на сайте. Для Web 2–9 на Mac нужна macOS 14 или новее."
-        value={slot} onChange={e=>visit(Number(e.target.value))}>
+        value={slot} onChange={e=>requestVisit(Number(e.target.value))}>
         {Array.from({length:9},(_,i)=><option key={i} value={i+1}>Web {i+1}</option>)}
       </select>
+      {service==='codex' && <button className="web-assist" disabled={locked}
+        title={tr('Review project memory before switching Web accounts')} aria-pressed={assist}
+        onClick={()=>{
+          enable(!assist)
+          try {
+            if (assist) localStorage.removeItem(preference)
+            else localStorage.setItem(preference,'on')
+            report(false)
+          } catch { report(true) }
+        }}><BookOpen/>{tr('With memory')}</button>}
       <small className="truncate">История на сайте</small>
       <button className="icon" disabled={locked} aria-label={tr('Codex Web home')} onClick={()=>navigate('home')}><House/></button>
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>
       <button className="icon" disabled={locked} aria-label="Открыть сайт в браузере" title="Открыть сайт в браузере с его отдельным входом" onClick={()=>void browser()}><ExternalLink/></button>
     </div>
+    {service==='codex' && preferenceError && <small role="alert">{tr('This preference will only apply until you leave Web.')}</small>}
+    {service==='codex' && destination && <WebMemory project={project} name={projectName} scope={scope}
+      active={slot} switchTo={destination} slots={visible.includes(destination) ? visible : [...visible,destination]}
+      chatDestination={chatDestination} disabled={locked} visit={visit} close={()=>prepare(undefined)}/>}
     {service==='codex' && <WebAccounts project={project} projectName={projectName} slots={visible} links={links} active={slot}
-      accounts={connection?.accounts??{}} profiles={connection?.profiles??[]} visit={visit}
+      scope={scope} chatDestination={chatDestination}
+      accounts={connection?.accounts??{}} profiles={connection?.profiles??[]} visit={requestVisit} visitReviewed={visit}
       hide={!error && tabs.includes(slot) ? n=>persist(tabs.filter(item=>item!==n)) : undefined} disabled={locked}/>}
     {service==='codex' && tabError && <small role="alert">{tr('Could not save Web tabs on this device.')}</small>}
     {service === 'codex' && connection && !error && <WebChat key={slot + ':' + (connection.requested ?? '')} {...connection} slot={slot}/>}

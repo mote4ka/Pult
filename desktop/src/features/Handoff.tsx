@@ -9,8 +9,10 @@ import { COMPACT_CHARS, estimateSharedTokens, MAX_SHARED_CHARS, planContext, sha
 import { Usage } from './Usage'
 import { effortName, generation } from './ModelPicker'
 import type { Accounts, Status } from './Usage'
+import { stillLinked, type WebTransfer } from './webTransfer'
 
 type Props = {
+  memory?: WebTransfer,
   chat: Conversation, initial: string, project: Project, target: Profile, status: Status, rows: Turn[], switching: boolean,
   startFresh: boolean, close: () => void,
   initialSources?: SharedSource[], profiles: Profile[], accounts: Accounts,
@@ -66,13 +68,16 @@ function SessionHistory({ completed, profiles, accounts, target }: {
   </details>
 }
 
-export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, unsent, project, target, status, rows, switching, startFresh, close, accept }: Props) {
+export function Handoff({ chat, profiles, accounts, initial, initialSources, localText, recover, unsent, project, target, status, rows, switching, startFresh, close, accept, memory }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, data, clearError } = useWorkspace()
   const [revision] = useState(data!.revision)
   const [recipient] = useState({ identity: status.identity, version: status.version })
   const selection = generation(chat, status.models)
-  const drift = !status.ready || status.identity !== recipient.identity || status.version !== recipient.version
+  const drift = !status.ready || status.identity !== recipient.identity || status.version !== recipient.version ||
+    !!memory && (memory.project!==project.id || memory.profile!==target.id || memory.identity!==status.identity ||
+      memory.version!==status.version || status.stale || status.inspectionFailed || status.missingCli ||
+      !!status.login || !stillLinked(data?.draftScope,memory))
   const [confirming, setConfirming] = useState(false)
   const [git, setGit] = useState<Revision>()
   const [problem, setProblem] = useState('')
@@ -104,7 +109,7 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
   async function confirm(text: string) {
     setConfirming(true)
     // Custom edits cannot be attributed to whole messages with certainty.
-    const sources = !text ? [] : edited === null ? plan.sources.filter(source => completedIds.has(source.id))
+    const sources = !text || memory ? [] : edited === null ? plan.sources.filter(source => completedIds.has(source.id))
       : edited === initial ? initialSources ?? [] : []
     try { await accept(text, fresh, pin, git?.stamp ?? null, revision, sources) }
     finally { setConfirming(false) }
@@ -153,7 +158,7 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
   const plan = useMemo(() => planContext(shareable.filter(t => selected.has(t.id)), row =>
     completedIds.has(row.id) ? pair(row) : interruptedPair(row),
     COMPACT_CHARS - prefix.length - (prefix ? 2 : 0), shorten), [shareable, completedIds, selected, prefix, shorten])
-  const preview = !allowed ? '' : edited ?? [prefix, plan.text].filter(Boolean).join('\n\n')
+  const preview = !allowed ? '' : memory?.text ?? edited ?? [prefix, plan.text].filter(Boolean).join('\n\n')
   const over = preview.length > max
   const tokens = useMemo(() => over ? 0 : estimateSharedTokens(preview), [preview, over])
   useEffect(() => {
@@ -182,13 +187,14 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
         <input type="checkbox" checked={pin} onChange={e => setPin(e.target.checked)} />{tr("Pin to project")}
       </label>}
       {!allowed ? <p>{tr("Context sharing for this profile is disabled under Access. You can continue without an attachment.")}</p> : <>
-      {completed.length > 0 && <SessionHistory completed={completed} profiles={profiles} accounts={accounts} target={target.id} />}
+      {!memory && completed.length > 0 && <SessionHistory completed={completed} profiles={profiles} accounts={accounts} target={target.id} />}
       {project.folder && <div className="git-state">
         <GitBranch />
         {git ? <span className="truncate" title={git.head}>{git.branch} · {git.head.slice(0, 8)} {tr("· Changes")} {git.changes}</span>
           : <span className={problem ? 'warning' : ''}>{problem || tr("Checking working tree…")}</span>}
         {(problem || git) && <button className="plain ml-auto" onClick={() => { setGitIncluded(false); retry(v => v + 1); clearError() }}>{tr("Check")}</button>}
       </div>}
+      {memory ? <p>{tr('Shared memory')} · Web {memory.slot} → {target.name} · {selection.model?.label}</p> : <>
       {!!interrupted?.attachments?.length && <p className="warning">{tr('Files from the interrupted request must be attached again.')}</p>}
       {(unsent?.text || unsent?.context || log || interrupted?.context || localText || project.note || task || git || shareable.length > 0) && <>
         <div className="flex flex-wrap items-center">
@@ -247,19 +253,21 @@ export function Handoff({ chat, profiles, accounts, initial, initialSources, loc
           ? tr('Shortened {0} · omitted {1}. Review the excerpts before sending.', plan.shortened, plan.omitted)
           : tr('Full text · {0} of {1} exchanges', plan.sources.length, shareable.length)}</small>
       </>}
-      <textarea aria-label={tr("Context preview")} rows={4} value={preview}
+      </>}
+      <textarea aria-label={tr("Context preview")} rows={memory ? 7 : 4} value={preview} readOnly={!!memory}
         placeholder={tr("Add context or leave this blank")} onChange={e => edit(e.target.value)} />
       <small>{preview.length.toLocaleString(locale)} / {max.toLocaleString(locale)} {tokens > 0 && tr('· ≈ {0} input tokens', tokens.toLocaleString(locale))} {tr("· Text will only be sent with your next message.")}</small>
       {over ? <small role="alert" className="warning block">{tr('Over the limit by {0} characters. Shorten the text or select fewer messages.', (preview.length - max).toLocaleString(locale))}</small> :
         usage && tokens > 0 && usage[0] + tokens > usage[1] && <small className="warning block">{tr('This text may exceed the remaining context window.')}</small>}
-      {edited !== null && !!(localText || project.note || task || git || shareable.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
+      {!memory && edited !== null && !!(localText || project.note || task || git || shareable.length) && <small className="block">{tr("Changing the selected messages will replace your edits.")}</small>}
       </>}
     </fieldset>
     {error && <p role="alert" className="warning">{error}</p>}
     <div className="actions flex justify-end items-center gap-2 flex-wrap">
       {switching && preview && <button className="plain" disabled={busy || drift}
         onClick={() => void confirm('')}>{tr("No context")}</button>}
-      <button className="primary" disabled={busy || drift || over || (!!preview && !!project.folder && !git)}
+      <button className="primary" disabled={busy || drift || over || (!!preview && !!project.folder && !git) ||
+        (!!memory && (!selection.allowed || !allowed))}
         onClick={() => void confirm(preview)}>
         {busy ? tr("Checking…") : switching ? (preview ? tr("Switch with context") : tr("Switch")) : tr("Apply")}<ArrowRight />
       </button>
