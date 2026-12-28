@@ -1,3 +1,4 @@
+import { usePendingTeam } from '../state/team'
 import { locale, tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -18,7 +19,8 @@ export function Backups({ pending, setPending, drafts }: {
 }) {
   const revision = useWorkspace(s => s.data?.revision)
   const service = useAgents(s => s.tasks.length > 0)
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || service
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || pendingTeam || service
   const [copies, setCopies] = useState<Backup[]>([])
   const [selected, select] = useState('')
   const [review, setReview] = useState(false)

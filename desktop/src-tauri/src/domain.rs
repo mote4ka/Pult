@@ -108,6 +108,9 @@ pub struct Turn {
     pub deliveries: Vec<(String, String)>,
     pub attachments: Vec<crate::attachments::Preview>,
     pub cursor: Option<String>,
+    // A confirmed delivery survives a reset but cannot resume a thread.
+    #[serde(rename = "deliveredTo", skip_serializing_if = "Option::is_none")]
+    pub delivered_to: Option<String>,
     #[serde(
         rename = "contextInfo",
         default,

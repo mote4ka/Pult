@@ -142,7 +142,9 @@ fn bounded_snapshot_ignores_links_and_requires_skills() {
     let skill = &snapshot.candidates[1];
     assert_eq!(skill.description, "Check shared discovery");
     assert_eq!(skill.files, ["references/test.md", "scripts/tool.py"]);
-    assert!(archive::parse(&bundle(&[("README.md", OTHER)])).is_err());
+    assert!(
+        matches!(archive::parse(&bundle(&[("README.md", OTHER)])), Err(e) if e.0 == archive::EMPTY.0)
+    );
     assert!(archive::parse(&bundle(&[(FIRST, EXAMPLE), (FIRST, OTHER)])).is_err());
     assert!(archive::parse(&bundle(&[(
         "SKILL.md",
@@ -170,6 +172,29 @@ fn reserved_manifest_name_does_not_break_install_all() {
     let data = tempfile::tempdir().unwrap();
     install(data.path(), &review, &paths).unwrap();
     assert_eq!(installed(data.path()).unwrap()[0].skills.len(), 1);
+}
+
+#[test]
+fn too_many_editor_copies_request_a_selective_preview() {
+    let files = (0..150)
+        .flat_map(|i| {
+            [".agents", ".claude"].map(move |editor| {
+                (
+                    format!("{editor}/skills/s{i}/SKILL.md"),
+                    EXAMPLE.as_bytes().to_vec(),
+                )
+            })
+        })
+        .collect();
+    assert!(matches!(archive::from_files(files, 0), Err(err) if err.0 == github::LARGE.0));
+}
+
+#[test]
+fn distinguishes_exhausted_decompression_budget_from_bad_archives() {
+    let bytes = bundle(&[(FIRST, EXAMPLE), ("site/demo.txt", &"x".repeat(8192))]);
+    assert!(matches!(archive::parse_limited(&bytes, 2048), Err(err) if err.0 == github::LARGE.0));
+    assert!(archive::parse(&bytes).is_ok());
+    assert!(matches!(archive::parse(b"bad"), Err(err) if err.0 != github::LARGE.0));
 }
 
 #[test]

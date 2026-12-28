@@ -160,7 +160,8 @@ export function PermissionsPanel({ dirty, pending, working }: {
   </div>
 }
 
-export function PermissionCard({ prompt, operation, project, profile }: {
+export function PermissionCard({ prompt, operation, project, profile, local }: {
+  local?: boolean,
   prompt: Prompt, operation: string, project: string, profile: string,
 }) {
   const [working, setWorking] = useState(false)
@@ -187,7 +188,7 @@ export function PermissionCard({ prompt, operation, project, profile }: {
     <header><Shield size={18} /><strong>{prompt.conflict ? tr('File in use by another task') : tr(permissionLabels[prompt.right])}</strong></header>
     <small>{project} · {profile} · {tr('Expires in 3 minutes')}</small>
     <pre dir="ltr" tabIndex={0}>{prompt.detail}</pre>
-    {prompt.host && <p className="warning">{tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
+    {prompt.host && <p className="warning">{local ? tr('This program can access files outside the project and the network. Output stays in Pult.') : tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
     {prompt.conflict ? <p className="warning">{tr('Writing now: {0}', taskName(prompt.conflict))}<br />
       {tr('Waiting: {0}', taskName(operation))}<br />{tr('Wait up to a minute. Changed files must be read again.')}</p>
       : <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}

@@ -1,3 +1,4 @@
+import { teamBusy, teamPending, useTeams } from '../state/team'
 import { AppIcon } from './AppIcon'
 import { tr } from '../i18n'
 import { useAgents } from '../state/agents'
@@ -43,12 +44,14 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
   }, [chat?.id, chat?.group])
   const service = useAgents(s => s.tasks)
   const status = { ...useStreams(s => s.status) }
+  const teams = useTeams(s => s.jobs)
+  for (const [id, team] of Object.entries(teams)) if (teamBusy(team)) status[id] = 'running'
   for (const task of service) status[task.chat] = 'running'
   const waiting = useStreams(s => Object.entries(s.jobs).filter(([, job]) => job?.permission).map(([id]) => id).join(' '))
   const visibleDrafts = draftTargets(library.book, data, accounts)
   const draftIds = new Set(visibleDrafts.map(item => item.id))
   const active = data.chats.filter(c => !c.archived && (
-    (!library.selected && !pool && chat?.id === c.id) || status[c.id] || !emptyChat(c, library.book)
+    (!library.selected && !pool && chat?.id === c.id) || status[c.id] || teamPending(teams[c.id]) || !emptyChat(c, library.book)
   ))
   const pinned = active.filter(c => c.pinned)
   const recent = active.filter(c => !c.pinned && (c.turns || c.title))
@@ -113,7 +116,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
         {queued > 0 && <span className="thread-queue" data-paused={!!q?.paused}
           aria-label={queueLabel} title={queueLabel}>{q?.paused && 'Ⅱ '}{queued}</span>}
         {draftIds.has(c.id) && <DraftMark />}
-        {waiting.split(' ').includes(c.id)
+        {(teams[c.id]?.permission || waiting.split(' ').includes(c.id))
           ? <span className="thread-permission" title={tr('Permission requested')}><ShieldAlert size={15} aria-label={tr('Permission requested')} /></span>
           : state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>

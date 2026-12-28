@@ -14,3 +14,18 @@ button.confirm-delete:enabled:hover { background: #a02431; }
 .folder-picker small { color: var(--quiet); margin-left: 6px; }
 .folder-picker .file-path { font-family: monospace; font-size: 13px; overflow-wrap: anywhere; }
 .folder-picker .folder-choice svg { width: 16px; height: 16px; }
+
+.popup.context-menu.number-menu {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  width: min(250px, calc(100vw - 12px)); padding: 8px;
+}
+.number-menu .number-label {
+  grid-column: 1 / -1; padding: 3px 6px 6px; font-size: 13px;
+  color: var(--dim); line-height: 1.35; white-space: normal;
+}
+.popup.number-menu button.plain { justify-content: center; padding: 0; font-variant-numeric: tabular-nums; }
+.popup.number-menu button.plain[aria-checked=true] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 72%, transparent);
+  color: var(--ink); font-weight: 650;
+}

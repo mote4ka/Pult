@@ -1,0 +1,14 @@
+.answer-meta { flex-wrap: wrap; }
+.feed details.turn-usage { text-align: left; margin: 4px 0; max-width: 100%; }
+.turn-usage { color: var(--dim); font-size: 13px; margin-block: 4px; }
+.turn-usage > summary { cursor: pointer; width: fit-content; }
+.token-details { display: grid; gap: 8px; padding-block: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.token-details small, .turn-usage > small { font-size: 12px; color: var(--dim); }
+.token-details b { font-weight: 600; color: var(--ink); }
+.token-sources, .token-key { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.token-key span { display: inline-flex; gap: 5px; align-items: center; }
+.token-key span::before { content: ''; width: 8px; height: 8px; border-radius: 2px; }
+.token-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; }
+.token-bar i:first-child, .token-key span:first-child::before { background: var(--accent); }
+.token-bar i:nth-child(2), .token-key span:nth-child(2)::before { background: var(--muted); }
+.token-bar i:last-child, .token-key span:last-child::before { background: var(--warning); }

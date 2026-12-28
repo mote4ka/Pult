@@ -71,6 +71,36 @@ def check(binary, fixture, root):
         assert starts[0][1] == "night-fixture" and starts[1][1].startswith("Continue the previous")
         assert db.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 2
         print("Verified quota wait, detached dispatch, same thread and a single continuation")
+        # The same dispatcher must hand off across two distinct, isolated test
+        # profiles in new threads, without ever reopening a real Codex profile.
+        original_thread = starts[0][0]
+        pool = []
+        for n in (2, 3):
+            profile = str(uuid.UUID(int=n))
+            db.execute("INSERT INTO profiles(id,name,provider,enabled) VALUES(?,?,'codex',1)", (profile, f"Test {n}"))
+            other = hashlib.sha256(f'["codex","{profile}",null,null,null]'.encode()).hexdigest()
+            pool.append({"profile":profile, "identity":other, "version":"0.1.0"})
+        db.commit()
+        packet["request"].update(text="pool-fixture",operation=str(uuid.uuid4()),
+                                 revision=db.execute("SELECT revision FROM workspace").fetchone()[0],fresh=True)
+        packet["night"]["Watch"].update(pool=pool, deadline=int(time.time())+120)
+        subprocess.run([binary, "--pult-agent"], input=json.dumps(packet) + "\n",
+                       timeout=25, capture_output=True, check=True, **opts)
+        until(lambda: db.execute("SELECT profile,state FROM turns ORDER BY id DESC LIMIT 3").fetchall() ==
+              [(pool[1]["profile"],"done"),(pool[0]["profile"],"failed"),("codex","failed")], 45)
+        completed, second, first = [row[0] for row in db.execute("SELECT id FROM turns ORDER BY id DESC LIMIT 3")]
+        receipt = db.execute("SELECT info FROM turn_context_info WHERE turn=?", (completed,)).fetchone()
+        assert receipt and json.loads(receipt[0])["shared"] == [
+            {"id": first, "shortened": False}, {"id": second, "shortened": False}
+        ], receipt
+        starts = [json.loads(line) for line in (work / "starts.jsonl").read_text().splitlines()][2:]
+        assert len(starts) == 3 and len(set(t[0] for t in starts)) == 3, starts
+        assert all(thread != original_thread for thread, _ in starts)
+        assert "second-progress" not in starts[1][1] and "second-progress" in starts[2][1]
+        for _, task in starts[1:]:
+            assert "pool-fixture" in task and "offline" in task and "night-fixture" not in task, task
+        assert not host.execute("SELECT 1 FROM waits").fetchone()
+        print("Verified three accounts, quota handoffs, distinct threads and bounded progress")
     finally:
         host.execute("UPDATE host SET epoch=''")
         host.commit()

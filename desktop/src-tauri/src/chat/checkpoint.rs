@@ -57,6 +57,7 @@ impl Checkpoint {
         };
         let (db, id, operation) = (log.db.clone(), log.id, log.operation.clone());
         let elapsed = log.started.elapsed().as_millis() as i64;
+        let breakdown = progress.breakdown;
         let helper = progress.checks.as_ref().and_then(|d| d.usage.clone());
         let (answer, steps, tokens, offset) = (
             progress.partial.clone(),
@@ -78,6 +79,7 @@ impl Checkpoint {
                 params![id, answer, operation],
             )?;
             if changed == 1 {
+                breakdown.record(&tx, id, tokens)?;
                 details(&tx, id, elapsed, tokens, &steps, offset,helper.as_ref())?;
             }
             tx.commit()?;

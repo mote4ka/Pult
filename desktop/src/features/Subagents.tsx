@@ -3,6 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CircleAlert, Network, X } from 'lucide-react'
 import type { ToolAction } from '../ipc/workspace'
 import { tr } from '../i18n'
+import { useMenu } from './ContextMenu'
+import { saveSubagentLimit, subagentLimits, useSubagentLimit } from '../state/subagentLimit'
+import type { MouseEvent } from 'react'
 import './subagents.css'
 
 // Keep the choice local to the same workspace, chat and signed-in recipient.
@@ -20,12 +23,21 @@ export function useDelegation(scope: string) {
       else localStorage.setItem(key, 'on')
     } catch { /* The toggle still works in this view. */ }
   }
-  return { selected, toggle }
+  const menu = useMenu()
+  const limit = useSubagentLimit()
+  function changeLimit(event: MouseEvent) {
+    menu(event, tr('Maximum concurrent subagents'), subagentLimits.map(value => ({
+      text: String(value), checked: value === limit, run: () => saveSubagentLimit(value),
+    })))
+  }
+  return { selected, toggle, changeLimit, limitHint: tr('Limit {0} · Right-click to change', limit) }
 }
 
-export function SubagentToggle({ selected, toggle, disabled }: { selected: boolean, toggle: () => void, disabled: boolean }) {
+export function SubagentToggle({ selected, toggle, disabled, changeLimit, limitHint }: ReturnType<typeof useDelegation> & { disabled: boolean }) {
+  const action = selected ? tr('Disable subagents in this chat') : tr('Enable subagents in this chat')
   return <button type="button" className="icon subagent-toggle" aria-pressed={selected} disabled={disabled}
-    aria-label={tr('Codex subagents')} title={selected ? tr('Disable subagents in this chat') : tr('Enable subagents in this chat')} onClick={toggle}>
+    aria-label={tr('Codex subagents')} title={action + '\n' + limitHint}
+    onContextMenu={changeLimit} onClick={toggle}>
     <Network />
   </button>
 }

@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 
+pub(super) const EMPTY: Failure = Failure("В репозитории нет поддерживаемых файлов SKILL.md.");
 const INVALID: Failure = Failure("Недопустимый архив навыков или превышен лимит размера.");
 const MIB: usize = 1024 * 1024;
 pub(super) const MAX_TEXT: usize = 128 * 1024;
@@ -28,7 +29,7 @@ pub(super) struct Snapshot {
 
 // Restrict every path component even on Unix. Reject Windows aliases, alternate
 // data streams, drive letters and hidden control directories on all platforms.
-fn safe(path: &str) -> bool {
+pub(super) fn safe(path: &str) -> bool {
     let rest = [
         ".agents/",
         ".claude/",
@@ -42,29 +43,41 @@ fn safe(path: &str) -> bool {
     path.len() <= 240 && rest.split('/').all(component)
 }
 
-fn resource(path: &str) -> bool {
+pub(super) fn resource(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').collect();
-    parts
-        .iter()
-        .any(|s| matches!(*s, "references" | "assets" | "scripts" | "templates"))
-        || path.ends_with(".md")
+    parts.iter().any(|s| {
+        matches!(
+            *s,
+            "reference" | "references" | "assets" | "scripts" | "templates"
+        )
+    }) || path.ends_with(".md")
         || path.ends_with("agents/openai.yaml")
 }
 
-fn sibling(root: &str, file: &str) -> bool {
+pub(super) fn sibling(root: &str, file: &str) -> bool {
+    if file
+        .rsplit('/')
+        .next()
+        .is_some_and(|s| s.eq_ignore_ascii_case("SKILL.md"))
+    {
+        return false;
+    }
     file.strip_prefix(root).is_some_and(|p| {
         if let Some((folder, _)) = p.split_once('/') {
             p == "agents/openai.yaml"
-                || matches!(folder, "references" | "assets" | "scripts" | "templates")
+                || matches!(
+                    folder,
+                    "reference" | "references" | "assets" | "scripts" | "templates"
+                )
         } else {
-            p.ends_with(".md") && p != "SKILL.md"
+            p.ends_with(".md")
         }
     })
 }
 
 // Only extract the two top-level display fields. Preserve the actual file for
 // Codex's YAML parser, including multiline descriptions and optional metadata.
-fn fields(text: &str) -> Option<(String, String)> {
+pub(super) fn fields(text: &str) -> Option<(String, String)> {
     let mut lines = text.lines();
     if lines.next()?.trim_end() != "---" || text.contains('\0') {
         return None;
@@ -119,14 +132,23 @@ fn fields(text: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Snapshot> {
-    let mut decoder = GzDecoder::new(bytes).take((64 * MIB) as u64);
+    parse_limited(bytes, (64 * MIB) as u64)
+}
+
+pub(super) fn parse_limited(bytes: &[u8], limit: u64) -> Result<Snapshot> {
+    let mut decoder = GzDecoder::new(bytes).take(limit);
+    let parsed = read_archive(&mut decoder);
+    if decoder.limit() == 0 {
+        return Err(super::github::LARGE);
+    }
+    parsed
+}
+
+fn read_archive(mut decoder: impl Read) -> Result<Snapshot> {
     let mut archive = tar::Archive::new(&mut decoder);
-    let mut resources = BTreeMap::new();
-    let mut candidates = Vec::new();
-    let mut seen = HashSet::new();
+    let mut files = Vec::new();
     let mut skipped = 0;
     let mut total = 0;
-    let mut text_size = 0;
     for (i, entry) in archive.entries().map_err(|_| INVALID)?.enumerate() {
         if i >= 15000 {
             return Err(INVALID);
@@ -156,27 +178,48 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Snapshot> {
             continue;
         }
         let path = path.to_owned();
-        if !seen.insert(path.to_lowercase()) {
-            return Err(INVALID);
-        }
         total += entry.size() as usize;
         if total > 24 * MIB {
-            return Err(INVALID);
+            return Err(super::github::LARGE);
         }
         let mut content = Vec::new();
         entry.read_to_end(&mut content).map_err(|_| INVALID)?;
-        if !skill {
+        files.push((path, content));
+    }
+    // Consume the trailer to check the gzip checksum and reject truncated data.
+    std::io::copy(&mut decoder, &mut std::io::sink()).map_err(|_| INVALID)?;
+    from_files(files, skipped)
+}
+
+pub(super) fn from_files(files: Vec<(String, Vec<u8>)>, mut skipped: usize) -> Result<Snapshot> {
+    let mut resources = BTreeMap::new();
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    let mut text_size = 0;
+    let mut total = 0;
+    for (path, content) in files {
+        total += content.len();
+        if !safe(&path)
+            || !seen.insert(path.to_lowercase())
+            || content.len() > 2 * MIB
+            || total > 24 * MIB
+        {
+            return Err(INVALID);
+        }
+        if path.rsplit('/').next() != Some("SKILL.md") {
             resources.insert(path, content);
             continue;
         }
         let text = String::from_utf8(content).unwrap_or_default();
-        let Some((name, description)) = fields(&text).filter(|_| text.len() <= MAX_TEXT) else {
+        let Some((name, description)) =
+            fields(text.trim_start_matches('\u{feff}')).filter(|_| text.len() <= MAX_TEXT)
+        else {
             skipped += 1;
             continue;
         };
         text_size += text.len();
         if candidates.len() >= 256 || text_size > 4 * MIB {
-            return Err(INVALID);
+            return Err(super::github::LARGE);
         }
         candidates.push(Candidate {
             name,
@@ -186,13 +229,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Snapshot> {
             files: Vec::new(),
         });
     }
-    // Consume the trailer to check the gzip checksum and reject truncated data.
-    std::io::copy(&mut decoder, &mut std::io::sink()).map_err(|_| INVALID)?;
-    if decoder.limit() == 0 {
-        return Err(INVALID);
-    }
     if candidates.is_empty() {
-        return Err(Failure("В репозитории нет поддерживаемых файлов SKILL.md."));
+        return Err(EMPTY);
     }
     let mut expanded = 0;
     for skill in &mut candidates {

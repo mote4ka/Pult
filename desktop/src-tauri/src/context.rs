@@ -71,7 +71,8 @@ impl Approvals {
         // reviewed text only and never fetch additional content for the model.
         if !review.shared.is_empty() {
             let mut query = connection.prepare(
-                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND chat=?2 AND state='done')",
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND chat=?2
+                 AND state IN ('done','failed','stopped'))",
             )?;
             let mut previous = 0;
             for source in &review.shared {

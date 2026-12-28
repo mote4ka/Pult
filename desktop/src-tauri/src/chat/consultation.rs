@@ -17,11 +17,10 @@ pub(crate) async fn approve_consultation(
     crate::worker(state, move |db| approvals.issue(&db, review)).await
 }
 
-fn check(store: &Store, request: &Request) -> Result<()> {
+pub(super) fn check(store: &Store, request: &Request) -> Result<()> {
     if !request.fresh
         || request.subagents
         || !request.attachments.is_empty()
-        || request.generation.service_tier.is_some()
         || request.text.trim().is_empty()
     {
         return Err(STALE);
@@ -61,6 +60,9 @@ pub(crate) async fn consult(
     stream: Channel<Event>,
 ) -> Result<String> {
     let _activity = state.activity(false)?;
+    if request.generation.service_tier.is_some() {
+        return Err(STALE);
+    }
     request.authorize_context(&consent.0)?;
     let prompt = request.prompt()?;
     check(&state, &request)?;

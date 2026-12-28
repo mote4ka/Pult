@@ -1,3 +1,4 @@
+import { teamBusy, useTeams } from '../state/team'
 import { createPortal } from 'react-dom'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { Columns2, Plus, X } from 'lucide-react'
@@ -35,6 +36,7 @@ export function ChatPanes({ tabHost, tabs, busy, newTab, menu, children }: Props
     }
   }
   const status = useStreams(s => s.status)
+  const teams = useTeams(s => s.jobs)
   const tasks = useAgents(s => s.tasks)
   const multiple = tabs.panes.length > 1
   const [sizing, resize] = useState<{ panes:ChatTabs['panes'], widths:number[] }>()
@@ -154,7 +156,7 @@ export function ChatPanes({ tabHost, tabs, busy, newTab, menu, children }: Props
                   const project = tabs.projects.get(chat.project)!.name
                   const label = (titles.get(title) ?? 0) > 1 ? project + ' / ' + title : title
                   const current = !!tabs.focus && pane.active === id
-                  const running = tasks.some(t => t.chat === id) || status[id] === 'running'
+                  const running = teamBusy(teams[id]) || tasks.some(t => t.chat === id) || status[id] === 'running'
                   const state = running ? 'running' : status[id] ?? (chat.interrupted ? 'failed' : undefined)
                   return <div key={id} className="chat-tab" data-active={current} data-tab-index={i}
                     data-before={mark === i} data-after={mark === pane.tabs.length && i === pane.tabs.length - 1}

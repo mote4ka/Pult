@@ -5,14 +5,14 @@
   .local-short { display: inline; }
 }
 .local-library .side-heading { min-height: 34px; }
-.local-library button.local-toggle { min-width: 0; color: var(--quiet); font-weight: 550; font-size: 13px; gap: 5px; }
-.local-library button.local-toggle svg { width: 14px; height: 14px; }
+.local-library button.local-toggle { min-width: 0; color: var(--quiet); font-weight: 550; font-size: 13px; gap: var(--nav-gap); }
+.local-library button.local-toggle svg { width: var(--nav-icon); height: var(--nav-icon); }
 .local-library .side-heading button.icon { width: 26px; margin-top: 0; }
-.local-search { position: relative; margin: 4px 5px; }
-.local-search svg { position: absolute; left: 9px; top: 9px; color: var(--quiet); width: 14px; height: 14px; }
-.local-search input { font-size: 13px; margin: 0; padding: 6px 6px 6px 28px; background: var(--surface); }
+.local-search { position: relative; margin: 4px 0; }
+.local-search svg { position: absolute; left: var(--nav-inset); top: 8px; color: var(--quiet); width: var(--nav-icon); height: var(--nav-icon); }
+.local-search input { font-size: 13px; margin: 0; padding: 6px 6px 6px calc(var(--nav-inset) + var(--nav-step) - 1px); background: var(--surface); }
 .local-tabs { display: flex; gap: 15px; margin: 5px var(--nav-inset); }
-.local-library .local-tabs button.plain { height: 28px; width: auto; font-size: 12px; border-radius: 0; padding-inline: 1px; border-bottom: 2px solid transparent; color: var(--quiet); }
+.local-library .local-tabs button.plain { height: 28px; width: auto; font-size: 12px; border-radius: 0; padding-inline: 0; border-bottom: 2px solid transparent; color: var(--quiet); }
 .local-library .local-tabs button.plain:hover { background: transparent; }
 .local-library .local-tabs button.plain[aria-pressed=true] { border-color: var(--mint); color: var(--ink); }
 .local-list button.plain.entry { padding-inline: var(--nav-inset); }

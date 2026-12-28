@@ -1,7 +1,7 @@
 import { recent } from './skillCache'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft, Check, ChevronRight, Download, LoaderCircle, Search, Star, Trash2 } from 'lucide-react'
+import { ArrowLeft, FileArchive, FolderOpen, X, BookMarked, Check, ChevronRight, Download, LoaderCircle, Search, Star, Trash2 } from 'lucide-react'
 import { describe } from '../ipc/workspace'
 import { tr } from '../i18n'
 import type { Item, Pack } from './skillGroups'
@@ -10,12 +10,13 @@ import './skills.css'
 type Candidate = Item & { path: string, text: string, files: string[] }
 type Preview = { ticket: string, repo: string, revision: string, candidates: Candidate[], skipped: number }
 type Hit = { repo: string, description: string, topics: string[], stars: number }
-type Page = { hits: Hit[], more: boolean }
-type Result = { hit: Hit, preview?: Preview, error?: string }
+type Page = { hits: Hit[], pages: number, total: number }
+type Result = { repo: string, hit?: Hit, preview?: Preview | null, error?: string }
 
 const library = recent<Pack[]>(1)
 const pages = recent<Page>()
-export function resetSkillSearch() { pages.clear() }
+const metadata = recent<Hit>()
+export function resetSkillSearch() { pages.clear(); metadata.clear() }
 const updated = 'pult:shared-skills-changed'
 
 function discard(ticket: string) {
@@ -101,6 +102,62 @@ export function RemovePack({ pack, pending, working, removed }: Controls & { pac
   </div>
 }
 
+// Only cache public descriptions for installed repositories. Opening the
+// shared library never needs a GitHub request, including for legacy packs.
+const descriptionKey = (repo: string) => 'pult.skills.description.' + repo.toLowerCase()
+
+export function withDescription(pack: Pack): Pack {
+  try {
+    const description = localStorage.getItem(descriptionKey(pack.repo))
+    if (description) return { ...pack, description }
+  } catch { /* Local storage may be unavailable. */ }
+  return pack
+}
+
+export function RepositoryHeading({ repo, description, stars, revision }: {
+  repo: string, description?: string, stars?: number, revision?: string,
+}) {
+  return <>
+    <div className="skill-bar skill-repo-title">
+      <BookMarked aria-hidden="true" size={16} />
+      <strong dir="auto">{repo.startsWith('_local/') ? tr('From disk · {0}',repo.slice(7).replace(/-[a-f0-9]{10}$/, '')) : repo}</strong>
+      {revision && <code title={revision}>{revision.slice(0, 9)}</code>}
+      {stars !== undefined && <span><Star aria-hidden="true" size={14} />{stars}</span>}
+    </div>
+    {description && <p dir="auto" className="skill-description" title={description}>{description}</p>}
+  </>
+}
+
+export function RepositoryToggle({ open, toggle, label }: {
+  open: boolean, toggle: () => void, label: string,
+}) {
+  return <button type="button" className="plain skill-expand" aria-expanded={open} onClick={toggle}>
+    <ChevronRight className="skill-arrow" aria-hidden="true" />{label}
+  </button>
+}
+
+function InstallAll({ preview, existing, busy, installing, install }: {
+  preview: Preview, existing: Map<string, string>, busy: boolean, installing: boolean, install: (paths: string[]) => void,
+}) {
+  // The card action always covers the repository, even while filtering its rows.
+  const available = preview.candidates.filter(s => !existing.has(s.name.toLowerCase()))
+  const conflicts = preview.candidates.filter(s => {
+    const owner = existing.get(s.name.toLowerCase())
+    return owner && owner.toLowerCase() !== preview.repo.toLowerCase()
+  }).length
+  const duplicate = new Set(available.map(s => s.name.toLowerCase())).size !== available.length
+  if (!available.length && !conflicts) return <small className="installed"><Check />{tr('All installed')}</small>
+  return <>
+    {!!available.length && <button type="button" className="skill-install-all" disabled={busy || duplicate}
+      onClick={() => install(available.map(s => s.path))}>
+      {installing ? <LoaderCircle aria-hidden="true" className="skill-spinner" /> : <Download aria-hidden="true" />}
+      {tr('Install all ({0})', available.length)}
+    </button>}
+    {duplicate && <small className="warning">{tr('Select just one copy of each name.')}</small>}
+    {!!conflicts && <small className="warning">{tr('Names taken by other repositories ({0})', conflicts)}</small>}
+  </>
+}
+
 function Instructions({item}: {item: Candidate}) {
   const [opened, setOpened] = useState(false)
   return <details onToggle={event => setOpened(event.currentTarget.open)}>
@@ -112,31 +169,21 @@ function Instructions({item}: {item: Candidate}) {
   </details>
 }
 
-function Choices({ preview, busy, installing, install, back, existing, match, inspect }: {
-  preview: Preview, busy: boolean, installing: string, install: (paths: string[]) => void, back?: () => void, existing: Map<string, string>, match?: Candidate[], inspect?: () => void,
+function Choices({ preview, busy, installing, install, existing }: {
+  preview: Preview, busy: boolean, installing: string, install: (paths: string[]) => void, existing: Map<string, string>,
 }) {
-  const { repo, revision, candidates, skipped } = preview
+  const { repo, candidates, skipped } = preview
   const [query, search] = useState('')
   const q = query.trim().toLowerCase()
-  const shown = match ?? candidates.filter(s => !q || [s.name, s.description, s.path].some(v => v.toLowerCase().includes(q)))
-  const available = shown.filter(s => !existing.has(s.name.toLowerCase()))
-  const unique = new Set(available.map(s => s.name.toLowerCase())).size === available.length
+  const shown = candidates.filter(s => !q || [s.name, s.description, s.path].some(v => v.toLowerCase().includes(q)))
   return <>
-    <div className="skill-bar skill-origin">
-      {back && <button type="button" className="plain" disabled={busy} onClick={back}><ArrowLeft />{tr('Back')}</button>}
-      <strong>{repo}</strong><code title={revision}>{revision.slice(0, 9)}</code>
-      {inspect && <button className="plain" type="button" disabled={busy} onClick={inspect}>{tr('Inspect skills')} ({candidates.length})<ChevronRight /></button>}
-    </div>
     {!!skipped && <p className="warning">{tr('Unsupported SKILL.md files skipped ({0})', skipped)}</p>}
-    {!match && candidates.length > 1 && <div className="skill-search">
+    {candidates.length > 1 && <div className="skill-search">
       <Search aria-hidden="true" size={16} />
       <input type="search" value={query} aria-label={tr('Filter skills in this repository')}
         placeholder={tr('Filter skills in this repository')} onChange={e => search(e.target.value)} />
-      {available.length > 1 && !q && unique && <button type="button" disabled={busy}
-        onClick={() => install(available.map(s => s.path))}><Download />{tr('Install all ({0})', available.length)}</button>}
     </div>}
-    {!unique && <p className="warning">{tr('Select just one copy of each name.')}</p>}
-    {!match && !shown.length && <p>{tr('No results')}</p>}
+    {!shown.length && <p>{tr('No results')}</p>}
     {shown.map(s => {
       const owner = existing.get(s.name.toLowerCase())
       const here = owner?.toLowerCase() === repo.toLowerCase()
@@ -161,38 +208,108 @@ function Choices({ preview, busy, installing, install, back, existing, match, in
   </>
 }
 
-type Browse = { repo: string } | { term: string, page: number }
+export function DiskImport({packs, pending, working}: Controls & {packs: Pack[]}) {
+  const [preview, show] = useState<Preview>()
+  const [installing, mark] = useState('')
+  const [error, fail] = useState('')
+  const [message, report] = useState('')
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  useEffect(() => () => { if (preview) discard(preview.ticket) }, [preview])
+  async function pick(folder: boolean) {
+    working(true)
+    fail('')
+    report('')
+    try {
+      const result = await invoke<Preview | null>('preview_disk_skills', {folder})
+      if (result && live.current) show(result)
+      else if (result) discard(result.ticket)
+    } catch (e) { show(undefined); fail(describe(e)) }
+    finally { working(false) }
+  }
+  async function install(paths: string[]) {
+    if (!preview || pending || installing) return
+    mark(paths.length === 1 ? paths[0]! : '*')
+    working(true)
+    fail('')
+    report('')
+    try {
+      await invoke('install_skills', { ticket: preview.ticket, paths })
+      refreshPacks()
+      report(tr('Installed for all accounts ({0})', paths.length))
+    } catch (e) { fail(describe(e)) }
+    finally { mark(''); working(false) }
+  }
+  const existing = new Map<string,string>()
+  for (const p of packs) for (const item of p.skills) existing.set(item.name.toLowerCase(), p.repo)
+  return <div className="skill-library">
+    <div className="skill-profile">
+      <button type="button" disabled={pending} title="ZIP, TAR, TAR.GZ" onClick={()=>void pick(false)}><FileArchive />{tr('From archive')}</button>
+      <button type="button" disabled={pending} onClick={()=>void pick(true)}><FolderOpen />{tr('From folder')}</button>
+    </div>
+    {error && <p role="alert" className="warning">{error}</p>}
+    {message && <small className="skill-success" role="status">{message}</small>}
+    {preview && <article className="skill-repo" key={preview.ticket}>
+      <div className="skill-bar">
+        <RepositoryHeading repo={preview.repo} />
+        <InstallAll preview={preview} existing={existing} busy={pending} installing={installing==='*'} install={install} />
+        <button type="button" className="plain" aria-label={tr('Close preview')} disabled={pending}
+          onClick={()=>{ show(undefined); fail('') }}><X size={15}/></button>
+      </div>
+      <p>{tr('Review the instructions and scripts. Install only trusted skills. Originals stay on disk.')}</p>
+      <Choices preview={preview} existing={existing} busy={pending} installing={installing} install={install}/>
+    </article>}
+  </div>
+}
+
+type SearchPage = { term: string, page: number, perPage: number, minStars: number }
+type Browse = { repo: string, hit?: Hit, back?: { request: SearchPage, expanded: Set<string> } } | SearchPage
+type Load = { request: Browse, refresh?: boolean, expanded?: Set<string> }
 const examples = ['openai/skills', 'anthropics/skills', 'blader/humanizer']
 const topicKey = 'pult.skills.topics'
 function savedTopics() {
   try { return localStorage.getItem(topicKey) ?? 'agent-skill' } catch { return 'agent-skill' }
 }
 
-function searchRequest(text: string, topics: string): Browse | undefined {
+function searchRequest(text: string, topics: string, perPage: number, minStars: number): Browse | undefined {
   const term = text.trim()
   if (term.includes('/')) return { repo: term }
   const tags = topics.trim().split(/[,\s]+/).filter(Boolean).map(t => '#' + t.replace(/^#/, ''))
   const query = [term, ...new Set(tags)].join(' ').trim()
-  return query ? { term: query, page: 1 } : undefined
+  return query ? { term: query, page: 1, perPage, minStars } : undefined
 }
 
-function matches(preview: Preview, term: string) {
-  const words = term.toLowerCase().split(/\s+/).filter(w => w && !w.startsWith('#'))
-  const exact = words.join(' ')
-  const items = preview.candidates.filter(s => {
-    const haystack = [s.name, s.path, s.description, preview.candidates.length === 1 ? preview.repo : ''].join(' ').toLowerCase()
-    return words.every(w => haystack.includes(w))
-  })
-  return items.sort((a,b) => Number(b.name.toLowerCase() === exact) - Number(a.name.toLowerCase() === exact)).slice(0, 3)
-}
-
-export function SkillBrowser({ pending, working, packs, visible }: Controls & { packs: Pack[], visible: boolean }) {
+export function SkillBrowser({ pending, working, packs, visible, descriptionsChanged }: Controls & {
+  packs: Pack[], visible: boolean, descriptionsChanged: () => void,
+}) {
   const [query, setQuery] = useState('')
   const [topics, setTopics] = useState(savedTopics)
-  const [request, open] = useState<Browse & { refresh?: boolean }>()
+  const [job, schedule] = useState<Load>()
+  const request = job?.request
+  function open(request: Browse | undefined) {
+    if (request) schedule({request})
+  }
   const [hits, results] = useState<Result[]>([])
-  const [more, setMore] = useState(false)
-  const [focus, select] = useState<Preview>()
+  useEffect(() => {
+    // Metadata can arrive after a direct-link preview or after installation.
+    let changed = false
+    for (const {hit} of hits) {
+      if (!hit || !packs.some(pack => pack.repo === hit.repo)) continue
+      try {
+        const key = descriptionKey(hit.repo)
+        const description = hit.description?.trim() ?? ''
+        if ((localStorage.getItem(key) ?? '') === description) continue
+        if (description) localStorage.setItem(key, description)
+        else localStorage.removeItem(key)
+        changed = true
+      } catch { /* Use the skill description. */ }
+    }
+    if (changed) descriptionsChanged()
+  }, [hits, packs, descriptionsChanged])
+  const [perPage, setPerPage] = useState(6)
+  const [stars, setStars] = useState('')
+  const [summary, setSummary] = useState<Pick<Page, 'total' | 'pages'>>()
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [problem, warn] = useState('')
   const [status, report] = useState('')
   const [loading, setLoading] = useState(false)
@@ -202,61 +319,71 @@ export function SkillBrowser({ pending, working, packs, visible }: Controls & { 
     if (!visible) report('')
     else if (!started) {
       start(true)
-      open(searchRequest('', topics))
+      open(searchRequest('', topics, perPage, Number(stars)))
     }
-  }, [visible, started, topics])
+  }, [visible, started, topics, perPage, stars])
 
   useEffect(() => {
-    if (!request) return
+    if (!job) return
     let current = true
-    const refresh = request.refresh
+    const { request, refresh } = job
     const tickets: string[] = []
     const batch = crypto.randomUUID()
     results([])
-    select(undefined)
-    setMore(false)
+    if (!refresh) setExpanded(job.expanded ?? new Set('repo' in request ? [request.repo] : []))
+    setSummary(undefined)
     setLoading(true)
     warn('')
     report('')
+    function update(index: number, patch: Partial<Result>) {
+      if (current) results(rows => rows.map((row, i) => i === index ? {...row, ...patch} : row))
+    }
     async function load(source: Browse) {
-      if ('repo' in source) {
-        const preview = await invoke<Preview>('preview_skills', {repo:source.repo, batch})
-        if (!current) return discard(preview.ticket)
-        tickets.push(preview.ticket)
-        select(preview)
-        return
-      }
-      const page = await pages.read(JSON.stringify([source.term,source.page]), () =>
-        invoke<Page>('search_skill_repos', {query:source.term, page:source.page}))
-      if (!current) return
-      setMore(page.more)
-      const name = source.term.split(' ')[0]!.toLowerCase()
-      const exact = (hit: Hit) => Number(hit.repo.split('/')[1]?.toLowerCase() === name)
-      const ordered = [...page.hits].sort((a,b) => exact(b) - exact(a))
-      results(ordered.map(hit => ({ hit })))
-      // Rust bounds concurrent downloads and cancels superseded batches.
-      await Promise.all(ordered.map(async (hit, index) => {
-        let row: Result
-        try {
-          const preview = await invoke<Preview>('preview_skills', {repo:hit.repo, slot:index + 1, batch, ...(refresh && {refresh:true})})
-          if (!current) return discard(preview.ticket)
-          tickets.push(preview.ticket)
-          row = { hit, preview }
-        } catch (e) {
-          if (!current) return
-          row = { hit, error:describe(e) }
+      let rows: Result[]
+      const direct = 'repo' in source
+      if (direct) {
+        rows = [{ repo:source.repo, hit:source.hit }]
+        // Search results already have metadata. A direct URL can still show
+        // and install skills when the GitHub REST API is rate-limited.
+        if (!source.hit) {
+          void metadata.read(source.repo, () => invoke<Hit>('skill_repo_info', {repo:source.repo}), refresh)
+            .then(hit => update(0, {hit}), () => {})
         }
-        results(rows => rows.map((r,i) => i === index ? row : r))
+      } else {
+        const args = {query:source.term, page:source.page, minStars:source.minStars, perPage:source.perPage}
+        const page = await pages.read(JSON.stringify(args), () => invoke<Page>('search_skill_repos', args))
+        if (!current) return
+        setSummary({pages: page.pages, total: page.total})
+        const name = source.term.split(' ')[0]!.toLowerCase()
+        const exact = (hit: Hit) => Number(hit.repo.split('/')[1]?.toLowerCase() === name)
+        rows = [...page.hits].sort((a,b) => exact(b) - exact(a)).map(hit => ({ repo:hit.repo, hit }))
+      }
+      results(rows)
+      // Rust bounds concurrent downloads and cancels superseded batches.
+      await Promise.all(rows.map(async ({repo}, index) => {
+        try {
+          const preview = await invoke<Preview | null>('preview_skills', {
+            repo, batch, ...(!direct && {slot:index + 1}), ...(refresh && {refresh:true}),
+          })
+          if (preview) {
+            if (!current) return discard(preview.ticket)
+            tickets.push(preview.ticket)
+          }
+          update(index, {preview})
+        } catch (e) {
+          update(index, {error:describe(e)})
+        }
       }))
     }
     void load(request).catch(e => { if (current) warn(describe(e)) }).finally(() => { if (current) setLoading(false) })
     return () => { current = false; discard(batch); tickets.forEach(discard) }
-  }, [request])
+  }, [job])
   if (!visible) return null
   const busy = pending || !!installing
   const existing = new Map<string, string>()
   for (const pack of packs) for (const item of pack.skills) existing.set(item.name.toLowerCase(), pack.repo)
-  const search = searchRequest(query, topics)
+  const search = searchRequest(query, topics, perPage, Number(stars))
+  const direct = !!search && 'repo' in search
   function submit() {
     if (!search || busy) return
     try { localStorage.setItem(topicKey, topics.trim()) } catch { /* The filter still works for this view. */ }
@@ -278,19 +405,22 @@ export function SkillBrowser({ pending, working, packs, visible }: Controls & { 
       working(false)
     }
   }
-  function choices(preview: Preview, match?: Candidate[]) {
-    return <Choices key={preview.ticket} preview={preview} existing={existing} busy={busy}
-      installing={installing?.ticket === preview.ticket ? installing.path : ''}
-      back={!match && hits.length ? () => select(undefined) : undefined}
-      match={match} inspect={match ? () => select(preview) : undefined}
-      install={paths => void install(preview, paths)} />
+  function toggle(repo: string) {
+    setExpanded(previous => {
+      const next = new Set(previous)
+      if (next.has(repo)) next.delete(repo)
+      else next.add(repo)
+      return next
+    })
   }
-  const sources = [...new Set([...examples, ...packs.map(p => p.repo), ...(focus ? [focus.repo] : [])])]
-  const active = request && 'repo' in request ? request.repo : ''
+  const activeRepo = request && 'repo' in request ? hits[0]?.preview?.repo : undefined
+  const sources = [...new Set([...examples, ...packs.filter(p => !p.repo.startsWith('_local/')).map(p => p.repo), ...(activeRepo ? [activeRepo] : [])])]
   const page = request && 'term' in request ? request : undefined
-  const rows = hits.map(r => ({ ...r, items:r.preview && page ? matches(r.preview, page.term) : [] }))
-  const hasMatches = rows.some(r => r.items.length)
-  const other = rows.filter(r => !r.items.length && (r.error || r.preview))
+  const back = request && 'repo' in request ? request.back : undefined
+  function retry() {
+    resetSkillSearch()
+    if (request) schedule({request,refresh:true})
+  }
   return <div className="skill-library" aria-busy={busy || loading}>
     <div className="skill-search">
       <Search aria-hidden="true" size={16} />
@@ -302,52 +432,80 @@ export function SkillBrowser({ pending, working, packs, visible }: Controls & { 
     </div>
     <div className="skill-filters">
       <label>{tr('GitHub topics')}
-        <input type="search" value={topics} maxLength={100} disabled={busy} placeholder={tr('All topics')}
+        <input type="search" value={topics} maxLength={100} disabled={busy || direct} placeholder={tr('All topics')}
           onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
           onChange={e => setTopics(e.target.value)} />
       </label>
-      <label>{tr('Browse repositories')}
-        <select value={focus?.repo ?? active} disabled={busy}
-          onChange={e => {setQuery(''); open({repo:e.target.value})}}>
-          <option value="" disabled>{tr('Browse repositories')}</option>
+      <label>{tr('Quick access')}
+        <select value="" disabled={busy}
+          onChange={e => {setQuery(e.target.value); open({repo:e.target.value})}}>
+          <option value="" disabled>{tr('Choose a repository')}</option>
           {sources.map(repo => <option key={repo} value={repo}>{repo}</option>)}
         </select>
       </label>
+      <label>{tr('Minimum stars')}
+        <input type="number" min={0} max={999999999} placeholder="0" value={stars} disabled={busy || direct}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}
+          onChange={e => { if (/^\d{0,9}$/.test(e.target.value)) setStars(e.target.value) }} />
+      </label>
+      <label>{tr('Repositories per page')}
+        <select value={perPage} disabled={busy || direct} onChange={e => {
+          const size = Number(e.target.value)
+          setPerPage(size)
+          if (search && 'term' in search) open({...search, perPage:size})
+        }}>
+          {[3, 6, 10].map(n => <option key={n}>{n}</option>)}
+        </select>
+      </label>
     </div>
-    <small>{tr('Separate required topics with spaces. Clear the field to search without tags.')}</small>
-    <p className="skill-notice">{tr('Install once for every current and future Codex account in Pult. Local Ollama agents can use the same skills.')}</p>
-    <small>{tr('Review the instructions and files. Only install skills from authors you trust. Codex may use them automatically.')}</small>
+    <small>{direct ? tr('A direct link opens the repository without search filters.') :
+      tr('Separate required topics with spaces. Clear the field to search without tags.')}</small>
+    <small className="skill-notice">{tr('Install only trusted skills. All accounts can use them automatically.')}</small>
+    {back && <button className="plain" type="button" disabled={busy}
+      onClick={() => schedule(back)}><ArrowLeft />{tr('Back')}</button>}
     {status && <p className="skill-success" role="status"><Check size={14} /> {status}</p>}
     {problem && <p className="warning" role="alert">{problem}
       {request && <button type="button" className="plain" disabled={busy || loading}
-        onClick={() => {resetSkillSearch(); open({...request,refresh:true})}}>{tr('Refresh list')}</button>}
+        onClick={retry}>{tr('Refresh list')}</button>}
     </p>}
     {loading && !hits.length && <p role="status">{tr('Loading skills…')}</p>}
-    {focus ? choices(focus) : page && <>
-      {!loading && !problem && !hasMatches && (!rows.length || rows.some(r => r.preview)) && <p>{tr('No results')}</p>}
-      {rows.map(({hit,preview,items,error}) => !preview && !error ? <article className="pack-item" key={hit.repo} aria-busy="true">
-        <div className="skill-bar"><strong>{hit.repo}</strong><LoaderCircle className="skill-spinner" size={15} aria-label={tr('Loading skills…')} /></div>
-        <small>{hit.description}</small>
-      </article> : preview && items.length > 0 && <section key={preview.ticket}>
-        {choices(preview,items)}
-        <small className="skill-meta"><Star size={12} /> {hit.stars} · {hit.topics.map(t => '#'+t).join(' ')}</small>
-      </section>)}
-      {!!other.length && <details className="skill-other" open={!loading && !hasMatches}>
-        <summary>{tr('Other repositories ({0})', other.length)}</summary>
-        {other.map(({hit,preview,error}) => <article key={hit.repo} className="pack-item">
-          <div className="skill-bar"><strong>{hit.repo}</strong>
-            <button type="button" disabled={busy} onClick={() => preview ? select(preview) : open({repo:hit.repo})}>
-              {tr('Inspect skills')}<ChevronRight />
-            </button>
-          </div>
-          <small>{error || hit.description}</small>
-        </article>)}
-      </details>}
-      {(page.page > 1 || more) && <div className="skill-bar skill-pages">
+    {page && <>
+      {summary && <p className="skill-total">{tr('Repositories found · {0}', summary.total)}
+        {summary.total > 1000 && <small>{tr('GitHub makes only the first 1,000 results available.')}</small>}
+      </p>}
+      {summary && summary.pages > 0 && <div className="skill-bar skill-pages">
         <button type="button" disabled={busy || page.page === 1} onClick={() => open({...page,page:page.page-1})}>{tr('Previous page')}</button>
-        <span>{page.page}</span>
-        <button type="button" disabled={busy || !more} onClick={() => open({...page,page:page.page+1})}>{tr('Next page')}</button>
+        <span aria-live="polite">{tr('Page {0} of {1}', page.page, summary.pages)}</span>
+        <button type="button" disabled={busy || page.page >= summary.pages} onClick={() => open({...page,page:page.page+1})}>{tr('Next page')}</button>
       </div>}
+      {!loading && !problem && !hits.length && <p>{tr('No results')}</p>}
     </>}
+    {hits.map(({repo,hit,preview,error}) => {
+      const title = hit?.repo ?? preview?.repo ?? repo
+      const count = preview?.candidates.length ?? 0
+      const show = expanded.has(repo)
+      const waiting = preview === undefined && !error
+      return <article className="skill-repo" key={repo} aria-label={title} aria-busy={waiting}>
+        <RepositoryHeading repo={title} description={hit?.description} stars={hit?.stars} revision={show ? preview?.revision : undefined} />
+        {!!hit?.topics.length && <small className="skill-topics">{hit.topics.map(t => '#'+t).join(' ')}</small>}
+        <div className="skill-bar skill-repo-actions">
+          {waiting ? <small><LoaderCircle className="skill-spinner" aria-hidden="true" size={14} />{tr('Loading skills…')}</small>
+            : error ? <>
+              <small className="warning" role={page ? undefined : 'alert'}>{error}</small>
+              <button type="button" className="plain" disabled={busy}
+                onClick={page ? () => open({repo,hit,back:{request:page,expanded}}) : retry}>
+                {page ? tr('Inspect skills') : tr('Refresh list')}
+              </button>
+            </> : preview && count ? <>
+              <RepositoryToggle open={show} toggle={() => toggle(repo)} label={tr('Skills in this repository ({0})', count)} />
+              <InstallAll preview={preview} existing={existing} busy={busy} installing={installing?.ticket === preview.ticket}
+                install={paths => void install(preview, paths)} />
+            </> : <small>{tr('Skills in this repository ({0})', 0)}</small>}
+        </div>
+        {show && preview && count > 0 && <Choices key={preview.ticket} preview={preview} existing={existing} busy={busy}
+          installing={installing?.ticket === preview.ticket ? installing.path : ''}
+          install={paths => void install(preview, paths)} />}
+      </article>
+    })}
   </div>
 }

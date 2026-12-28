@@ -54,7 +54,7 @@ impl Action {
             Some("project_write" | "project_mkdir") => "write",
             Some("project_delete") => "edit",
             Some("project_fetch") => "search",
-            Some("project_mcp") => "tool",
+            Some("project_mcp" | "suggest_project_action") => "tool",
             Some("project_exec" | "project_git") => "command",
             Some("project_list") => "list",
             _ => "file",
@@ -62,7 +62,9 @@ impl Action {
         let path = call["arguments"]["path"].as_str().unwrap_or_default();
         let detail = if kind == "command" || kind == "tool" {
             let args = &call["arguments"];
-            if call["tool"] == "project_git" {
+            if call["tool"] == "suggest_project_action" {
+                "suggest_project_action".into()
+            } else if call["tool"] == "project_git" {
                 match args["action"].as_str() {
                     Some(action @ ("status" | "diff" | "log")) => format!("git {action}"),
                     _ => "git".into(),

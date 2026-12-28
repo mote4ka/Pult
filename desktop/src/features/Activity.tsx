@@ -15,7 +15,7 @@ export function duration(ms: number) {
 }
 
 export function tokenCount(tokens?: number | null) {
-  return tokens ? tokens.toLocaleString(locale) + tr(" tokens") : ''
+  return tokens != null ? tokens.toLocaleString(locale) + tr(" tokens") : ''
 }
 
 export function agentDuration(ms: number) {
@@ -178,7 +178,7 @@ function WorkLine({ job }: { job: Running }) {
     <span role="status" aria-label={state ?? tr('Thinking')}>
       <span aria-hidden="true">{label}…</span>
     </span>
-    <span className="work-stats">(<time>{duration(elapsed)}</time>{!!job.tokens && ' · ' + tokenCount(job.tokens)})</span>
+    <span className="work-stats">(<time>{duration(elapsed)}</time>{job.tokens != null && ' · ' + tokenCount(job.tokens)})</span>
   </div>
     {job.proxyPing !== undefined && <small className={job.proxyPing === null ? 'warning' : 'work-stats'}>
       {job.proxyPing === null ? tr('Proxy port did not respond') : tr('Proxy TCP · {0} ms', job.proxyPing)}

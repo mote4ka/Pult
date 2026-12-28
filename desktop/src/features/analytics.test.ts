@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest'
 import { estimates, forecast, imminent } from './forecast'
 import { QuotaJournal } from './quotaJournal'
-import { aggregate, midnights, monthUsage, period } from './report'
+import { aggregate, measuredTokens, midnights, monthUsage, partialTokens, period } from './report'
 import { monthlyTotals, parseFee, readFees } from './subscriptions'
 import type { Status } from './Usage'
 import type { Profile } from '../ipc/workspace'
@@ -14,6 +14,17 @@ const status = (checkedAt: number, left: number): Status => ({
 })
 
 beforeEach(() => localStorage.clear())
+
+it('counts parallel worker tokens per profile without adding user requests or wall time', () => {
+  const parent = {day:10, profile:'lead', project:'p', chat:'t', model:'m', tokens:35, requests:1, elapsed:80, timed:1, measured:1}
+  const workers = {...parent, profile:'worker',tokens:40, workerTokens:40, workerCalls:2, workerMeasured:1, requests:0, elapsed:0, timed:0, measured:0}
+  const {total,sorted} = aggregate([parent,workers],'profile','p')
+  expect(total).toMatchObject({requests:1,elapsed:80,tokens:75,workerTokens:40})
+  expect(sorted[0]?.[0]).toBe('worker')
+  expect(measuredTokens(total)).toBe(2)
+  expect(partialTokens(total)).toBe(true)
+  expect(monthUsage([parent,workers],10,11,'worker').total.tokens).toBe(40)
+})
 
 it('forecasts only after repeated declines and ignores duplicate readings', () => {
   const prior = [point(1000, 100), point(1900, 80)]
@@ -104,4 +115,17 @@ it('groups measured tokens by local date and profile and keeps incomplete days d
   expect(both.peak).toBe(100)
   expect(both.dates.get(leap)).toMatchObject({ requests:3, measured:2, tokens:100 })
   expect(monthUsage(rows, days[0]!, march, 'b').total).toMatchObject({ requests:1, measured:0 })
+})
+
+it('separates assistant use for the same model and counts cached and reasoning tokens once', () => {
+  const turn = { project:'p', profile:'first', chat:'a', model:'astra',
+    requests:1, measured:1, timed:1, tokens:120, elapsed:670, helperTokens:20, helperCalls:2, helperMeasured:1,
+    detailed:1, breakdown:{calls:2,input:80,cached:40,output:20,reasoning:10} }
+  const legacy = { project:'p', profile:'first', chat:'a', model:'astra',
+    requests:1, measured:1, timed:1, tokens:30, elapsed:570 }
+  const report = aggregate([turn,turn,legacy],'model','p')
+  expect(report.total).toMatchObject({requests:3, helperCalls:4, helperMeasured:2, helperTokens:40, tokens:270,
+    detailed:2, breakdown:{calls:4,input:160,cached:80,output:40,reasoning:20}})
+  expect(report.sorted).toEqual([['astra',report.total]])
+  expect(turn.breakdown.input).toBe(80)
 })

@@ -31,6 +31,9 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Progress {
+    pub(crate) orchestrator: Option<crate::chat::team::Link>,
+    pub(crate) team_usage: Vec<crate::analytics::WorkerUsage>,
+    pub(crate) breakdown: crate::analytics::Breakdown,
     pub(crate) skills: Vec<Value>,
     pub(crate) memory: Option<crate::memory::TurnMemory>,
     pub(crate) checks: Option<checks::Delegate>,
@@ -46,6 +49,7 @@ pub struct Progress {
     pub attachments: Vec<crate::attachments::Attachment>,
     pub tokens: Option<i64>,
     pub files: Option<FileArea>,
+    pub(crate) team: Option<crate::chat::team::Tools>,
     pub(crate) inbox: Option<tokio::sync::mpsc::Receiver<crate::chat::steer::FollowUp>>,
 }
 

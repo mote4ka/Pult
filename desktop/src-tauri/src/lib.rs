@@ -18,6 +18,7 @@ mod permissions;
 mod project_tools;
 mod providers;
 mod proxy;
+mod quick_actions;
 mod recovery;
 mod repository;
 mod schedules;
@@ -211,6 +212,7 @@ pub fn run() {
         .manage(Runtime::default())
         .manage(Approvals::default())
         .manage(chat::consultation::Consent::default())
+        .manage(chat::team::Board::default())
         .setup(|app| {
             let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
             let legacy = data_dir("PULT_DATA_DIR", || {
@@ -235,6 +237,8 @@ pub fn run() {
             workspace,
             local_data::local_document,
             memory::personal_memory,
+            quick_actions::quick_actions,
+            quick_actions::run_quick_action,
             providers::assistant_api::assistant_connection,
             ollama::ollama_models,
             ollama::ollama_chat,
@@ -276,9 +280,13 @@ pub fn run() {
             changes::preview_change,
             chat::codex_skills,
             library::shared_skills,
+            library::local::local_skills,
+            library::local::skill_repo_index,
             chat::sync_shared_skills,
             library::github::search_skill_repos,
+            library::github::skill_repo_info,
             library::preview_skills,
+            library::disk::preview_disk_skills,
             library::discard_skill_preview,
             library::install_skills,
             library::remove_skills,
@@ -302,6 +310,9 @@ pub fn run() {
             send_message,
             chat::consultation::approve_consultation,
             chat::consultation::consult,
+            chat::team::orchestrate,
+            chat::team::apply_team,
+            chat::team::discard_team,
             cancel_turn
         ])
         .run(tauri::generate_context!())

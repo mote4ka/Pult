@@ -4,6 +4,7 @@ import { locale, tr } from '../i18n'
 import type { Snapshot } from '../ipc/workspace'
 import { ChartNoAxesCombined } from 'lucide-react'
 import { aggregate, measuredTokens, partialTokens, midnights, period, type Group, type Totals, type DailyRow } from './report'
+import { TokenDetails } from './TokenDetails'
 import { TokenHeatmap } from './TokenHeatmap'
 import './analytics.css'
 
@@ -22,6 +23,14 @@ function metrics(row: Totals) {
     measuredTokens(row) ? row.tokens.toLocaleString(locale) + (partialTokens(row) ? '*' : '') : '—',
     row.timed ? duration(row.elapsed) + (row.timed < row.requests ? '*' : '') : '—',
   ]
+}
+
+function assistantMetrics(row: Totals) {
+  if (!row.helperCalls) return '—'
+  const measured = row.helperMeasured ?? 0
+  const calls = (measured < row.helperCalls ? measured + '/' : '') + row.helperCalls.toLocaleString(locale)
+  const tokens = measured ? row.helperTokens?.toLocaleString(locale) : undefined
+  return (tokens ?? '—') + ' · ' + calls
 }
 
 function ModelShare({row, total}: {row: Totals, total: Totals}) {
@@ -101,20 +110,24 @@ export function UsageReport({ data, now }: { data: Snapshot, now: Date }) {
       {recent.pending || (!sorted.length ? <small>{tr('No requests in this period.')}</small> : <>
         <div className="report-totals">{metrics(total).map((value, i) =>
           <div key={i}><small>{headers[i]}</small><strong>{value}</strong></div>)}</div>
+        <TokenDetails row={total} />
         <div className="report-scroll">
           <table>
             <thead><tr><th scope="col">{tr(groups[group])}</th>{headers.map(h => <th key={h} scope="col">{h}</th>)}
-              {!!total.helperCalls && <th scope="col">{tr('Assistant calls')}</th>}</tr></thead>
+              {!!total.workerCalls && <th scope="col">{tr('Worker tokens')}</th>}
+              {!!total.helperCalls && <th scope="col"><span>{tr('Assistant tokens')}</span> · <span>{tr('Assistant calls')}</span></th>}</tr></thead>
             <tbody>{sorted.map(([id, row]) => <tr key={id}>
               <th scope="row">{group === 'model' ? <>
                 {id || tr('Model not recorded')}
                 <ModelShare row={row} total={total} />
               </> : names.get(id) ?? tr('Archived profile')}</th>
               {metrics(row).map((value, i) => <td key={i}>{value}</td>)}
-              {!!total.helperCalls && <td>{row.helperCalls?.toLocaleString(locale) ?? '—'}</td>}
+              {!!total.workerCalls && <td>{row.workerMeasured ? row.workerTokens?.toLocaleString(locale) : '—'}</td>}
+              {!!total.helperCalls && <td>{assistantMetrics(row)}</td>}
             </tr>)}</tbody>
           </table>
         </div>
+        {!!total.workerCalls && <small>{tr('Worker usage recorded for {0} of {1} assignments. Requests and time count once per team.', total.workerMeasured ?? 0, total.workerCalls)}</small>}
         {!!total.helperCalls && <small>
           {tr('Tokens include assistants. Usage recorded for {0} of {1} assistant calls. Requests and time refer to the main chat.', total.helperMeasured ?? 0, total.helperCalls)}
         </small>}

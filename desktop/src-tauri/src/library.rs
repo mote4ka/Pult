@@ -1,7 +1,10 @@
 //! One application library, visible through the working directory shared by
 //! Pult's Codex sessions. Profile homes and project folders stay untouched.
 mod archive;
+pub(crate) mod disk;
+pub(crate) mod local;
 mod repair;
+mod tree;
 pub(crate) use repair::repair;
 pub(crate) mod github;
 
@@ -67,6 +70,22 @@ fn repository(raw: &str) -> Result<String> {
     Ok(raw.to_ascii_lowercase())
 }
 
+// Disk sources use an owner that GitHub cannot accept.
+fn package_id(raw: &str) -> Result<String> {
+    if let Some(name) = raw.strip_prefix("_local/") {
+        if component(name)
+            && name.len() <= 100
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_.".contains(c))
+        {
+            return Ok(raw.into());
+        }
+        return Err(INVALID);
+    }
+    repository(raw)
+}
+
 fn key(repo: &str) -> String {
     repo.replace('/', "+")
 }
@@ -75,7 +94,7 @@ fn data(store: &Store) -> Result<&Path> {
     store.file.parent().ok_or(STORAGE)
 }
 
-fn plain(path: &Path, dir: bool) -> Result<()> {
+pub(crate) fn plain(path: &Path, dir: bool) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(|_| STORAGE)?;
     #[cfg(windows)]
     {
@@ -147,7 +166,7 @@ fn read_pack(path: &Path) -> Result<Pack> {
     let mut pack: Pack =
         serde_json::from_str(&read_text(&path.join("pult.json"), 2 * 1024 * 1024)?)
             .map_err(|_| STORAGE)?;
-    if repository(&pack.repo)? != pack.repo
+    if package_id(&pack.repo)? != pack.repo
         || path.file_name().and_then(|s| s.to_str()) != Some(key(&pack.repo).as_str())
         || pack.skills.iter().any(|e| !component(&e.name))
     {
@@ -259,7 +278,7 @@ impl Browser {
 }
 
 #[derive(Default)]
-pub(crate) struct Library(Mutex<[Browser; github::PAGE_SIZE + 1]>);
+pub(crate) struct Library(Mutex<[Browser; github::MAX_PAGE_SIZE + 2]>);
 
 #[tauri::command]
 pub(crate) fn discard_skill_preview(library: State<'_, Library>, ticket: String) -> Result<()> {
@@ -270,7 +289,7 @@ pub(crate) fn discard_skill_preview(library: State<'_, Library>, ticket: String)
         .iter_mut()
         .enumerate()
     {
-        slot.discard(&ticket, index != 0);
+        slot.discard(&ticket, index != 0 && index <= github::MAX_PAGE_SIZE);
     }
     Ok(())
 }
@@ -287,6 +306,9 @@ pub(crate) async fn preview_skills(
     // Slot 0 is for a direct repository. Each search result has its own
     // bounded snapshot so another download cannot invalidate its install button.
     let index = slot.unwrap_or_default();
+    if index > github::MAX_PAGE_SIZE {
+        return Err(STALE);
+    }
     uuid::Uuid::parse_str(&batch).map_err(|_| STALE)?;
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     let (request, cached) = {
@@ -302,22 +324,15 @@ pub(crate) async fn preview_skills(
     let preview = if let Some(cached) = cached {
         cached
     } else {
-        static SEARCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-        static DIRECT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let queue = if index == 0 { &DIRECT } else { &SEARCH };
-        let fetch = async {
-            let permit = queue.acquire().await.map_err(|_| STALE)?;
-            let bytes = github::archive_bytes(&repo, None, index > 0).await?;
-            Ok::<_, Failure>((permit, bytes))
-        };
-        let (_permit, bytes) = tokio::select! {
+        let (revision, snapshot) = tokio::select! {
             biased;
             _ = cancelled => return Err(STALE),
-            result = fetch => result?,
+            result = github::download(&repo, None, index > 0) => match result {
+                // No usable skills is a valid result, distinct from a network failure.
+                Err(err) if err.0 == archive::EMPTY.0 => return Ok(serde_json::Value::Null),
+                other => other?,
+            },
         };
-        // Once started, blocking decompression cannot be cancelled. Keep its
-        // permit until completion and reject a stale result at publish time.
-        let (revision, snapshot) = github::unpack(bytes, None, index > 0).await?;
         Preview {
             ticket: uuid::Uuid::new_v4().to_string(),
             repo,
@@ -477,7 +492,7 @@ pub(crate) async fn remove_skills(
 fn uninstall(data: &Path, repo: &str, revision: &str) -> Result<()> {
     let dir = root(data, false)?
         .ok_or(STALE)?
-        .join(key(&repository(repo)?));
+        .join(key(&package_id(repo)?));
     let current = read_pack(&dir)?;
     if current.repo != repo || current.revision != revision {
         return Err(STALE);

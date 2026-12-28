@@ -1,3 +1,5 @@
+import { resetTeam, teamBusy, teamPending, useTeams } from './state/team'
+import { QuickActions, type QuickPanel } from './features/QuickActions'
 import { useNightStatus } from './features/NightMode'
 import { Schedules } from './features/Schedules'
 import { Local } from './local/Local'
@@ -8,7 +10,7 @@ import { useTabStyle } from './features/TabSettings'
 import { useChatTabs } from './state/chatTabs'
 import { Workbench } from './features/Workbench'
 import { locale, tr, useLanguage } from './i18n'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { QueueRunner } from './features/QueueRunner'
 import { DraftBook } from './state/drafts'
 import { draftTargets, type DraftTarget } from './state/draftAccess'
@@ -41,8 +43,8 @@ import { available, canUse, until, useWorkspace } from './state/workspace'
 import { maskProfile, useTray } from './state/daily'
 import { Preferences, readSettings, useReminders } from './features/Preferences'
 import { useStreams } from './state/streams'
-import { hasDraft } from './state/attachments'
-import { emptyChat, useRouting } from './state/routing'
+import { blankDraft, hasDraft } from './state/attachments'
+import { draftKey, emptyChat, useRouting } from './state/routing'
 import { Avatar, Dialogs } from './features/Dialogs'
 import type { Dialog } from './features/Dialogs'
 
@@ -122,6 +124,7 @@ function Workspace() {
   const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null)
   const [ollama, showOllama] = useState(false)
   const tabStyle = useTabStyle()
+  const actions = useRef<QuickPanel>(null)
   const [workbench, inspect] = useState(false)
   const [welcome, showWelcome] = useState(needsThemeChoice)
   const [settings, configure] = useState(readSettings)
@@ -143,15 +146,20 @@ function Workspace() {
   useEffect(() => { if (local) library.open() }, [projectId, chatId])
   useEffect(() => {
     if (!source) return
-    book.retain(new Set(source.chats.map(c => c.id)))
+    const ids = new Set(source.chats.map(c => c.id))
+    book.retain(ids)
+    for (const team of Object.values(useTeams.getState().jobs)) {
+      if (team && !ids.has(team.input.chat)) resetTeam(team)
+    }
   }, [source, book])
   const [dialog, openDialog] = useState<Dialog | null>(null)
   const [pool, showPool] = useState(false)
   function hasJob(id: string) {
-    return !!useStreams.getState().jobs[id] || useAgents.getState().tasks.some(t => t.chat === id)
+    return teamBusy(useTeams.getState().jobs[id]) || !!useStreams.getState().jobs[id] || useAgents.getState().tasks.some(t => t.chat === id)
   }
   const detached = useAgents(s => s.tasks.some(t => t.chat === chatId))
-  const answering = useStreams(s => !!chatId && !!s.jobs[chatId]) || detached
+  const teamActive = useTeams(s => !!chatId && teamBusy(s.jobs[chatId]))
+  const answering = useStreams(s => !!chatId && !!s.jobs[chatId]) || detached || teamActive
   const [setupId, setSetupId] = useState<string | null>()
   const { journal, reminder, forecasts } = useReminders(data?.profiles, accounts, settings, now, !!setupId || welcome)
   function setPool(value: boolean) {
@@ -188,7 +196,7 @@ function Workspace() {
   const [composers, resetComposer] = useState<Record<string, number>>({})
   async function create(id: string, group?: string) {
     const { status } = useStreams.getState()
-    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !status[c.id] && emptyChat(c, book))
+    const blank = data?.chats.find(c => c.project === id && (c.group ?? undefined) === group && !hasJob(c.id) && !teamPending(useTeams.getState().jobs[c.id]) && !status[c.id] && emptyChat(c, book))
     if (blank) {
       for (const [key, text] of routing.drafts) {
         if (!hasDraft(text) && JSON.parse(key)[0] === blank.id) book.put(key)
@@ -284,7 +292,7 @@ function Workspace() {
       if (!destination || !conversation || conversation.archived || !available(destination, profile)) return false
       const { current } = routing.resolve(destination, data.profiles, conversation)
       if (current.id !== profile.id || current.identity !== account.identity) {
-        if (hasJob(item.id) || !await routing.choose(destination, conversation, profile, false)) return false
+        if (hasJob(item.id) || !await routing.choose(destination, conversation, profile, false, 'open-draft')) return false
       }
       library.open()
       useWorkspace.getState().select(destination.id, conversation.id)
@@ -327,6 +335,19 @@ function Workspace() {
   }
   const count = profiles.filter(p => available(project, p)).length
   const ready = profiles.filter(p => available(project, p) && accounts[p.id]?.ready).length
+  const recipient = routing.resolve(project, profiles, chat)
+  const actionProfile = !recipient.changed && !project.blocked.includes(recipient.current.id) ? recipient.profile : undefined
+  const actionDraft = chat && !local && !pool && actionProfile && recipient.current.identity
+    ? draftKey(chat.id, recipient.current.id, recipient.current.identity) : undefined
+  function appendDiagnostic(text: string) {
+    if (!actionDraft) return false
+    const draft = book.entries.get(actionDraft) ?? blankDraft
+    const merged = [draft.text, text].filter(Boolean).join('\n\n')
+    if (merged.length > 32000) return false
+    book.put(actionDraft, { ...draft, text: merged, restored: false })
+    refreshDrafts(n => n + 1)
+    return true
+  }
   const showTabs = !local && !pool && tabs.panes.length > 0
   const projectActions = [
     ...!pool && chat ? [{ text: tr('Task card'), icon: ClipboardList, run: () => open({ kind: 'task', chat }) }] : [],
@@ -391,6 +412,8 @@ function Workspace() {
             {!pool && <button className="icon" aria-label={tr("Create chat")} title={tr("New chat")} onClick={() => void create(project.id)}><SquarePen /></button>}
           </div>
         </>}
+        <QuickActions panel={actions} project={project} data={data} profile={actionProfile}
+          hidden={!!local} draft={actionDraft && !book.entries.get(actionDraft)?.preparing && !answering ? appendDiagnostic : undefined} />
         <Schedules data={data} project={project} chat={local ? undefined : chat} accounts={accounts} routing={routing}
           checking={checking} reviewing={review?.chat} background={settings.backgroundAgents} refresh={refreshUsage} />
         <AgentQueue data={data} enabled={settings.backgroundAgents} settings={() => showPreferences('General')}
@@ -485,6 +508,7 @@ function Workspace() {
             const pendingReview = review?.chat === conversation.id ? review : undefined
             return <Chat key={conversation.id + ':' + (composers[conversation.id] ?? 0)} chat={conversation} secondary={!focused}
               project={tabs.projects.get(conversation.project)!} profiles={profiles} routing={routing} accounts={accounts} forecasts={forecasts}
+              actions={focused && project.files && project.id === conversation.project ? query => actions.current?.open(query) : undefined}
               background={settings.backgroundAgents} theme={themes.theme} effect={themes.effect}
               glass={themes.glass && themes.theme === themes.active} refresh={refreshUsage} guide={guide}
               manageDrafts={manageDrafts} openPermissions={() => showPreferences('Agent permissions')}

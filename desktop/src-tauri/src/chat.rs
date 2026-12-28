@@ -8,6 +8,7 @@ mod reconnect;
 pub(crate) mod service;
 pub(crate) mod sound;
 pub(crate) mod steer;
+pub(crate) mod team;
 pub(crate) mod telegram;
 
 use crate::{
@@ -52,6 +53,7 @@ pub struct Runtime {
 enum Slot {
     Login,
     Local,
+    Quick(String),
     Chat(String),
 }
 
@@ -135,6 +137,15 @@ impl Runtime {
         operation: &str,
     ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
         self.register(Slot::Local, "ollama", operation)
+    }
+
+    pub(crate) fn register_quick(
+        &self,
+        project: &str,
+        profile: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Quick(project.into()), profile, operation)
     }
 
     fn register_chat(
@@ -442,6 +453,14 @@ impl Store {
                 e.0,
             ),
         };
+        if !progress.team_usage.is_empty() {
+            tx.execute(
+                "INSERT INTO turn_context_info(turn,session_hash,info) VALUES(?1,'',json_object('shared',json_array(),'teamUsage',json(?2)))
+                 ON CONFLICT(turn) DO UPDATE SET info=json_set(info,'$.teamUsage',json(?2))",
+                params![id,serde_json::json!(&progress.team_usage).to_string()],
+            )?;
+        }
+        progress.breakdown.record(&tx, id, progress.tokens)?;
         checkpoint::details(
             &tx,
             id,
@@ -567,6 +586,14 @@ async fn inspect(cfg: &Config) -> Result<Account> {
 pub async fn inspect_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
+    profile: String,
+) -> Result<Account> {
+    inspect_cached_profile(&state, &runtime, profile).await
+}
+
+async fn inspect_cached_profile(
+    state: &Store,
+    runtime: &Runtime,
     profile: String,
 ) -> Result<Account> {
     let _guard = runtime.inspection(&profile)?.lock_owned().await;
@@ -803,9 +830,11 @@ async fn run_project(
     mut request: Request,
     session: Option<String>,
     stream: Channel<Event>,
-    checked: Option<Config>,
-    overnight: Option<(night::Mode, bool)>,
+    background: Option<(Config, Option<(night::Mode, bool)>)>,
+    mut team: Option<&mut team::Runner>,
 ) -> Result<()> {
+    let (checked, overnight) = background.unzip();
+    let overnight = overnight.flatten();
     let started = std::time::Instant::now();
     let mut prompt = request.prompt()?;
     let (_registration, mut stop) =
@@ -856,6 +885,16 @@ async fn run_project(
     }
     match &overnight {
         Some((night::Mode::Watch { .. }, _)) => progress.watch_quota = true,
+        Some((mode @ night::Mode::Transfer { chain, .. }, _)) => {
+            if client.status.windows.is_empty()
+                || client.status.windows.iter().any(|w| w.left <= 0.0)
+            {
+                return Err(STALE);
+            }
+            (prompt, progress.context_info.shared) = night::pool::prompt(state, &request, chain)?;
+            night::validate(state, &request, mode, true)?;
+            progress.watch_quota = true;
+        }
         Some((mode @ night::Mode::Resume { head, .. }, _)) => {
             if client.status.windows.is_empty()
                 || client.status.windows.iter().any(|w| w.left <= 0.0)
@@ -882,6 +921,16 @@ async fn run_project(
             &mut prompt,
         )?;
     }
+    let mut dispatcher = None;
+    if let Some(runner) = team.as_ref() {
+        let (link, rx) = tokio::select! {
+            biased;
+            _ = &mut stop => return Err(STOP),
+            res = Box::pin(runner.connect(state, runtime, &client.status)) => res?,
+        };
+        progress.orchestrator = Some(link);
+        dispatcher = Some(rx);
+    }
     let id = state.begin(&request)?;
     progress.checkpoint = Some(checkpoint::Checkpoint::new(
         state.clone(),
@@ -894,11 +943,21 @@ async fn run_project(
         progress.context_info.shared = review.shared;
     }
     progress.attachments = std::mem::take(&mut request.attachments);
+    // Keep the same thread, checkpoint and stop signal for the entire turn.
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res = client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream) => res,
+        res = Box::pin(client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream)) => res,
+        _=async {
+            if let (Some(runner),Some(rx))=(team.as_mut(), dispatcher) {
+                // Allocate the dispatcher only on team turns. select! stores even disabled branches.
+                Box::pin(runner.serve(state,runtime,rx)).await;
+            }
+        }, if team.is_some() => Err(STOP),
     };
+    if let Some(runner) = team {
+        runner.collect(id, &mut progress);
+    }
     let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
     state.complete(id, &outcome, &progress, elapsed)?;
@@ -940,6 +999,30 @@ mod tests {
         }
     }
     #[test]
+    fn project_turn_has_a_bounded_future() {
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let runtime = Runtime::default();
+        // Tauri wraps and moves this future before the first poll. In 0.33.0
+        // it was 163 KiB, enough to overflow the Windows worker stack.
+        fn size<F: std::future::Future>(_: impl FnOnce() -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let bytes = size(|| {
+            run_project(
+                &db,
+                &runtime,
+                request(),
+                None,
+                Channel::new(|_| Ok(())),
+                None,
+                None,
+            )
+        });
+        eprintln!("project turn future: {bytes} bytes");
+        assert!(bytes < 32 * 1024, "project turn future uses {bytes} bytes");
+    }
+
+    #[test]
     fn only_the_confirmed_text_can_be_sent_to_its_original_recipient() {
         let dir = tempfile::tempdir().unwrap();
         let db = Store {
@@ -980,6 +1063,50 @@ mod tests {
         );
         db.begin(&c).unwrap();
         assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
+    }
+
+    #[test]
+    fn stopped_turn_keeps_prior_delivery_receipts_but_not_the_cursor() {
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let mut r = request();
+        r.revision = db.workspace().unwrap().revision;
+        let first = db.begin(&r).unwrap();
+        db.finish(first, &Ok(("Answer".into(), "s1".into())), "")
+            .unwrap();
+        r.operation = uuid::Uuid::new_v4().to_string();
+        r.revision = db.workspace().unwrap().revision;
+        let second = db.begin(&r).unwrap();
+        let mut progress = Progress::default();
+        progress
+            .context_info
+            .shared
+            .push(crate::context_log::Source {
+                id: first,
+                shortened: true,
+            });
+        db.complete(second, &Ok(("Next".into(), "s2".into())), &progress, 1)
+            .unwrap();
+        r.operation = uuid::Uuid::new_v4().to_string();
+        r.revision = db.workspace().unwrap().revision;
+        let third = db.begin(&r).unwrap();
+        db.finish(third, &Err(STOP), "").unwrap();
+        let rows = db.history(&r.chat).unwrap();
+        assert!(rows
+            .iter()
+            .all(|t| t.cursor.is_none() && t.context_info.is_none()));
+        assert_eq!(rows[1].delivered_to.as_deref(), Some("A"));
+        let shared = &rows[1].timeline.as_ref().unwrap().shared;
+        assert!(shared.len() == 1 && shared[0].id == first && shared[0].shortened);
+        assert!(rows[2].delivered_to.is_none());
+        db.open()
+            .unwrap()
+            .execute("UPDATE profile_logins SET identity='B'", [])
+            .unwrap();
+        assert!(db
+            .history(&r.chat)
+            .unwrap()
+            .iter()
+            .all(|t| t.delivered_to.is_none()));
     }
 
     #[test]
@@ -1428,6 +1555,70 @@ mod tests {
         }
         let history = serde_json::to_string(&db.history("first").unwrap()).unwrap();
         assert!(!history.contains("personal preference"));
+    }
+
+    #[test]
+    fn reviewed_interruptions_belong_to_one_chat_and_only_count_after_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("empty"),
+        };
+        let tokens = Approvals::default();
+        let mut sources = Vec::new();
+        for failure in [Failure("connection lost"), STOP] {
+            let mut r = request();
+            r.revision = db.workspace().unwrap().revision;
+            let id = db.begin(&r).unwrap();
+            db.finish(id, &Err(failure), "partial").unwrap();
+            sources.push(crate::context_log::Source {
+                id,
+                shortened: false,
+            });
+        }
+        let snapshot = db
+            .apply(
+                db.workspace().unwrap().revision,
+                crate::domain::Change::CreateChat {
+                    group: None,
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let review = |chat: &str| Review {
+            project: "first".into(),
+            chat: chat.into(),
+            profile: "codex".into(),
+            identity: "A".into(),
+            version: "1".into(),
+            fresh: false,
+            context: "Reviewed partial answer and steps".into(),
+            shared: sources.clone(),
+            revision: snapshot.revision,
+            stamp: None,
+        };
+        let other = snapshot.chats.iter().find(|c| c.id != "first").unwrap();
+        assert!(tokens.issue(&db, review(&other.id)).is_err());
+        let mut duplicate = review("first");
+        duplicate.shared.push(sources[1].clone());
+        assert!(tokens.issue(&db, duplicate).is_err());
+        let token = tokens.issue(&db, review("first")).unwrap();
+        let mut r = request();
+        r.revision = snapshot.revision;
+        r.context = review("first").context;
+        r.approval = Some(token);
+        r.authorize_context(&tokens).unwrap();
+        let id = db.begin(&r).unwrap();
+        let mut progress = Progress::default();
+        progress.context_info.shared = r.review.take().unwrap().shared;
+        assert!(crate::context_log::active(&db.open().unwrap(), "first")
+            .unwrap()
+            .is_empty());
+        db.complete(id, &Ok(("ok".into(), "session".into())), &progress, 1)
+            .unwrap();
+        let active = crate::context_log::active(&db.open().unwrap(), "first").unwrap();
+        assert_eq!(active[&id].turns, vec![id]);
+        assert_eq!(active[&id].shared.len(), 2);
     }
 
     #[test]

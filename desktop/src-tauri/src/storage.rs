@@ -592,12 +592,13 @@ impl Store {
         let turns = db
             .prepare(
                 "SELECT t.id, t.profile, t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor,
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor, login.identity AS delivered_to,
                     (SELECT json_group_array(json_array(ai.id, ai.delivery) ORDER BY ai.rowid)
                      FROM agent_images ai WHERE ai.turn=t.id AND ai.delivery IS NOT NULL) AS deliveries
              FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
              LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
+             LEFT JOIN profile_logins login ON login.profile=t.profile AND login.identity=t.identity AND t.state='done'
              WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
@@ -609,6 +610,7 @@ impl Store {
                     steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     attachments:r.get::<_,Option<String>>("previews")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     cursor: r.get("cursor")?,
+                    delivered_to: r.get("delivered_to")?,
                     context_info: context_info.remove(&r.get::<_, i64>("id")?),
                     id: r.get("id")?,
                     profile: r.get("profile")?,

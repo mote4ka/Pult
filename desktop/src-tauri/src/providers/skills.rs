@@ -62,6 +62,46 @@ impl Catalog {
         })
     }
 
+    fn read_manifest(&self, requested: &Path, roots: &[std::path::PathBuf]) -> Result<String> {
+        let skill = self
+            .skills
+            .iter()
+            .find(|s| s.enabled && Path::new(&s.path) == requested)
+            .ok_or(NOT_ENABLED)?;
+        let file = Path::new(&skill.path);
+        if !file.is_absolute() || file.file_name() != Some("SKILL.md".as_ref()) {
+            return Err(NOT_ENABLED);
+        }
+        let root = roots
+            .iter()
+            .find(|root| file.starts_with(root))
+            .ok_or(NOT_ENABLED)?;
+        let parent = file.parent().ok_or(NOT_ENABLED)?;
+        // Walk from the trusted profile/work directory. Reject symlinks and
+        // Windows reparse points, even when they occur before the skill folder.
+        let mut current = root.parent().ok_or(NOT_ENABLED)?.to_owned();
+        if current.ends_with(".agents/skills") {
+            current.pop();
+        }
+        if current.ends_with(".agents") {
+            current.pop();
+        }
+        crate::library::plain(&current, true)?;
+        for part in parent
+            .strip_prefix(&current)
+            .map_err(|_| NOT_ENABLED)?
+            .components()
+        {
+            if !matches!(part, std::path::Component::Normal(_)) {
+                return Err(NOT_ENABLED);
+            }
+            current.push(part);
+            crate::library::plain(&current, true)?;
+        }
+        crate::library::plain(file, false)?;
+        crate::files::FileArea::read_skill_manifest(parent)
+    }
+
     fn target(&self, change: &Change) -> Result<&Skill> {
         self.skills
             .iter()
@@ -162,6 +202,25 @@ pub(crate) async fn catalog(config: &Config, change: Option<Change>) -> Result<C
     .map_err(|_| UNAVAILABLE)?
 }
 
+// Resolve the exact, enabled manifest lazily, without consuming messages
+// on the active turn's app-server connection. No general hidden-file access.
+pub(crate) fn roots(config: &Config) -> Vec<std::path::PathBuf> {
+    let mut paths = vec![
+        config.dir.join("skills"),
+        config.cwd.join(".agents/skills/pult"),
+    ];
+    if let Some(home) = std::env::home_dir() {
+        paths.push(home.join(".agents/skills"));
+    }
+    paths
+}
+
+pub(crate) async fn manifest(config: &Config, path: &Path) -> Result<String> {
+    catalog(config, None)
+        .await?
+        .read_manifest(path, &roots(config))
+}
+
 impl Client {
     pub(crate) async fn skill_inputs(&mut self, config: &Config, text: &str) -> Result<Vec<Value>> {
         let names = mentions(text);
@@ -207,6 +266,55 @@ mod tests {
             {"name":"demo","description":"Example","scope":"user","path":root.join("demo/SKILL.md"),"enabled":true,"interface":{"iconSmall":"ignored"}},
             {"name":"off","description":"Disabled","scope":"system","path":root.join("off/SKILL.md"),"enabled":false}
         ],"errors":[{"path":"broken/SKILL.md","message":"private excerpt"}]}]})
+    }
+
+    #[test]
+    fn only_enabled_manifests_in_trusted_roots_are_readable() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".agents/skills");
+        let roots = [root.clone()];
+        let list = Catalog::parse(sample(&root), &root).unwrap();
+        for folder in ["demo", "off", "unknown"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("SKILL.md"), "example").unwrap();
+        }
+        let demo = root.join("demo/SKILL.md");
+        assert_eq!(list.read_manifest(&demo, &roots).unwrap(), "example");
+        assert!(list
+            .read_manifest(&demo, &[temp.path().join("unrelated")])
+            .is_err());
+        for path in [
+            "off/SKILL.md",
+            "unknown/SKILL.md",
+            "demo/other.md",
+            "demo/../off/SKILL.md",
+        ] {
+            assert!(list.read_manifest(&root.join(path), &roots).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_even_when_the_manifest_is_in_the_catalog() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let other = temp.path().join("elsewhere");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("SKILL.md"), "outside").unwrap();
+        for link_directory in [true, false] {
+            let root = temp.path().join(link_directory.to_string()).join("skills");
+            let list = Catalog::parse(sample(&root), &root).unwrap();
+            let folder = root.join("demo");
+            let file = folder.join("SKILL.md");
+            fs::create_dir_all(&root).unwrap();
+            if link_directory {
+                symlink(&other, &folder).unwrap();
+            } else {
+                fs::create_dir(&folder).unwrap();
+                symlink(other.join("SKILL.md"), &file).unwrap();
+            }
+            assert!(list.read_manifest(&file, &[root]).is_err());
+        }
     }
 
     #[test]
@@ -300,6 +408,8 @@ mod tests {
         assert_eq!(count, 0);
         assert_eq!(paths.len(), 2);
         assert!(fresh.includes_shared(&paths) && again.includes_shared(&paths));
+        assert!(again.read_manifest(&expected, &roots(&first)).is_err());
+        assert!(fresh.read_manifest(&expected, &roots(&first)).is_ok());
         let other = fresh.inputs(&[name]).unwrap();
         assert_eq!(other.len(), 1);
         assert!(codex::same_dir(&other[0]["path"], &expected));

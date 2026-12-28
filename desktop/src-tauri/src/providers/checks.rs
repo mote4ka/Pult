@@ -272,6 +272,34 @@ fn parse_plan(answer: &str, names: &[&str]) -> Result<Vec<usize>> {
     Ok(order)
 }
 
+pub(crate) const LOCAL: &[&str] = &[
+    "npm:check",
+    "npm:lint",
+    "npm:test",
+    "npm:build",
+    "npm:build:web",
+    "npm:tauri:build",
+    "cargo:check",
+    "cargo:test",
+    "cargo:clippy",
+    "cargo:build",
+    "cargo:release",
+    "pytest",
+];
+
+// A button may only reference the local subset. Never persist a remote run or command line.
+pub(crate) fn local_commands() -> Vec<(&'static str, String)> {
+    LOCAL
+        .iter()
+        .filter_map(|id| match Check::parse(id).ok()? {
+            Check::Local(name, program, args) => {
+                Some((name, format!("{program} {}", args.join(" "))))
+            }
+            Check::Actions(_) => None,
+        })
+        .collect()
+}
+
 enum Check {
     Local(&'static str, &'static str, &'static [&'static str]),
     Actions(github::Run),
@@ -433,7 +461,7 @@ impl Totals {
     }
 }
 
-fn check_access(area: &FileArea) -> Result<()> {
+pub(crate) fn check_access(area: &FileArea) -> Result<()> {
     let grant = &area.grant;
     let db = grant.store.open()?;
     grant.check(&db)?;
@@ -456,11 +484,22 @@ fn evidence(output: &str) -> String {
     let start = text
         .iter()
         .position(|line| {
-            let l = line.to_lowercase();
-            l.contains("error")
-                || l.contains("failed")
-                || l.contains("panic")
-                || l.contains("failure")
+            let trimmed = line.trim_start();
+            trimmed.starts_with("FAIL ")
+                || trimmed.starts_with("error[")
+                || trimmed.starts_with("error:")
+                || trimmed.contains("error TS")
+                || trimmed.contains("panicked at")
+                || trimmed.contains("AssertionError:")
+        })
+        .or_else(|| {
+            text.iter().position(|line| {
+                let l = line.to_lowercase();
+                l.contains("error")
+                    || l.contains("failed")
+                    || l.contains("panic")
+                    || l.contains("failure")
+            })
         })
         .unwrap_or(text.len().saturating_sub(12))
         .saturating_sub(1);
@@ -499,13 +538,13 @@ fn evidence(output: &str) -> String {
         .collect()
 }
 
-async fn batch(
+pub(crate) async fn batch(
     progress: &mut Progress,
     args: &Value,
     stream: &Channel<Event>,
     id: &str,
     code: &mut Option<i64>,
-) -> Result<String> {
+) -> Result<Value> {
     let request: Batch = serde_json::from_value(args.clone()).map_err(|_| INVALID)?;
     let checks = request.checks()?;
     let delegate = progress
@@ -549,7 +588,7 @@ async fn batch(
             Ok(()) => match check {
                 Check::Local(_, program, argv) => {
                     let p = json!({"tool":"project_exec","arguments":{"program":program,"args":argv,"cwd":request.cwd,"folder":request.folder}});
-                    let (reply, exit) = area.call(&p, stream).await;
+                    let (reply, exit) = area.checked_call(&p, stream, true, None).await;
                     (
                         reply["contentItems"][0]["text"]
                             .as_str()
@@ -626,7 +665,7 @@ async fn batch(
             break;
         }
     }
-    Ok(json!({"checks":report,"requested":checks.len(),"returnToMain":*code!=Some(0)}).to_string())
+    Ok(json!({"checks":report,"requested":checks.len(),"returnToMain":*code!=Some(0)}))
 }
 
 pub fn matches(p: &Value) -> bool {
@@ -645,7 +684,11 @@ pub async fn dispatch(
         code = None;
     }
     let success = code == Some(0);
+    if let (true, Ok(report), Some(area)) = (success, &result, &progress.files) {
+        crate::quick_actions::after_checks(area, &p["arguments"], report);
+    }
     let text = result
+        .map(|r| r.to_string())
         .unwrap_or_else(|e| format!("Return to main agent. {} Do not automatically retry.", e.0));
     (
         json!({"success":success,"contentItems":[{"type":"inputText","text":text}]}),
@@ -750,6 +793,11 @@ mod tests {
         ));
         assert!(!brief.contains("abc"));
         assert!(brief.len() <= 1800);
+        let noisy = format!(
+            "1 failed\n{}\n FAIL src/test.ts\nAssertionError: expected 2",
+            "passed\n".repeat(40)
+        );
+        assert!(evidence(&noisy).contains("expected 2"));
     }
 
     #[test]

@@ -11,6 +11,7 @@ import type { Turn } from '../ipc/workspace'
 import { copyItem, useMenu } from './ContextMenu'
 import { SentImages } from './AgentImages'
 import { Files } from './Attachments'
+import { TurnDetails } from './TokenDetails'
 import { duration, FileChanges, Steps, tokenCount } from './Activity'
 
 const MathMarkdown = lazy(() => import('./MathMarkdown'))
@@ -77,9 +78,10 @@ export const Message = memo(function Message({ turn: t, name, running }: { turn:
         {t.answer && <CopyText value={t.answer} label={tr("Copy reply")} />}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>
         {t.elapsed != null && <small className="task-stats" title={tr("Duration and token count reported by Codex, including input context")}>
-          <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
+          <time>{duration(t.elapsed)}</time>{t.timeline?.helperUsage && ' · ' + tr('Main chat')}{t.tokens != null ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
         </small>}
       </div>
+      {!running && <TurnDetails turn={t} />}
     </div>
   </article>
 })

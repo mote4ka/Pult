@@ -44,7 +44,7 @@
   container: toolbar / inline-size;
   flex-wrap: wrap;
   row-gap: 0;
-  padding: 0 10px 1px;
+  padding: 0 var(--chat-inset) 1px;
   border-bottom: 1px solid var(--edge);
   overflow-x: auto;
   scrollbar-width: none;
@@ -62,8 +62,8 @@
 }
 .pane-bars {
   order: -1;
-  flex: 0 0 calc(100% + 20px);
-  margin-inline: -10px;
+  flex: 0 0 calc(100% + 2 * var(--chat-inset));
+  margin-inline: calc(-1 * var(--chat-inset));
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -182,6 +182,5 @@
 }
 .tab-drop[data-side=left] { right: 50%; }
 .tab-drop[data-side=right] { left: 50%; }
-.paired .dock { width: calc(100% - 16px); }
 .paired .pane-content .editor-actions { gap: 3px; flex-wrap: wrap; }
 .paired .pane-content .route select { max-width: 45%; }

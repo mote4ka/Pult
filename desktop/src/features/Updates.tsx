@@ -1,3 +1,4 @@
+import { usePendingTeam } from '../state/team'
 import { locale, statusText, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
@@ -121,7 +122,8 @@ function stageName(progress: Progress) {
 export function PendingUpdate({ updates, ready }: { updates: Updates, ready: () => boolean }) {
   const tasks = useAgents(s => s.tasks.length)
   const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || pendingTeam || consulting
   const busy = useWorkspace(s => s.busy)
   useEffect(() => {
     if (!updates.scheduled || tasks || running || busy || updates.checking || updates.progress) return
@@ -147,7 +149,8 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
   const { available, checked, checking, progress, error, locationError, check, install, local, localAction } = updates
   const background = useAgents(s => s.tasks.length > 0)
   const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting || background
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || pendingTeam || consulting || background
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
     drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''

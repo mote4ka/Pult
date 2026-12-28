@@ -4,8 +4,9 @@ use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
-const NETWORK: Failure =
+pub(super) const NETWORK: Failure =
     Failure("Не удалось получить данные с GitHub. Проверьте подключение и повторите попытку.");
+pub(super) const LARGE: Failure = Failure("Ответ GitHub слишком большой.");
 const QUERY: Failure = Failure("Укажите название или тему GitHub в формате #agent-skills.");
 
 fn client() -> Result<Client> {
@@ -23,12 +24,10 @@ fn client() -> Result<Client> {
     Ok(HTTP.get_or_init(|| built).clone())
 }
 
-async fn get(request: RequestBuilder, limit: usize) -> Result<Vec<u8>> {
+pub(super) async fn get(request: RequestBuilder, limit: usize) -> Result<Vec<u8>> {
     let mut res = request.send().await.map_err(|_| NETWORK)?;
     match res.status().as_u16() {
-        200 if res.content_length().is_some_and(|n| n > limit as u64) => {
-            return Err(Failure("Ответ GitHub слишком большой."))
-        }
+        200 if res.content_length().is_some_and(|n| n > limit as u64) => return Err(LARGE),
         200 => {}
         403 | 429 => return Err(Failure("GitHub ограничил запросы. Повторите позже.")),
         404 => return Err(Failure("Публичный репозиторий не найден.")),
@@ -37,7 +36,7 @@ async fn get(request: RequestBuilder, limit: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| NETWORK)? {
         if data.len() + chunk.len() > limit {
-            return Err(Failure("Ответ GitHub слишком большой."));
+            return Err(LARGE);
         }
         data.extend_from_slice(&chunk);
     }
@@ -85,25 +84,86 @@ pub(crate) struct Hit {
     topics: Vec<String>,
 }
 
-pub(super) const PAGE_SIZE: usize = 6;
+fn hit(item: &Value) -> Option<Hit> {
+    let repo = repository(item["full_name"].as_str()?).ok()?;
+    Some(Hit {
+        repo,
+        description: item["description"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(280)
+            .collect(),
+        stars: item["stargazers_count"].as_u64().unwrap_or_default(),
+        topics: item["topics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(6)
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
+// Direct links do not pass through search. Fetch the same bounded metadata
+// independently so a rate limit cannot prevent previewing the actual files.
+#[tauri::command]
+pub(crate) async fn skill_repo_info(repo: String) -> Result<Hit> {
+    let repo = repository(&repo)?;
+    let request = client()?.get(format!("https://api.github.com/repos/{repo}"));
+    let item: Value =
+        serde_json::from_slice(&get(request, 128 * 1024).await?).map_err(|_| NETWORK)?;
+    hit(&item).filter(|info| info.repo == repo).ok_or(NETWORK)
+}
+
+pub(super) const MAX_PAGE_SIZE: usize = 10;
+const MAX_RESULTS: usize = 1000;
+
+fn search_options(
+    query: &str,
+    page: usize,
+    size: usize,
+    stars: u64,
+) -> Result<(String, usize, usize)> {
+    if !matches!(size, 3 | 6 | MAX_PAGE_SIZE)
+        || !(1..=MAX_RESULTS.div_ceil(size)).contains(&page)
+        || stars > 1_000_000_000
+    {
+        return Err(QUERY);
+    }
+    let mut q = search_query(query)?;
+    if stars > 0 {
+        q.push_str(&format!(" stars:>={stars}"));
+    }
+    // GitHub refuses requests past hit 1000. The last partial page for sizes
+    // 3 and 6 starts at offset 999 or 996, divisible by the remaining 1 or 4.
+    let offset = (page - 1) * size;
+    let take = size.min(MAX_RESULTS - offset);
+    Ok((q, 1 + offset / take, take))
+}
 
 #[derive(Serialize)]
 pub(crate) struct Page {
     hits: Vec<Hit>,
-    more: bool,
+    total: u64,
+    pages: usize,
 }
 
 #[tauri::command]
-pub(crate) async fn search_skill_repos(query: String, page: usize) -> Result<Page> {
-    if !(1..=1000usize.div_ceil(PAGE_SIZE)).contains(&page) {
-        return Err(QUERY);
-    }
-    let q = search_query(&query)?;
+pub(crate) async fn search_skill_repos(
+    query: String,
+    page: usize,
+    per_page: Option<usize>,
+    min_stars: Option<u64>,
+) -> Result<Page> {
+    let size = per_page.unwrap_or(6);
+    let (q, page, take) = search_options(&query, page, size, min_stars.unwrap_or_default())?;
     let mut url =
         reqwest::Url::parse("https://api.github.com/search/repositories").map_err(|_| NETWORK)?;
     url.query_pairs_mut()
         .append_pair("q", &q)
-        .append_pair("per_page", &PAGE_SIZE.to_string())
+        .append_pair("per_page", &take.to_string())
         .append_pair("page", &page.to_string());
     let request = client()?.get(url);
     let data: Value =
@@ -112,32 +172,14 @@ pub(crate) async fn search_skill_repos(query: String, page: usize) -> Result<Pag
         .as_array()
         .ok_or(NETWORK)?
         .iter()
-        .filter_map(|item| {
-            let repo = repository(item["full_name"].as_str()?).ok()?;
-            Some(Hit {
-                repo,
-                description: item["description"]
-                    .as_str()
-                    .unwrap_or("")
-                    .chars()
-                    .take(280)
-                    .collect(),
-                stars: item["stargazers_count"].as_u64().unwrap_or_default(),
-                topics: item["topics"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .take(6)
-                    .map(str::to_owned)
-                    .collect(),
-            })
-        })
+        .take(take)
+        .filter_map(hit)
         .collect();
-    let count = data["total_count"].as_u64().unwrap_or_default().min(1000);
+    let total = data["total_count"].as_u64().ok_or(NETWORK)?;
     Ok(Page {
         hits,
-        more: (page * PAGE_SIZE) < count as usize,
+        total,
+        pages: (total.min(MAX_RESULTS as u64) as usize).div_ceil(size),
     })
 }
 
@@ -162,7 +204,7 @@ fn commit(bytes: &[u8]) -> Option<String> {
     None
 }
 
-fn valid_commit(rev: &str) -> bool {
+pub(super) fn valid_commit(rev: &str) -> bool {
     rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -171,53 +213,76 @@ pub(super) async fn download(
     revision: Option<&str>,
     search: bool,
 ) -> Result<(String, archive::Snapshot)> {
-    let bytes = archive_bytes(repo, revision, search).await?;
-    unpack(bytes, revision, search).await
-}
-
-pub(super) async fn archive_bytes(
-    repo: &str,
-    revision: Option<&str>,
-    search: bool,
-) -> Result<Vec<u8>> {
-    let http = client()?;
-    if revision.is_some_and(|sha| !valid_commit(sha)) {
-        return Err(super::STORAGE);
-    }
-    let reference = revision.unwrap_or("HEAD");
-    let limit = if search { 6 } else { 16 };
-    get(
-        http.get(format!(
-            "https://codeload.github.com/{repo}/tar.gz/{reference}"
-        )),
-        limit * 1024 * 1024,
-    )
-    .await
-}
-
-pub(super) async fn unpack(
-    bytes: Vec<u8>,
-    revision: Option<&str>,
-    search: bool,
-) -> Result<(String, archive::Snapshot)> {
-    let (sha, snapshot) = tauri::async_runtime::spawn_blocking(move || {
-        let sha = commit(&bytes).ok_or(NETWORK)?;
-        let snapshot = archive::parse(&bytes)?;
-        if search {
-            let text: usize = snapshot.candidates.iter().map(|s| s.text.len()).sum();
-            let files: usize = snapshot.resources.values().map(Vec::len).sum();
-            if text > 1024 * 1024 || files > 8 * 1024 * 1024 {
-                return Err(Failure("Ответ GitHub слишком большой."));
-            }
-        }
-        Ok((sha, snapshot))
+    static SEARCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    static DIRECT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let queue = if search { &SEARCH } else { &DIRECT };
+    let permit = queue.acquire().await.map_err(|_| super::STALE)?;
+    let source = fetch(repo, revision, search).await?;
+    let can_retry = !search && matches!(source, Source::Archive(_));
+    // A cancelled search drops network futures immediately. Blocking decompression
+    // keeps its permit until it finishes, even if the caller goes away.
+    let (sha, snapshot, _permit) = tauri::async_runtime::spawn_blocking(move || {
+        let (sha, snapshot) = match source {
+            Source::Archive(bytes) => (commit(&bytes).ok_or(NETWORK)?, archive::parse(&bytes)),
+            Source::Files(sha, files) => (sha, archive::from_files(files, 0)),
+        };
+        Ok::<_, Failure>((sha, snapshot, permit))
     })
     .await
     .map_err(|_| NETWORK)??;
     if revision.is_some_and(|expected| expected != sha) {
         return Err(NETWORK);
     }
+    let snapshot = match snapshot {
+        Err(err) if can_retry && err.0 == LARGE.0 => {
+            // A small download can exceed the budget during decompression.
+            // Keep the exact revision reviewed, even if HEAD changes meanwhile.
+            let Source::Files(_, files) = super::tree::fetch(client()?, repo, Some(&sha)).await?
+            else {
+                return Err(NETWORK);
+            };
+            archive::from_files(files, 0)?
+        }
+        result => result?,
+    };
+    if search {
+        let text: usize = snapshot.candidates.iter().map(|s| s.text.len()).sum();
+        let files: usize = snapshot.resources.values().map(Vec::len).sum();
+        if text > 1024 * 1024 || files > 8 * 1024 * 1024 {
+            return Err(LARGE);
+        }
+    }
     Ok((sha, snapshot))
+}
+
+pub(super) enum Source {
+    Archive(Vec<u8>),
+    Files(String, Vec<(String, Vec<u8>)>),
+}
+
+async fn fetch(repo: &str, revision: Option<&str>, search: bool) -> Result<Source> {
+    let http = client()?;
+    if revision.is_some_and(|sha| !valid_commit(sha)) {
+        return Err(super::STORAGE);
+    }
+    let reference = revision.unwrap_or("HEAD");
+    let limit = if search { 6 } else { 16 };
+    match get(
+        http.get(format!(
+            "https://codeload.github.com/{repo}/tar.gz/{reference}"
+        )),
+        limit * 1024 * 1024,
+    )
+    .await
+    {
+        Ok(bytes) => Ok(Source::Archive(bytes)),
+        // Search results are fetched speculatively. Only an explicit preview
+        // or a repair may make the additional requests for a large repository.
+        Err(err) if !search && (err.0 == LARGE.0 || err.0 == NETWORK.0) => {
+            super::tree::fetch(http, repo, revision).await
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]
@@ -226,7 +291,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "Public GitHub, no credentials. Previews only, never installs."]
     async fn live_topic_and_humanizer_preview() {
-        let hits = search_skill_repos("#agent-skill".into(), 1)
+        let hits = search_skill_repos("#agent-skill".into(), 1, None, None)
             .await
             .unwrap()
             .hits;
@@ -253,7 +318,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "Public GitHub search, isolated installation under a temporary directory"]
     async fn live_unslop_search_and_install() {
-        let hits = search_skill_repos("unslop #agent-skill".into(), 1)
+        let hits = search_skill_repos("unslop #agent-skill".into(), 1, None, None)
             .await
             .unwrap()
             .hits;
@@ -292,6 +357,45 @@ mod tests {
             return;
         }
         panic!("no unslop skill on first search page");
+    }
+
+    #[test]
+    fn cards_use_bounded_github_metadata() {
+        let row = hit(&serde_json::json!({
+            "full_name":"Team/Tools", "description":"文".repeat(300),
+            "stargazers_count": 1234, "topics": ["a","b","c","d","e","f","g"]
+        }))
+        .unwrap();
+        assert_eq!(row.repo, "team/tools");
+        assert_eq!(row.description.chars().count(), 280);
+        assert_eq!((row.stars, row.topics.len()), (1234, 6));
+        let empty =
+            hit(&serde_json::json!({"full_name":"team/empty", "description":null})).unwrap();
+        assert!(empty.description.is_empty());
+        assert!(hit(&serde_json::json!({"full_name":"team/../other"})).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "Public GitHub, reads repository metadata only"]
+    async fn live_skill_card() {
+        let row = skill_repo_info("https://github.com/pbakaus/impeccable".into())
+            .await
+            .unwrap();
+        assert_eq!(row.repo, "pbakaus/impeccable");
+        assert!(!row.description.is_empty());
+        assert!(row.stars > 0);
+    }
+
+    #[test]
+    fn filters_before_paginating_and_caps_the_last_page() {
+        let (q, page, take) = search_options("#agent-skill", 167, 6, 250).unwrap();
+        assert_eq!(q, "topic:agent-skill archived:false stars:>=250");
+        assert_eq!((page, take), (250, 4));
+        let (_, page, take) = search_options("demo", 334, 3, 0).unwrap();
+        assert_eq!((page, take), (1000, 1));
+        for (page, size) in [(0, 6), (1, 0), (1, 11), (168, 6), (101, 10)] {
+            assert!(search_options("demo", page, size, 0).is_err());
+        }
     }
 
     #[test]

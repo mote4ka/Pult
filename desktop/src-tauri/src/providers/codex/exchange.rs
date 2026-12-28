@@ -177,6 +177,7 @@ async fn run_with_agents(
     };
     let mut config = Config::new(&profile, data.path())?;
     config.subagents = enabled;
+    config.ephemeral = progress.team.is_some();
     let generation = Generation {
         service_tier: Some("fast".into()),
         model: "test".into(),
@@ -521,6 +522,144 @@ async fn quota_and_transport_failures_keep_the_partial_reply_without_raw_errors(
         assert_eq!(progress.partial, "partial");
     }
 }
+#[tokio::test]
+async fn orchestrator_uses_the_active_thread_and_cannot_write_originals() {
+    let (_dir, db, root, id) = crate::files::tests::fixture();
+    let mut files = db.file_area(&id).unwrap().unwrap();
+    files.bind("test", "codex", Default::default());
+    let (link, worker) = crate::chat::team::Link::simulated();
+    let mut progress = Progress {
+        files: Some(files),
+        orchestrator: Some(link),
+        ..Default::default()
+    };
+    let (mut pipe, remote) = Pipe::simulated();
+    let mut server = Server(BufReader::new(remote));
+    let (result, (), ()) = tokio::join!(run(&mut pipe, &mut progress), worker, async {
+        let start = server.receive("thread/start").await;
+        let params = &start["params"];
+        assert_ne!(params["ephemeral"], true);
+        assert!(params["developerInstructions"]
+            .as_str()
+            .unwrap()
+            .contains("pult-team"));
+        assert!(params["dynamicTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "project_exec"));
+        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+            "sandbox":{"type":"readOnly"},"cwd":params["cwd"]}})).await;
+        let turn = server.receive("turn/start").await;
+        let input = turn["params"]["input"][0]["text"].as_str().unwrap();
+        assert!(input.starts_with("hello"));
+        assert!(input.contains("Leader: 5h 68%, 7d 42%"));
+        assert!(input.contains("Worker 2: 5h 90%, 7d 60%"));
+        assert!(input.contains("heavier tasks"));
+        server
+            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+            .await;
+        for (id, tool, args, ok) in [
+            (
+                30,
+                "project_write",
+                json!({"path":"unsafe.txt","content":"blocked"}),
+                false,
+            ),
+            (
+                31,
+                "project_exec",
+                json!({"program":"node","cwd":".","args":["--version"]}),
+                false,
+            ),
+            (
+                32,
+                "project_exec",
+                json!({"program":"pult-team","cwd":".","args":["2","docs"]}),
+                true,
+            ),
+            (
+                33,
+                "project_exec",
+                json!({"program":"pult-team","cwd":".","args":["approve"]}),
+                true,
+            ),
+        ] {
+            server
+                .send(
+                    json!({"method":"item/tool/call","id":id,"params":{"threadId":THREAD,
+                "turnId":"current","tool":tool,"arguments":args}}),
+                )
+                .await;
+            let mut line = String::new();
+            server.0.read_line(&mut line).await.unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["result"]["success"], ok, "{reply}");
+        }
+        server.delta("current", "reviewed").await;
+        server.end().await;
+    });
+    assert_eq!(result.unwrap(), "reviewed");
+    assert!(!root.join("unsafe.txt").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn team_protocol_exposes_only_the_private_tools_for_the_role() {
+    let (_dir, db, root, id) = crate::files::tests::fixture();
+    for writable in [false, true] {
+        let copy = tempfile::tempdir().unwrap();
+        let mut area = db.file_area(&id).unwrap().unwrap();
+        area.bind("test", "codex", Default::default());
+        let mut progress = Progress {
+            team: Some(crate::chat::team::Tools::new(area, copy.path(), writable).unwrap()),
+            ..Default::default()
+        };
+        let (mut pipe, remote) = Pipe::simulated();
+        let mut server = Server(BufReader::new(remote));
+        let (result, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
+            let start = server.receive("thread/start").await;
+            let params = &start["params"];
+            assert_eq!(params["ephemeral"], true);
+            assert_eq!(params["sandbox"], "read-only");
+            let tools = params["dynamicTools"].as_array().unwrap();
+            assert_eq!(tools.len(), if writable { 4 } else { 2 });
+            assert_eq!(tools.iter().any(|t| t["name"] == "project_write"), writable);
+            server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+                "sandbox":{"type":"readOnly"},"cwd":params["cwd"]}})).await;
+            server.receive("turn/start").await;
+            server
+                .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
+                .await;
+            for (id, tool, ok) in [
+                (31, "project_list", true),
+                (32, "project_exec", false),
+                (33, "project_write", writable),
+            ] {
+                let path = if tool == "project_list" {
+                    "."
+                } else {
+                    "file.txt"
+                };
+                server
+                    .send(
+                        json!({"method":"item/tool/call","id":id,"params":{"threadId":THREAD,
+                    "turnId":"current","tool":tool,"arguments":{"path":path,"content":"worker"}}}),
+                    )
+                    .await;
+                let mut line = String::new();
+                server.0.read_line(&mut line).await.unwrap();
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(reply["result"]["success"], ok, "{reply}");
+            }
+            server.delta("current", "done").await;
+            server.end().await;
+        });
+        assert_eq!(result.unwrap(), "done");
+        assert_eq!(copy.path().join("file.txt").exists(), writable);
+        assert!(!root.join("file.txt").exists());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn independent_consultation_uses_a_temporary_thread_without_project_tools() {
     let data = tempfile::tempdir().unwrap();

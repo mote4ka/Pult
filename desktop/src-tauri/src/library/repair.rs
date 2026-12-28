@@ -133,6 +133,12 @@ pub(crate) async fn repair(
                 folder.join(&entry.name).join("SKILL.md"),
             ));
         }
+        if pack.repo.starts_with("_local/") && !needed.is_empty() {
+            problem = Some(Failure(
+                "В локальном наборе не хватает файлов. Переустановите его с диска.",
+            ));
+            continue;
+        }
         for commit in needed {
             let snapshot = match github::download(&pack.repo, Some(commit), false).await {
                 Ok((_, s)) => s,

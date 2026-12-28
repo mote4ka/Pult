@@ -1,3 +1,4 @@
+import { teamPending, useTeams } from '../state/team'
 import { tr } from '../i18n'
 import type { MouseEvent } from 'react'
 import { Archive, ArchiveRestore, FileText, FolderInput, FolderPlus, FolderSync, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Trash2 } from 'lucide-react'
@@ -12,7 +13,7 @@ export function useWorkspaceMenus(open: (dialog: Dialog) => void, create: (id: s
   const save = useWorkspace(s => s.save)
   function chatMenu(e: MouseEvent, chat: Conversation, restored?: () => void, tabActions: Parameters<typeof menu>[2] = []) {
     const id = chat.id
-    const running = !!useStreams.getState().jobs[id]
+    const running = !!useStreams.getState().jobs[id] || teamPending(useTeams.getState().jobs[id])
     menu(e, tr("Chat actions"), [
       ...tabActions,
       ...chat.archived ? [
@@ -32,7 +33,8 @@ export function useWorkspaceMenus(open: (dialog: Dialog) => void, create: (id: s
   function projectMenu(e: MouseEvent, p: Project, expand?: () => void) {
     const project = p.id
     const jobs = useStreams.getState().jobs
-    const running = useWorkspace.getState().data?.chats.some(c => c.project === project && jobs[c.id]) ?? false
+    const teams = useTeams.getState().jobs
+    const running = useWorkspace.getState().data?.chats.some(c => c.project === project && (jobs[c.id] || teamPending(teams[c.id]))) ?? false
     menu(e, tr("Project actions"), [
       { text: tr("New chat"), icon: SquarePen, run: () => { expand?.(); create(project) } },
       { text: tr("New chat folder"), icon: FolderPlus, run: () => { expand?.(); open({ kind: 'newGroup', project }) } },

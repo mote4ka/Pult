@@ -116,6 +116,7 @@ fn reply_error(message: String) -> Failure {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn start_agent(
     state: State<'_, Store>,
@@ -125,6 +126,7 @@ pub(crate) async fn start_agent(
     stream: Channel<Value>,
     notify: Option<bool>,
     night: Option<bool>,
+    pool: Option<Vec<super::night::pool::Target>>,
 ) -> std::result::Result<(), String> {
     let mut request = request;
     let _activity = state.activity(false)?;
@@ -151,7 +153,12 @@ pub(crate) async fn start_agent(
         notify: notify.unwrap_or(false),
         remote: None,
         night: if night == Some(true) {
-            Some(super::night::watch(&state)?)
+            Some(super::night::pool::arm(
+                &state,
+                &runtime,
+                &request,
+                pool.unwrap_or_default(),
+            )?)
         } else {
             None
         },
@@ -413,7 +420,9 @@ async fn serve(mut start: Start) -> Result<()> {
     if let Some(permit) = &start.remote {
         permit.check(&db, request)?
     }
-    if let Some(mode @ super::night::Mode::Resume { .. }) = &start.night {
+    if let Some(mode @ (super::night::Mode::Resume { .. } | super::night::Mode::Transfer { .. })) =
+        &start.night
+    {
         super::night::validate(&db, request, mode, false)?;
     }
     let mut ticket = queue::Ticket::join(&db, request)?;
@@ -463,6 +472,17 @@ async fn serve(mut start: Start) -> Result<()> {
         }
     };
     db.bind_status(&request.profile, &mut status)?;
+    if let Some(mode @ super::night::Mode::Transfer { .. }) = &start.night {
+        if !ticket.cancelled()?
+            && status.identity == request.identity
+            && status.version == request.version
+            && status.windows.iter().any(|w| w.left == 0.0)
+        {
+            super::night::pool::skip_empty(&db, request, mode, start.notify)?;
+            // This worker did not run a turn. Only the eventual recipient may signal success.
+            return Err(STOP);
+        }
+    }
     status.authorize(&request.identity)?;
     runtime
         .cache
@@ -489,8 +509,8 @@ async fn serve(mut start: Start) -> Result<()> {
         start.request,
         session,
         stream,
-        Some(config),
-        start.night.map(|mode| (mode, start.notify)),
+        Some((config, start.night.map(|mode| (mode, start.notify)))),
+        None,
     );
     tokio::pin!(turn);
     let mut replies = tokio::task::JoinSet::new();
@@ -557,7 +577,11 @@ pub(crate) fn main() {
             start.request.project.clone(),
         )
     });
-    let continuation = matches!(start.night, Some(super::night::Mode::Resume { .. })).then(|| {
+    let continuation = matches!(
+        start.night,
+        Some(super::night::Mode::Resume { .. } | super::night::Mode::Transfer { .. })
+    )
+    .then(|| {
         (
             Store {
                 file: database.clone(),

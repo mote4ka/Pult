@@ -6,6 +6,18 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.33.1', "Fixed an Orchestrator crash on send. The leader now sees each quota window and reset time. Earlier transfers keep their labels after interruptions."],
+  ['0.33.0', "Enable Orchestrator in chat. Your active account decides what to delegate, assigns work in parallel and reviews the changes before you apply them."],
+  ['0.32.16', "Right-click the subagents button to set the limit. Context review now selects the latest interruption and saved steps."],
+  ['0.32.15', "Install shared skills from a folder, ZIP or TAR archive. Choose an ordered account pool for a night task."],
+  ['0.32.14', "See chat, assistant and cache usage in Accounts and under each reply."],
+  ['0.32.13', "Save project checks as quick actions and run them locally without a model."],
+  ['0.32.12', "Find local Codex skills, group them and compare them with a GitHub repository without moving any files."],
+  ['0.32.11', "Install all available skills from a GitHub repository in one click. Shared skills are grouped by repository."],
+  ['0.32.10', "GitHub results show a description and skill count. Expand a repository to review its SKILL.md files."],
+  ['0.32.9', "Drag the sidebar divider to preview the width. Release it to resize all chats at once."],
+  ['0.32.9', "Switch accounts with your draft and files. Restoring a backup now brings back agent images."],
+  ['0.32.9', "Filter GitHub repositories by stars, choose a page size and open skills from large repositories."],
   ['0.32.8', "Faster skill search, compact chat indicators and image previews in agent steps and replies."],
   ['0.32.7', "Search GitHub for individual skills and install them for all accounts. New profiles check the shared library automatically."],
   ['0.32.6', "In Settings → Skills, browse installed packs and standalone skills. Install individual skills from GitHub for all accounts."],
