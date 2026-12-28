@@ -1,3 +1,4 @@
+import { useTeams } from '../state/team'
 import { liveQuota, onQuota } from '../state/liveQuota'
 import { useStreams } from '../state/streams'
 import { useConsultations } from '../state/consultations'
@@ -119,6 +120,13 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
         }
         for (const task of useAgents.getState().tasks) if (task.running) running.add(task.profile)
         for (const job of useConsultations.getState().jobs) if (job.status === 'running') running.add(job.profile)
+        for (const team of Object.values(useTeams.getState().jobs)) {
+          if (!team) continue
+          if (team.phase === 'planning' || team.phase === 'review') running.add(team.input.leader.profile)
+          if (team.phase === 'running') team.input.members.forEach((member, i) => {
+            if (team.progress[i + 1]?.done == null) running.add(member.profile)
+          })
+        }
         for (const [id, a] of Object.entries(latest.current)) {
           if (a?.windows.some(w => w.reset !== null && w.reset > +previous.date / 1000 && w.reset <= seconds)) {
             checks.refresh(id)

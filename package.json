@@ -5,6 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
+    "build": "node desktop/scripts/build-local.mjs",
     "start": "node src/server.mjs --open",
     "test": "node --test test/*.test.mjs"
   }

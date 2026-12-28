@@ -12,6 +12,7 @@ import { CodexPreview, StepPicker, destination, modelLabel, sendStep, type PlanH
 import { statusText, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ListChecks, Play, Plus, Square } from 'lucide-react'
+import { LocalSkills, usePacks } from '../features/SkillLibrary'
 import { Answer } from '../features/Message'
 import { duration } from '../features/Activity'
 import { generate, useDocument } from './client'
@@ -28,6 +29,7 @@ export function Agents({ project, models, review, host }: Props) {
   const resolve = useStepMemory(data?.sharedMemory)
   const library=useProjectMemory()
   const [importedCount,showImport]=useState<number>()
+  const { packs, error: skillError } = usePacks()
   const [busy, lock] = useState(false)
   const [revising, revise] = useState('')
   const [pausing, pause] = useState(false)
@@ -220,6 +222,9 @@ export function Agents({ project, models, review, host }: Props) {
       <small>Заметка хранится в SQLite на устройстве. {sharedMemory ? 'Она войдёт в запрос каждого шага.' : 'Для передачи выберите шаг ниже.'} Ответы могут содержать выдержки из заметки.</small>
     </div>
     <div className="local-card">
+      {skillError && <small className="warning">{skillError}</small>}
+      {!tasks.length && !busy && <LocalSkills text={goal} packs={packs} limit={6000}
+        insert={goal => update({ goal }, true)} />}
       <label>Цель работы
         <textarea disabled={!!tasks.length || busy} value={goal} onChange={e => update({ goal: e.target.value }, true)}
           maxLength={6000} placeholder="Что нужно получить в итоге?" />
@@ -338,6 +343,7 @@ export function Agents({ project, models, review, host }: Props) {
               {label} · {choice?.name ?? 'нет модели'}
             </button>)}
           </div>}
+          <LocalSkills text={t.input} packs={packs} limit={12000} insert={input => change(t, { input })} />
           <label>Входные данные
             <textarea maxLength={12000} value={t.input} onChange={e => change(t, { input: e.target.value })} />
           </label>

@@ -16,6 +16,13 @@ export function parseKey(key: string): string[] | undefined {
 
 const limit = 32_000
 
+// Keep the plain text format for the active editor. Only displaced texts need
+// a second key. Never serialize files, one-time grants or preparation tokens.
+function savedTexts(draft?: Draft) {
+  const texts = draft?.saved?.map(d => d.text).filter(Boolean)
+  return texts?.length ? JSON.stringify(texts) : null
+}
+
 // One synchronous write per edited text. There is no delayed save that can
 // resurrect a sent draft or cross a sign-in change. Files stay in memory.
 export class DraftBook {
@@ -42,11 +49,24 @@ export class DraftBook {
       this.enabled = localStorage.getItem(this.preference) !== 'off'
       if (!this.enabled) return
       for (const name of this.keys()) {
-        const key = name.slice(this.prefix.length)
-        if (!parseKey(key)) continue
-        const text = localStorage.getItem(name)
-        if (text && text.length <= limit && !this.entries.has(key)) {
-          this.entries.set(key, { text, files: [], restored: true })
+        const key = name.slice(this.prefix.length).replace(/^saved:/, '')
+        if (!parseKey(key) || this.entries.has(key)) continue
+        const text = localStorage.getItem(this.prefix + key) ?? ''
+        const stack = localStorage.getItem(this.prefix + 'saved:' + key)
+        const draft: Draft = { text: text.length <= limit ? text : '', files: [], restored: true }
+        if (stack) {
+          try {
+            const saved: unknown = JSON.parse(stack)
+            if (Array.isArray(saved) && saved.every(s => typeof s === 'string' && s && s.length <= limit)) {
+              if (!draft.text) draft.text = saved.shift() ?? ''
+              if (saved.length) draft.saved = saved.map(text => ({ text, files: [] }))
+            }
+          } catch { /* A damaged alternate must not hide the main draft. */ }
+        }
+        if (draft.text) {
+          this.entries.set(key, draft)
+          // Promote a saved alternative after a send left the editor empty.
+          if (!text) this.persist(key, draft.text)
         }
       }
     } catch { this.failed.add('load') }
@@ -88,8 +108,7 @@ export class DraftBook {
 
   status(key: string, draft: Draft): 'error' | 'files' | 'saved' | 'memory' {
     if (this.loadingFailed || this.failed.has(key) || this.failed.has('storage')) return 'error'
-    if (draft.saved?.length) return 'memory'
-    if (draft.preparing || draft.files.length) return 'files'
+    if (draft.preparing || draft.files.length || draft.saved?.some(d => d.files.length)) return 'files'
     return this.enabled ? 'saved' : 'memory'
   }
 
@@ -103,7 +122,8 @@ export class DraftBook {
     if (this.unsaved || !this.queues.canRestart()) return false
     for (const [key, draft] of this.drafts) {
       try {
-        if (localStorage.getItem(this.prefix + key) === draft.text) continue
+        if ((localStorage.getItem(this.prefix + key) ?? '') === draft.text &&
+            localStorage.getItem(this.prefix + 'saved:' + key) === savedTexts(draft)) continue
       } catch { /* Treat inaccessible storage as unsaved. */ }
       this.failed.add(key)
     }
@@ -127,17 +147,30 @@ export class DraftBook {
       this.configure(this.enabled)
       return
     }
-    for (const key of [...this.failed]) this.persist(key, this.entries.get(key)?.text ?? '')
+    for (const key of [...this.failed]) {
+      this.persist(key, this.entries.get(key)?.text ?? '')
+      if (this.failed.has(key)) break
+    }
     this.changed()
   }
 
-  private persist(key: string, text: string) {
+  private persist(key: string, text: string, updateStack = true) {
     const name = this.prefix + key
     try {
-      if (text) {
-        if (!parseKey(key) || text.length > limit) { this.failed.add(key); return }
-        localStorage.setItem(name, text)
-      } else localStorage.removeItem(name)
+      if (!parseKey(key) || text.length > limit) { this.failed.add(key); return }
+      const saved = updateStack && savedTexts(this.entries.get(key))
+      const alternates = this.prefix + 'saved:' + key
+      const prior = saved ? localStorage.getItem(alternates) : null
+      if (saved) localStorage.setItem(alternates, saved)
+      try {
+        if (text) localStorage.setItem(name, text)
+        else localStorage.removeItem(name)
+      } catch (error) {
+        if (saved && prior) localStorage.setItem(alternates, prior)
+        else if (saved) localStorage.removeItem(alternates)
+        throw error
+      }
+      if (updateStack && !saved) localStorage.removeItem(alternates)
       this.failed.delete(key)
     } catch { this.failed.add(key) }
   }
@@ -147,9 +180,46 @@ export class DraftBook {
     const error = this.error
     if (draft && (draft.text || draft.files.length || draft.preparing || draft.issue || draft.saved?.length || draft.fresh)) this.entries.set(key, draft)
     else this.entries.delete(key)
-    if (this.enabled && (previous?.text !== draft?.text || this.failed.has(key))) this.persist(key, draft?.text ?? '')
-    if (error !== this.error || !!previous !== this.entries.has(key) ||
+    const changedStack = previous?.saved !== draft?.saved
+    if (this.enabled && (changedStack || previous?.text !== draft?.text || this.failed.has(key))) this.persist(key, draft?.text ?? '', changedStack || this.failed.has(key))
+    if (changedStack || error !== this.error || !!previous !== this.entries.has(key) ||
       !!previous?.text !== !!draft?.text || previous?.files.length !== draft?.files.length || previous?.preparing !== draft?.preparing) this.changed()
+  }
+
+  // Only an explicit recipient change moves the active composer. Keep alternate
+  // drafts, session resets, queues and context approvals scoped to their login.
+  move(from: string, to: string) {
+    const source = this.entries.get(from)
+    const target = this.entries.get(to)
+    if (from === to || !source || !(source.text || source.files.length || source.preparing) || target?.preparing) return
+    const saved = [...(target?.saved ?? [])]
+    if (target && (target.text || target.files.length)) {
+      saved.unshift({ text: target.text, files: target.files, fresh: target.fresh })
+    }
+    const { text, files, restored, preparing } = source
+    this.put(to, { text, files, restored, preparing, saved })
+    if (this.failed.has(to)) {
+      // Keep the old disk copy until the recipient has a durable copy.
+      const [previous, ...rest] = source.saved ?? []
+      if (previous) this.entries.set(from, { ...previous, saved: rest })
+      else this.entries.delete(from)
+      this.failed.add(from)
+      this.changed()
+    } else this.discardActive(from)
+  }
+
+  discardActive(key: string) {
+    const [previous, ...rest] = this.entries.get(key)?.saved ?? []
+    this.put(key, previous ? { ...previous, saved: rest } : undefined)
+  }
+
+  // A file read may finish after several switches or after discarding its draft.
+  finishFiles(token: string, result: Pick<Draft, 'files'> | Pick<Draft, 'issue'>) {
+    for (const [key, draft] of this.entries) {
+      if (draft.preparing !== token) continue
+      this.put(key, { ...draft, preparing: undefined, ...result })
+      return
+    }
   }
 
   // Empty the editor immediately, retaining its on-disk copy during CLI startup.

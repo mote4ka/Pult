@@ -20,7 +20,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Model {
-    name: String,
+    pub(crate) name: String,
     digest: String,
 }
 
@@ -124,6 +124,7 @@ fn frame(
     name: &str,
     answer: &mut String,
     emit: &mut impl FnMut(&str) -> Result<()>,
+    tokens: &mut Option<i64>,
 ) -> Result<bool> {
     let data: Value = serde_json::from_slice(line).map_err(|_| INVALID)?;
     if !data["error"].is_null() || data["model"] != name || data["message"]["role"] != "assistant" {
@@ -137,6 +138,12 @@ fn frame(
     if !delta.is_empty() {
         emit(delta)?;
         answer.push_str(delta);
+    }
+    if done {
+        *tokens = data["prompt_eval_count"]
+            .as_i64()
+            .filter(|v| *v >= 0)
+            .and_then(|input| input.checked_add(data["eval_count"].as_i64().filter(|v| *v >= 0)?));
     }
     if done && answer.trim().is_empty() {
         return Err(Failure("Ollama вернула пустой ответ."));
@@ -162,12 +169,15 @@ fn payload(model: &Model, messages: &[Message], economy: bool, draft_plan: bool)
     body
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn generate(
     model: Model,
     economy: bool,
     draft_plan: bool,
     messages: Vec<Message>,
     memory: Option<(&Store, &crate::memory::Selection)>,
+    format: Option<Value>,
+    tokens: &mut Option<i64>,
     mut emit: impl FnMut(&str) -> Result<()>,
 ) -> Result<String> {
     if messages.len() > 13
@@ -201,11 +211,12 @@ async fn generate(
         }
         selection.verify(&db.open()?, &selection.project, Some(&messages[0].content))?;
     }
-    let mut res = checked(
-        http.post(format!("{BASE}/chat"))
-            .json(&payload(&model, &messages, economy, draft_plan)),
-    )
-    .await?;
+    let mut request = payload(&model, &messages, economy, draft_plan);
+    if let Some(schema) = format {
+        request["format"] = schema;
+        request["options"]["temperature"] = json!(0);
+    }
+    let mut res = checked(http.post(format!("{BASE}/chat")).json(&request)).await?;
     let mut answer = String::new();
     let mut total = 0;
     let mut buffer = Vec::new();
@@ -218,7 +229,7 @@ async fn generate(
             buffer.extend_from_slice(part);
             if buffer.last() == Some(&b'\n') {
                 if !buffer.trim_ascii().is_empty()
-                    && frame(&buffer, &model.name, &mut answer, &mut emit)?
+                    && frame(&buffer, &model.name, &mut answer, &mut emit, tokens)?
                 {
                     return Ok(answer);
                 }
@@ -226,10 +237,39 @@ async fn generate(
             }
         }
     }
-    if !buffer.trim_ascii().is_empty() && frame(&buffer, &model.name, &mut answer, &mut emit)? {
+    if !buffer.trim_ascii().is_empty()
+        && frame(&buffer, &model.name, &mut answer, &mut emit, tokens)?
+    {
         return Ok(answer);
     }
     Err(Failure("Ollama прервала ответ до завершения."))
+}
+
+pub(crate) async fn plan(
+    model: Model,
+    text: &str,
+    names: &[&str],
+    review: bool,
+    tokens: &mut Option<i64>,
+) -> Result<String> {
+    generate(
+        model,
+        true,
+        false,
+        vec![Message {
+            role: "user".into(),
+            content: text.into(),
+        }],
+        None,
+        Some(if review {
+            json!({"type":"object","properties":{"decision":{"enum":["continue","handoff"]}},
+                "required":["decision"],"additionalProperties":false})
+        } else {json!({"type":"object","properties":{"run":{"type":"array","items":{"type":"string","enum":names},
+            "minItems":names.len(),"maxItems":names.len()}},"required":["run"],"additionalProperties":false})}),
+        tokens,
+        |_| Ok(()),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -246,9 +286,15 @@ pub async fn ollama_chat(
     group: Option<crate::chat::LocalGroup>,
     draft_plan: Option<bool>,
     plan_run: Option<(String, String)>,
+    personal: Option<bool>,
 ) -> Result<String> {
     if let (Some((project, _)), Some(selection)) = (&plan_run, &memory) {
         selection.verify_project(project)?;
+    }
+    if personal.unwrap_or(false)
+        && (memory.is_some() || group.is_some() || plan_run.is_some() || draft_plan == Some(true))
+    {
+        return Err(INVALID);
     }
     let _lease = plan_run
         .map(|(project, token)| runtime.plans.hold(&token, &project))
@@ -259,10 +305,24 @@ pub async fn ollama_chat(
     }
     let _active = store.activity(false)?;
     let (_guard, stop) = runtime.register_local(&operation, group)?;
+    let mut messages = messages;
+    if let Some(last) = messages
+        .last_mut()
+        .filter(|m| m.role == "user" && !m.content.trim().is_empty())
+    {
+        let data = store.file.parent().ok_or(INVALID)?;
+        let skills = crate::library::local_context(data, &last.content)?;
+        last.content.insert_str(0, &skills);
+        if personal.unwrap_or(false) {
+            last.content
+                .insert_str(0, &crate::personal_memory::ollama_context(&store.open()?)?);
+        }
+    }
+    let mut tokens = None;
     tokio::select! {
         biased;
         _=stop=>Err(Failure("Запрос остановлен.")),
-        reply=generate(model,economy.unwrap_or(true),planning,messages,memory.as_ref().map(|m|(store.inner(),m)),|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
+        reply=generate(model,economy.unwrap_or(true),planning,messages,memory.as_ref().map(|m|(store.inner(),m)),None,&mut tokens,|delta|stream.send(delta.into()).map_err(|_|Failure("Окно закрыто.")))=>reply,
     }
 }
 
@@ -313,13 +373,22 @@ mod tests {
     #[test]
     fn validates_stream_and_model() {
         let mut out = String::new();
+        let mut tokens = None;
         let data =
-            json!({"model":"m","message":{"role":"assistant","content":"Привет"},"done":true})
+            json!({"model":"m","message":{"role":"assistant","content":"Привет"},"done":true,"prompt_eval_count":17,"eval_count":9})
                 .to_string();
-        assert!(frame(data.as_bytes(), "other", &mut out, &mut |_| Ok(())).is_err());
-        assert!(frame(b"{}", "m", &mut out, &mut |_| Ok(())).is_err());
-        assert!(frame(data.as_bytes(), "m", &mut out, &mut |_| Ok(())).unwrap());
+        assert!(frame(
+            data.as_bytes(),
+            "other",
+            &mut out,
+            &mut |_| Ok(()),
+            &mut tokens
+        )
+        .is_err());
+        assert!(frame(b"{}", "m", &mut out, &mut |_| Ok(()), &mut tokens).is_err());
+        assert!(frame(data.as_bytes(), "m", &mut out, &mut |_| Ok(()), &mut tokens).unwrap());
         assert_eq!(out, "Привет");
+        assert_eq!(tokens, Some(26));
     }
     #[tokio::test]
     #[ignore = "requires local qwen2.5:1.5b"]
@@ -340,6 +409,8 @@ mod tests {
                 content: "Сколько будет 2 + 2? Ответь одной цифрой.".into(),
             }],
             None,
+            None,
+            &mut None,
             |delta| {
                 received.push_str(delta);
                 Ok(())

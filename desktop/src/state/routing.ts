@@ -1,3 +1,6 @@
+import { readLinks } from '../features/webLinks'
+import { teamBusy, useTeams } from './team'
+import { tr } from '../i18n'
 import { hasDraft } from './attachments'
 import type { Selection } from '../local/Memory'
 import { useState } from 'react'
@@ -9,7 +12,7 @@ import type { Accounts, Status } from '../features/Usage'
 import { available, publish, useWorkspace } from './workspace'
 
 export type Target = NonNullable<Conversation['recipient']>
-type Route = { current: Target, previous?: Target | undefined }
+type Route = { turns: number, current: Target, previous?: Target | undefined }
 
 // Only an explicit switch made after the last turn needs local storage.
 // Once a message is recorded the workspace supplies its verified recipient.
@@ -47,7 +50,10 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
   const [routes, setRoutes] = useState<Record<string, Route>>({})
   const scope = useWorkspace(s => s.data?.draftScope)
   function resolve(project: Project, profiles: Profile[], chat: Conversation | undefined) {
-    const saved = chat && routes[chat.id]
+    const route = chat && routes[chat.id]
+    // A background handoff can change the recipient while a pane stays mounted.
+    const saved = route && (route.turns === chat?.turns || !chat?.recipient ||
+      (route.current.id === chat.recipient.id && route.current.identity === chat.recipient.identity)) ? route : undefined
     const fallback = project.pinned ?? profiles.find(p => available(project, p))?.id ?? ''
     const current = saved?.current ?? (chat && (pendingChoice(scope, chat) ?? chat.recipient))
       ?? { id: fallback, identity: accounts[fallback]?.identity ?? '' }
@@ -62,14 +68,22 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
 
   function track(chat: string, current: Target) {
     if (!current.identity) return
-    setRoutes(prev => prev[chat] ? prev : { ...prev, [chat]: { current } })
+    const turns = useWorkspace.getState().data?.chats.find(c=>c.id === chat)?.turns ?? 0
+    setRoutes(prev => prev[chat]?.current.id === current.id && prev[chat]?.current.identity === current.identity
+      ? prev : { ...prev, [chat]: { current, turns } })
   }
 
-  async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean, memory?:Selection) {
+  async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean, mode: 'switch' | 'open-draft' = 'switch', memory?:Selection) {
     const { data, busy } = useWorkspace.getState()
     const expected = accounts[profile.id]
+    if (chat && teamBusy(useTeams.getState().jobs[chat.id])) return false
     if (busy || !data || !expected?.ready || !available(project, profile)) return false
-    const { current } = resolve(project, data.profiles, chat)
+    const { current, profile: source, changed } = resolve(project, data.profiles, chat)
+    if (chat && mode === 'switch' && current.id !== profile.id &&
+        book.entries.get(draftKey(chat.id, profile.id, expected.identity))?.preparing) {
+      useWorkspace.setState({ error: tr('Preparing files…') })
+      return false
+    }
     useWorkspace.setState({ busy: true, error: '' })
     try {
       const [snapshot, status] = await invoke<[Snapshot, Status]>('choose_profile', {
@@ -78,7 +92,15 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
       })
       const target = { id: profile.id, identity: status.identity }
       if (chat) {
-        setRoutes(prev => ({ ...prev, [chat.id]: { current: target,
+        // Web drafts and attachments stay with the login that created them.
+        const linked = Object.values(readLinks(data.draftScope, project.id))
+          .some(link => link?.profile === current.id || link?.profile === target.id)
+        if (!memory && !linked && mode === 'switch' && source && !changed && source.id !== target.id &&
+            current.identity && accounts[source.id]?.identity === current.identity &&
+            status.ready && target.identity && target.identity === expected.identity) {
+          book.move(draftKey(chat.id, source.id, current.identity), draftKey(chat.id, target.id, target.identity))
+        }
+        setRoutes(prev => ({ ...prev, [chat.id]: { current: target, turns:chat.turns,
           previous: current.id === target.id ? prev[chat.id]?.previous : current } }))
         if (scope) {
           try {

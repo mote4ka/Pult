@@ -10,6 +10,8 @@ import type { Conversation, Turn, Step, ToolAction } from '../ipc/workspace'
 import { publish } from './workspace'
 
 interface Request {
+  personal?: boolean
+  helper?: import('./helpers').Helper
   subagents?: boolean
   attachments?: Upload[]
   chat: string, project: string, revision: number, profile: string, identity: string, version: string
@@ -25,6 +27,7 @@ export type Running = {
   checkpointFailed?:boolean
   proxyPing?: number | null
   subagents?: ToolAction[]
+  earlierImages?: ToolAction[]
   background?: boolean
   queued?: boolean
   model?: string | null
@@ -150,7 +153,10 @@ function previews(files?: Upload[]): FilePreview[] | undefined {
 function stepUpdate(job: Running, value: Step) {
   const steps = typeof value === 'string'
     ? [...job.steps, value.slice(0, 4000)] : recordAction(job.steps, value)
+  const first = steps[0]
   return {
+    ...(steps.length > 100 && first && typeof first !== 'string' && first.kind === 'image' && first.image
+      ? { earlierImages:[...(job.earlierImages ?? []), first] } : {}),
     steps: steps.slice(-100),
     stepOffset: (job.stepOffset ?? 0) + Math.max(0, steps.length - 100),
     ...(typeof value === 'string' ? { preview: '' } : {}),
@@ -274,7 +280,8 @@ export async function followAgent(task: { operation: string, chat: string, profi
   }
 }
 
-export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation: string = crypto.randomUUID(), night = false) {
+export async function transmit(request: Request, rows: Turn[], refresh: () => void, restore: () => void, localHead?: string, delivered?: () => void, background = false, operation: string = crypto.randomUUID(), night = false, pool?: import('../features/AccountPool').PoolTarget[],
+  orchestrate?: ReturnType<typeof import('./team').orchestratedSend>) {
   const { chat: id, text, profile } = request
   if (useStreams.getState().jobs[id]) return
   background = background && localHead === undefined
@@ -304,7 +311,8 @@ export async function transmit(request: Request, rows: Turn[], refresh: () => vo
     }
     const args = { stream, request: { ...request, ...(request.subagents && { maxSubagents: subagentLimit() }), operation } }
     if (localHead !== undefined) final = await invoke<string>('send_codex_thread', { ...args, head: localHead })
-    else if (background) await invoke('start_agent', { ...args, ...(night && { night:true }), notify: localStorage.getItem('pult.agent.notices') === 'true' })
+    else if (orchestrate) await orchestrate(args)
+    else if (background) await invoke('start_agent', { ...args, ...(night && { night:true, ...(pool?.length && {pool}) }), notify: localStorage.getItem('pult.agent.notices') === 'true' })
     else await invoke('send_message', args)
     acknowledge()
   } catch (e) {

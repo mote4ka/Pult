@@ -97,6 +97,10 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
     let dirty = true
     const invalidate = () => { dirty = true }
     let previous: PointerEvent | undefined
+    const scroll = () => {
+      previous = undefined
+      invalidate()
+    }
 
     // Resize and paint in the same frame. Setting either canvas dimension
     // clears the bitmap, even during a drag with many resize events per frame.
@@ -141,7 +145,7 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       const start = previous && previous.pointerId === event.pointerId && event.timeStamp - previous.timeStamp < 150
         ? previous : event
       scatter(flakes, start, event)
-      for (const drift of drifts) drift.sweep(start, event, powder)
+      if (!dirty) for (const drift of drifts) drift.sweep(start, event, powder)
       previous = event
     }
     const animate = (now: number) => {
@@ -155,7 +159,10 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       }
       resize(w, h, Math.min(window.devicePixelRatio || 1, 2))
       if (dirty) {
-        drifts = measureDrifts(canvas, cache, width, height)
+        const next = measureDrifts(canvas, cache, width, height)
+        const visible = new Set(next)
+        for (const drift of drifts) if (!visible.has(drift)) drift.detach()
+        drifts = next
         dirty = false
       }
       ctx.clearRect(0, 0, width, height)
@@ -172,8 +179,10 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
     const pause = () => {
       cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', move, true)
-      window.removeEventListener('scroll', invalidate, true)
+      window.removeEventListener('scroll', scroll, true)
       changes.disconnect()
+      for (const drift of drifts) drift.detach()
+      drifts = []
       previous = undefined
     }
     const visibility = () => {
@@ -185,7 +194,7 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
         subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'aria-pressed'],
       })
       changes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-frame', 'style'] })
-      window.addEventListener('scroll', invalidate, { capture: true, passive: true })
+      window.addEventListener('scroll', scroll, { capture: true, passive: true })
       window.addEventListener('pointermove', move, { capture: true, passive: true })
       frame = requestAnimationFrame(animate)
     }

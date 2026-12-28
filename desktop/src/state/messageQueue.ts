@@ -1,9 +1,9 @@
 import type { Upload } from './attachments'
 
 export type Dependency = [chat: string, operation: string]
-export type QueuedMessage = { id: string, text: string, files: Upload[], subagents?: boolean, after?: Dependency[] }
+export type QueuedMessage = { id: string, text: string, files: Upload[], restoredWithoutHelper?: boolean, helper?: import('./helpers').Helper, subagents?: boolean, after?: Dependency[] }
 export type Recipient = { chat: string, project: string, profile: string, identity: string }
-type Pause = 'dependency' | 'manual' | 'interrupted' | 'unavailable' | 'recipient' | 'restored'
+type Pause = 'helper' | 'dependency' | 'manual' | 'interrupted' | 'unavailable' | 'recipient' | 'restored'
 export type ChatQueue = Recipient & {
   items: QueuedMessage[]
   waitingFor: string | null
@@ -49,7 +49,7 @@ export class MessageQueues {
           if (typeof text !== 'string' || !text.trim() || text.length > 32000) continue
           if (after !== undefined && (!Array.isArray(after) || after.length > 16 ||
               !after.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string' && s)))) continue
-          items.push({ id: crypto.randomUUID(), text, files: [], ...(saved?.subagents === true ? {subagents:true} : {}), ...(after?.length ? { after } : {}) })
+          items.push({ id: crypto.randomUUID(), text, files: [], ...(saved?.hadHelper === true ? {restoredWithoutHelper:true} : {}), ...(saved?.subagents === true ? {subagents:true} : {}), ...(after?.length ? { after } : {}) })
         }
         // Never arm a queue based on data from disk, even after a clean exit.
         if (items.length) this.chats.set(chat, { chat, project, profile, identity, items, waitingFor: null, paused: 'restored' })
@@ -84,7 +84,9 @@ export class MessageQueues {
   private serialized() {
     const rows = []
     for (const { chat, project, profile, identity, items } of this.chats.values()) {
-      const texts = items.filter(i => !i.files.length).map(i => i.after?.length || i.subagents ? { text: i.text, after: i.after, subagents:i.subagents } : i.text)
+      const texts = items.filter(i => !i.files.length).map(i => i.after?.length || i.subagents || i.helper || i.restoredWithoutHelper
+        ? { text: i.text, after: i.after, subagents:i.subagents, hadHelper:i.helper || i.restoredWithoutHelper ? true : undefined }
+        : i.text)
       if (texts.length) rows.push({ chat, project, profile, identity, items: texts })
     }
     return rows.length ? JSON.stringify(rows) : null
@@ -125,12 +127,12 @@ export class MessageQueues {
     this.persist()
   }
 
-  add(route: Recipient, operation: string | null, text: string, files: Upload[], after: Dependency[] = [], subagents = false) {
+  add(route: Recipient, operation: string | null, text: string, files: Upload[], after: Dependency[] = [], subagents = false, helper?: import('./helpers').Helper) {
     const q = this.chats.get(route.chat)
     if (this.loadingFailed || (!text.trim() && !files.length) || text.length > 32000 || !route.identity || (!operation && !after.length)
         || after.length > 16 || after.some(([chat, op]) => chat === route.chat || !op)
         || (q && !sameRecipient(q, route))) return false
-    const item = { id: crypto.randomUUID(), text, files, ...(subagents ? {subagents} : {}), ...(after.length ? { after } : {}) }
+    const item = { id: crypto.randomUUID(), text, files, ...(helper ? {helper} : {}), ...(subagents ? {subagents} : {}), ...(after.length ? { after } : {}) }
     this.put(q ? { ...q, items: [...q.items, item] } : { ...route, waitingFor: operation, items: [item] })
     return true
   }
@@ -161,6 +163,12 @@ export class MessageQueues {
     if (from < 0 || to < 0) return
     items.splice(to, 0, items.splice(from, 1)[0]!)
     this.put({ ...q, items })
+  }
+
+  removeHelper(chat: string, id: string) {
+    const q = this.chats.get(chat)
+    if (!q || q.sending === id) return
+    this.put({ ...q, paused: 'manual', items: q.items.map(i => i.id === id ? { ...i, helper:undefined } : i) })
   }
 
   unlink(chat: string, id: string) {

@@ -87,6 +87,7 @@ impl Runtime {
 }
 
 pub(crate) struct FollowUp {
+    skills: Vec<Value>,
     message: Message,
     history: Option<(Store, i64)>,
     reply: oneshot::Sender<Result<()>>,
@@ -108,6 +109,7 @@ impl FollowUp {
         (
             Self {
                 message,
+                skills: Vec::new(),
                 history: None,
                 reply,
             },
@@ -116,10 +118,12 @@ impl FollowUp {
     }
 
     pub(crate) fn input(&self) -> Vec<Value> {
-        attachments::input(
+        let mut input = attachments::input(
             super::message_text(&self.message.text),
             &self.message.attachments,
-        )
+        );
+        input.extend_from_slice(&self.skills);
+        input
     }
 
     pub(crate) fn resolve(self, accepted: bool) {
@@ -231,10 +235,18 @@ pub(super) async fn deliver(state: &Store, runtime: &Runtime, message: Message) 
         state.config("codex")?;
         None
     };
+    let names = crate::providers::skills::mentions(&message.text);
+    let skills = if history.is_some() && !names.is_empty() {
+        let config = state.login_config(&route.project, &message.profile)?;
+        crate::providers::skills::follow_up(&config, &names).await?
+    } else {
+        Vec::new()
+    };
     let (reply, result) = oneshot::channel();
     route
         .sender
         .try_send(FollowUp {
+            skills,
             message,
             history,
             reply,
@@ -294,6 +306,7 @@ mod tests {
                 .sender
                 .try_send(FollowUp {
                     message: message(),
+                    skills: Vec::new(),
                     history: Some((db.clone(), id)),
                     reply,
                 })

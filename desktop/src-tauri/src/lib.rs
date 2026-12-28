@@ -1,3 +1,4 @@
+mod agent_images;
 mod analytics;
 mod attachments;
 mod changes;
@@ -6,19 +7,23 @@ pub mod codex_web;
 mod companion;
 mod context;
 mod context_log;
+mod deepseek;
 mod domain;
 mod editor;
 mod external;
 mod files;
 mod language;
+mod library;
 mod local_data;
 mod memory;
 mod ollama;
 mod permissions;
+mod personal_memory;
 mod plan_runs;
 mod project_tools;
 mod providers;
 mod proxy;
+mod quick_actions;
 mod reader;
 mod recovery;
 mod repository;
@@ -213,6 +218,27 @@ pub fn run() {
         step_files::plan_files,
         step_files::check_plan_file,
         plan_runs::end_plan,
+        personal_memory::personal_memory,
+        quick_actions::quick_actions,
+        quick_actions::run_quick_action,
+        providers::assistant_api::assistant_connection,
+        tray::set_winter_icon,
+        agent_images::agent_image,
+        chat::codex_skills,
+        library::shared_skills,
+        library::local::local_skills,
+        library::local::skill_repo_index,
+        chat::sync_shared_skills,
+        library::github::search_skill_repos,
+        library::github::skill_repo_info,
+        library::preview_skills,
+        library::disk::preview_disk_skills,
+        library::discard_skill_preview,
+        library::install_skills,
+        library::remove_skills,
+        chat::team::orchestrate,
+        chat::team::apply_team,
+        chat::team::discard_team,
         memory::project_memory,
         ollama::ollama_models,
         ollama::ollama_chat,
@@ -297,9 +323,11 @@ pub fn run() {
             }
         })
         .manage(std::sync::Arc::new(files::PendingFolder::default()))
+        .manage(library::Library::default())
         .manage(Runtime::default())
         .manage(Approvals::default())
         .manage(chat::consultation::Consent::default())
+        .manage(chat::team::Board::default())
         .setup(|app| {
             let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
             let legacy = data_dir("PULT_DATA_DIR", || {

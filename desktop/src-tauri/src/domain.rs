@@ -51,6 +51,7 @@ pub struct Project {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub pending_memories: usize,
     pub permissions: crate::permissions::Settings,
     pub proxies: std::collections::BTreeMap<String, crate::proxy::Info>,
     pub draft_scope: String,
@@ -107,8 +108,13 @@ pub struct Turn {
     pub elapsed: Option<i64>,
     pub tokens: Option<i64>,
     pub steps: Vec<crate::providers::Step>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deliveries: Vec<(String, String)>,
     pub attachments: Vec<crate::attachments::Preview>,
     pub cursor: Option<String>,
+    // A confirmed delivery survives a reset but cannot resume a thread.
+    #[serde(rename = "deliveredTo", skip_serializing_if = "Option::is_none")]
+    pub delivered_to: Option<String>,
     #[serde(
         rename = "contextInfo",
         default,

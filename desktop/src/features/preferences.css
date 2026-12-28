@@ -25,11 +25,11 @@ dialog.preferences {
   box-shadow: 0 20px 70px #0006;
 }
 .prefs-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: 100%; }
-.prefs-layout nav { padding: 24px 12px; background: var(--panel); }
+.prefs-layout nav { --prefs-inset: 12px; overflow-y: auto; padding: 24px 12px; background: var(--panel); }
 .prefs-layout h2, .prefs-heading h3 { font-size: 19px; line-height: 28px; font-weight: 600; }
-.prefs-layout h2 { margin: 0 12px 24px; }
+.prefs-layout h2 { margin: 0 var(--prefs-inset) 24px; }
 .prefs-layout nav .plain {
-  width: 100%; justify-content: start; padding: 11px 12px; margin-bottom: 3px; gap: 11px;
+  width: 100%; justify-content: start; padding: 11px calc(var(--prefs-inset) - 1px); margin-bottom: 3px; gap: 11px;
   font-size: 14px; font-weight: 450;
 }
 .prefs-layout nav button[aria-current] { background: var(--chosen); color: var(--ink); font-weight: 600; }
@@ -226,8 +226,8 @@ dialog.theme-zoom {
 
 @media (max-width: 850px) {
   .prefs-layout { grid-template-columns: 190px minmax(0,1fr); }
-  .prefs-layout nav { padding-inline: 8px; }
-  .prefs-layout nav .plain { padding-inline: 8px; gap: 8px; }
+  .prefs-layout nav { --prefs-inset: 8px; padding-inline: var(--prefs-inset); }
+  .prefs-layout nav .plain { gap: 8px; }
   .prefs-heading { padding-left: 20px; }
   .prefs-scroll, .theme-editor .editor-body, .prefs-footer { padding-inline: 20px; }
   .theme-colors { gap: 8px 12px; }

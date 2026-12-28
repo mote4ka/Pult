@@ -137,7 +137,7 @@ it('persists just the checked assignments in one revision without a single model
   let doc={version:0,body:JSON.stringify(p)}
   const extra:string[]=[]
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
-    if(cmd==='project_memory') return []
+    if(cmd==='project_memory' || cmd==='shared_skills') return []
     if(cmd==='local_document') {
       if(args.change) doc={version:doc.version+1,body:args.change[1]}
       return doc

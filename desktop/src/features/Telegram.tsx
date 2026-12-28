@@ -19,13 +19,18 @@ const accessLabels = {
   answers: 'Include answer text in completion alerts',
   control: 'Send requests, choose account and model, stop tasks',
 } as const
-const notices = {
-  done: 'Task completed', failed: 'Task failed', stopped: 'Task stopped',
-  permission: 'Permission required on this computer', schedule: 'Scheduled task started',
-  forecast: 'Quota may run out within an hour', warning: '20% remaining', critical: '5% remaining',
-  exhausted: 'Quota exhausted (0%)', recovery: 'Quota available again', reset: 'Quota window reset',
-  subscription: 'Three days before the subscription date',
-} as const
+const noticeGroups = [
+  { title: 'Task alerts', items: {
+    done: 'Task completed', failed: 'Task failed', stopped: 'Task stopped',
+    permission: 'Permission required on this computer', schedule: 'Scheduled task started',
+  }},
+  { title: 'Account limits', items: {
+    warning: '20% remaining', critical: '5% remaining', forecast: 'Quota may run out within an hour',
+    exhausted: 'Quota exhausted (0%)', reset: 'Quota window reset', recovery: 'Quota available again',
+  }},
+  { title: 'Subscription', items: { subscription: 'Three days before the subscription date' }},
+] as const
+const noticeCount = noticeGroups.reduce((sum, group) => sum + Object.keys(group.items).length, 0)
 const health: Record<string, MessageKey> = {
   online: 'Bot connected', starting: 'Starting bot…', connecting: 'Starting bot…',
   token: 'Invalid or revoked bot token.', network: 'Telegram is unreachable. Check your connection.',
@@ -167,11 +172,17 @@ export function Telegram() {
           checked={v.access.projects.includes(p.id)} onChange={() => configure({ ...v.access, projects: toggle(v.access.projects, p.id) })} />{p.name}</label>)}</div>
       </section>
       <section>
-        <h4><Bell aria-hidden />{tr('Telegram notifications')}<span>{v.notices.length} / {Object.keys(notices).length}</span></h4>
+        <h4><Bell aria-hidden />{tr('Telegram notifications')}<span>{v.notices.length} / {noticeCount}</span></h4>
         <small>{tr('These switches also appear under /settings in Telegram. They do not change desktop alerts.')}</small>
-        <div className="tg-grid">{Object.entries(notices).map(([id, label]) => <label className="check" key={id}>
-          <input type="checkbox" disabled={busy} checked={v.notices.includes(id)}
-            onChange={() => configure(v.access, toggle(v.notices, id))} />{tr(label)}</label>)}</div>
+        {noticeGroups.map(({title, items}) => <fieldset className="tg-group" key={title}>
+          <legend>{tr(title)}</legend>
+          <div className="tg-grid">{Object.entries(items).map(([id,label]) => <label className="check" key={id}>
+            <input type="checkbox" disabled={busy} checked={v.notices.includes(id)}
+              onChange={() => configure(v.access, toggle(v.notices, id))} />{tr(label)}</label>)}</div>
+          {title === 'Account limits' && <small>{!v.access.limits
+            ? tr('Enable quota access to receive these alerts.')
+            : tr('A reset that restores an exhausted quota sends one notification even when both options are on.')}</small>}
+        </fieldset>)}
       </section>
     </>}
   </div>

@@ -474,8 +474,10 @@ impl Store {
         tx.execute_batch(include_str!("../migrations/profile_proxies.sql"))?;
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.execute_batch(crate::memory::CREATE)?;
+        tx.execute_batch(crate::personal_memory::CREATE)?;
         tx.execute_batch(WEB_SLOTS)?;
         tx.execute_batch(OLLAMA_DIGESTS)?;
+        tx.execute_batch(crate::agent_images::CREATE)?;
         tx.commit()?;
         Ok(db)
     }
@@ -579,6 +581,11 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Snapshot {
+            pending_memories: db.query_row(
+                "SELECT COALESCE((SELECT pending FROM personal_memory WHERE id=1),0)",
+                [],
+                |r| r.get(0),
+            )?,
             permissions: crate::permissions::Settings::read(db)?,
             proxies: crate::proxy::list(db)?,
             // Different data directories can both contain the starter chat "first".
@@ -598,11 +605,14 @@ impl Store {
         let turns = db
             .prepare(
                 "SELECT t.id, CASE WHEN t.profile='external:history' THEN t.identity ELSE t.profile END AS profile, t.text, t.context, t.answer, t.state, t.error, t.created,
-                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor, o.digest
+                    t.model, t.effort, d.elapsed, d.tokens, d.steps, a.previews, i.info AS timeline, s.identity AS cursor, o.digest, login.identity AS delivered_to,
+                    (SELECT json_group_array(json_array(ai.id, ai.delivery) ORDER BY ai.rowid)
+                     FROM agent_images ai WHERE ai.turn=t.id AND ai.delivery IS NOT NULL) AS deliveries
              FROM turns t LEFT JOIN turn_details d ON d.turn=t.id LEFT JOIN turn_attachments a ON a.turn=t.id
              LEFT JOIN ollama_turn_digests o ON o.turn=t.id AND t.profile='external:history' AND t.identity='ollama:'||t.model
              LEFT JOIN turn_context_info i ON i.turn=t.id LEFT JOIN chat_sessions s ON s.chat=t.chat AND s.profile=t.profile
                 AND s.identity=t.identity AND s.seen=t.id
+             LEFT JOIN profile_logins login ON login.profile=t.profile AND login.identity=t.identity AND t.state='done'
              WHERE t.chat=?1 ORDER BY t.id",
             )?
             .query_map([chat], |r| {
@@ -611,9 +621,11 @@ impl Store {
                     timeline: r.get::<_,Option<String>>("timeline")?.and_then(|v|serde_json::from_str(&v).ok()),
                     elapsed:r.get("elapsed")?,
                     tokens:r.get("tokens")?,
+                    deliveries:serde_json::from_str(&r.get::<_,String>("deliveries")?).unwrap_or_default(),
                     steps:r.get::<_,Option<String>>("steps")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     attachments:r.get::<_,Option<String>>("previews")?.and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default(),
                     cursor: r.get("cursor")?,
+                    delivered_to: r.get("delivered_to")?,
                     context_info: context_info.remove(&r.get::<_, i64>("id")?),
                     id: r.get("id")?,
                     profile: r.get("profile")?,

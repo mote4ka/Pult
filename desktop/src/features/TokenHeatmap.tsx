@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react'
 import { locale, tr } from '../i18n'
 import type { Profile } from '../ipc/workspace'
-import { monthUsage, type DailyRow, type Totals } from './report'
+import { measuredTokens, partialTokens, monthUsage, type DailyRow, type Totals } from './report'
 
 type Props = {
   month: number, current: number, today: number, pick: (month: number | undefined) => void,
@@ -10,9 +10,9 @@ type Props = {
 }
 
 function tokenCount(row: Totals | undefined) {
-  if (!row?.requests) return '0'
-  if (!row.measured) return '—'
-  return row.tokens.toLocaleString(locale) + (row.measured < row.requests ? '*' : '')
+  if (!row) return '0'
+  if (!measuredTokens(row)) return '—'
+  return row.tokens.toLocaleString(locale) + (partialTokens(row) ? '*' : '')
 }
 
 export function TokenHeatmap({ month, current, today, pick, pending, rows, profiles }: Props) {
@@ -57,7 +57,7 @@ export function TokenHeatmap({ month, current, today, pick, pending, rows, profi
         <div className="heat-legend" aria-hidden="true">
           {tr('Less')}{[0,1,2,3,4,5].map(level => <i key={level} data-level={level} />)}{tr('More')}
         </div>
-        {total.measured < total.requests && <small>{tr('* Incomplete count. A dash means no token data.')}</small>}
+        {partialTokens(total) && <small>{tr('* Incomplete count. A dash means no token data.')}</small>}
       </div>
       <div className="heat-calendar">
         <div className="heat-grid" onPointerLeave={() => inspect(undefined)}>
@@ -71,7 +71,7 @@ export function TokenHeatmap({ month, current, today, pick, pending, rows, profi
             const label = day > today ? undefined : detail(day)
             return <button key={day} type="button" className="heat-day" data-level={level}
               style={i === 0 ? {gridColumnStart:(first.getDay() + 6) % 7 + 1} : undefined}
-              data-missing={row && !row.measured || undefined} aria-current={day === today ? 'date' : undefined}
+              data-missing={row && !measuredTokens(row) || undefined} aria-current={day === today ? 'date' : undefined}
               disabled={day > today} aria-label={label} title={label}
               tabIndex={day === focused ? 0 : -1}
               onKeyDown={e => {

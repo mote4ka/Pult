@@ -27,7 +27,7 @@ it('observes an active plan, rechecks on wake, and never starts a model on recov
   let active=true
   const calls:string[]=[]
   vi.mocked(invoke).mockImplementation((async (cmd:string,args:any)=>{
-    if(cmd==='project_memory') return []
+    if(cmd==='project_memory' || cmd==='shared_skills') return []
     if(cmd==='local_document' && !args.change) return {version:1,body:JSON.stringify(plan),active}
     calls.push(cmd)
     throw Error(cmd)
@@ -52,7 +52,7 @@ it('refreshes finished results from another window without losing the saved vers
   let version=1
   let latest=-1
   vi.mocked(invoke).mockImplementation((async (cmd:string,args:any)=>{
-    if(cmd==='project_memory') return []
+    if(cmd==='project_memory' || cmd==='shared_skills') return []
     if(cmd==='local_document'){
       if(args.change) latest=args.change[0]
       return {version,active:version===1,body:JSON.stringify(plan)}
@@ -76,7 +76,7 @@ it('keeps both active replies on a graceful pause, then runs only the remaining 
   const replies:((s:string)=>void)[]=[]
   const calls:string[]=[]
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
-    if(cmd==='project_memory') return []
+    if(cmd==='project_memory' || cmd==='shared_skills') return []
     if(cmd==='local_document') {
       if(args.change) {
         expect(args.planRun).toBe('session')
@@ -113,7 +113,7 @@ it('losing a reservation never sends requests or writes a running attempt',async
   const body=JSON.stringify(initial())
   const calls:string[]=[]
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
-    if(cmd==='project_memory')return []
+    if(cmd==='project_memory' || cmd==='shared_skills') return []
     if(cmd==='local_document' && !args.change)return {version:3,body}
     calls.push(cmd)
     throw 'План занят'

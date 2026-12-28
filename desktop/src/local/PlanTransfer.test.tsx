@@ -49,6 +49,7 @@ it('compares destination decisions and submits an atomic change without any mode
   const writes:any[]=[]
   const local={...plan,goal:'Receive',project:'p',memory:'Local note'}
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
+    if(cmd==='shared_skills')return []
     if(cmd==='project_memory')return [entry]
     if(cmd!=='local_document')throw Error(cmd)
     if(!args.change)return {version:8,body:JSON.stringify(local)}
@@ -75,5 +76,5 @@ it('compares destination decisions and submits an atomic change without any mode
   expect(next.tasks[0]).toMatchObject({state:'interrupted',memory:false,model:{name:'',digest:''}})
   expect(writes[0].memoryImport).toEqual([{source:'Report',author:'QA',decision:'Use UTF-16',seen:[{id:entry.id,version:entry.version}]}])
   await screen.findByText(/Импорт завершён/)
-  expect(vi.mocked(invoke).mock.calls.every(([cmd])=>['local_document','project_memory'].includes(cmd))).toBe(true)
+  expect(vi.mocked(invoke).mock.calls.every(([cmd])=>['local_document','project_memory','shared_skills'].includes(cmd))).toBe(true)
 },15000)

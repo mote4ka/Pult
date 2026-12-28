@@ -54,6 +54,7 @@ export type ProxySettings = {
   auth: { kind: 'none' } | { kind: 'keep' } | { kind: 'replace', username: string, password: string }
 }
 export interface Snapshot {
+  pendingMemories?: number
   proxies?: Record<string, ProxyInfo>
   permissions?: import('../state/agentPermissions').AgentPermissions
   draftScope?: string
@@ -66,21 +67,30 @@ export interface Snapshot {
 }
 export interface ToolAction {
   id: string
-  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'search' | 'tool' | 'compact' | 'plan' | 'subagent'
+  kind: 'command' | 'read' | 'list' | 'write' | 'file' | 'edit' | 'view' | 'image' | 'search' | 'tool' | 'compact' | 'plan' | 'subagent'
   status: 'running' | 'done' | 'failed'
   detail: string
   durationMs?: number | null
   exitCode?: number | null
+  image?: string
   change?: { id: string, added: number, removed: number, truncated: boolean }
 }
 export type Step = string | ToolAction
 export interface Turn {
   digest?: string
-  timeline?: { stepOffset: number, followUps: { after: number, length: number, files: number }[] }
+  deliveredTo?: string
+  timeline?: {
+    shared?: import('../state/contextBudget').SharedSource[]
+    breakdown?: {calls:number, input:number, cached:number, output:number, reasoning:number}
+    partialLeader?: boolean
+    teamUsage?: {profile:string, tokens:number|null}[]
+    helperUsage?: {model:string, calls:number, measured:number, tokens:number}
+    stepOffset: number, followUps: { after: number, length: number, files: number }[] }
   contextInfo?: import('../state/contextBudget').ContextInfo | null
   elapsed?: number | null
   tokens?: number | null
   attachments?: FilePreview[]
+  deliveries?: [string, string][]
   steps?: Step[]
   cursor: string | null
   id: number
@@ -97,6 +107,18 @@ export interface Turn {
 // The session cursor travels with history, independently of slow quota probes.
 export const lastSeen = (rows: Turn[], profile: string, identity: string) =>
   rows.find(t => t.profile === profile && t.state === 'done' && t.cursor === identity)?.id ?? 0
+
+// Historical receipts affect badges only. The session cursor remains the sole
+// source of resume permission and of the active context window.
+export function lastDelivered(rows:Turn[], profile:string, identity:string) {
+  if (!identity) return 0
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const t = rows[i]!
+    if (t.profile === profile && t.state === 'done' &&
+        (t.deliveredTo === identity || t.cursor === identity)) return t.id
+  }
+  return 0
+}
 
 export type Change =
   | { type: 'newGroup', project: string, name: string, chat?: string }

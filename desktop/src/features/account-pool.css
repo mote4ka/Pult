@@ -1,0 +1,32 @@
+.night-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 8px 10px;
+  min-width: 0;
+  max-height: min(230px, 30vh);
+  overflow: auto;
+  gap: 5px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.night-pool .night-pool-toggle, .night-pool .pool-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  margin: 0;
+}
+.night-pool .night-pool-toggle input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); }
+.night-pool small { color: var(--quiet); font-size: 12px; line-height: 1.4; }
+.night-pool > small { flex: 1 1 300px; }
+.night-pool > strong { min-width: 0; }
+.night-pool .pool-options { max-height: 100px; overflow-y: auto; display: flex; gap: 5px; flex-wrap: wrap; width: 100%; }
+.night-pool .pool-options button { min-width: 0; max-width: 100%; padding: 5px 9px; border-radius: 12px; height: auto; }
+.night-pool .pool-options button[aria-pressed=true] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--ink);
+}

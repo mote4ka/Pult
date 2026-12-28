@@ -81,11 +81,10 @@ pub(crate) async fn approve_consultation(
     crate::worker(state, move |db| approvals.issue(&db, review)).await
 }
 
-fn check(store: &Store, request: &Request) -> Result<()> {
+pub(super) fn check(store: &Store, request: &Request) -> Result<()> {
     if !request.fresh
         || request.subagents
         || !request.attachments.is_empty()
-        || request.generation.service_tier.is_some()
         || request.text.trim().is_empty()
     {
         return Err(STALE);
@@ -143,6 +142,9 @@ async fn run(
     plan: Option<PlanStep>,
 ) -> Result<String> {
     let _activity = state.activity(false)?;
+    if request.generation.service_tier.is_some() {
+        return Err(STALE);
+    }
     request.authorize_context(&consent.0)?;
     let prompt = request.prompt()?;
     check(state, &request)?;
@@ -178,6 +180,7 @@ async fn run(
                 step.verify(state, &request)?;
                 check_plan_quota(&client.status, crate::providers::now())?;
             }
+            progress.skills = client.skill_inputs(&cfg, &request.text).await?;
             client.chat(&cfg, None, &prompt, &request.generation, &mut progress, &stream).await
         } => result,
     };

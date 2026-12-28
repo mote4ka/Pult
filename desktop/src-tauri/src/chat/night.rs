@@ -1,10 +1,12 @@
-//! Explicit consent for one continuation, never a replay of the original request.
+//! One explicit night request. Same-account resume or an ordered list of distinct recipients.
 //! Execution records are device-local and deliberately excluded from backups.
+pub(crate) mod pool;
 use super::{Request, Store, STALE};
 use crate::{
     domain::{Failure, Result},
     providers::{now, Progress},
 };
+use pool::{Leg, Target};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -18,8 +20,16 @@ const CONTINUE: &str = "Continue the previous unfinished task in this session af
 #[derive(Serialize, Deserialize)]
 pub(super) enum Mode {
     Watch {
+        #[serde(default)]
+        pool: Vec<Target>,
         epoch: String,
         deadline: i64,
+    },
+    Transfer {
+        epoch: String,
+        deadline: i64,
+        chain: Vec<Leg>,
+        remaining: Vec<Target>,
     },
     Resume {
         epoch: String,
@@ -101,6 +111,7 @@ pub(super) fn watch(store: &Store) -> Result<Mode> {
         .optional()?
         .ok_or(DISABLED)?;
     Ok(Mode::Watch {
+        pool: vec![],
         epoch,
         deadline: now() + 12 * 3600,
     })
@@ -213,12 +224,23 @@ pub(super) fn defer(
     mode: &Mode,
     notify: bool,
 ) -> Result<()> {
-    let Mode::Watch { epoch, deadline } = mode else {
+    if matches!(mode, Mode::Transfer { .. })
+        || matches!(mode, Mode::Watch{pool,..} if !pool.is_empty())
+    {
+        return pool::handoff(store, r, progress, mode, notify);
+    }
+    let Mode::Watch {
+        epoch, deadline, ..
+    } = mode
+    else {
         return Err(STALE);
     };
     let (thread, head, reset) = progress.exhausted.as_ref().ok_or(STALE)?;
     let due = reset.checked_add(5).ok_or(STALE)?;
-    if due > *deadline || due <= now() || head.is_empty() || Uuid::parse_str(thread).is_err() {
+    if due > *deadline {
+        return Ok(());
+    }
+    if due <= now() || head.is_empty() || Uuid::parse_str(thread).is_err() {
         return Err(STALE);
     }
     let main = store.open()?;
@@ -231,6 +253,8 @@ pub(super) fn defer(
         |row| row.get(0),
     )?;
     let request = Request {
+        personal: false,
+        helper: None,
         operation: Uuid::new_v4().to_string(),
         project: r.project.clone(),
         profile: r.profile.clone(),
@@ -248,29 +272,48 @@ pub(super) fn defer(
         attachments: vec![],
         review: None,
     };
-    let plan = Plan {
+    enqueue(
+        store,
         request,
-        mode: Mode::Resume {
+        Mode::Resume {
             epoch: epoch.clone(),
             deadline: *deadline,
             thread: thread.clone(),
             head: head.clone(),
             parent: r.operation.clone(),
         },
+        notify,
+        due,
+    )
+}
+
+fn enqueue(store: &Store, request: Request, mode: Mode, notify: bool, due: i64) -> Result<()> {
+    let (epoch, deadline) = match &mode {
+        Mode::Resume {
+            epoch, deadline, ..
+        }
+        | Mode::Transfer {
+            epoch, deadline, ..
+        } => (epoch.clone(), *deadline),
+        _ => return Err(STALE),
+    };
+    let plan = Plan {
+        request,
+        mode,
         language: crate::language::label("en", "ru", "zh-CN").into(),
         notify,
     };
     let payload = serde_json::to_string(&plan).map_err(|_| STALE)?;
     let mut db = open(store)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if !active(&tx, epoch)? {
+    if !active(&tx, &epoch)? {
         return Err(DISABLED);
     }
     tx.execute(
         "INSERT OR REPLACE INTO waits VALUES(?1,?2,?3,?4,?5,'waiting',?6)",
         params![
-            r.chat,
-            r.profile,
+            plan.request.chat,
+            plan.request.profile,
             plan.request.operation,
             due,
             deadline,
@@ -284,20 +327,39 @@ pub(super) fn defer(
 // The worker owns both chat and profile locks. A second worker, a revoked
 // schedule, a new message or a changed account must never authorize this send.
 pub(super) fn validate(store: &Store, r: &Request, mode: &Mode, consume: bool) -> Result<()> {
-    let Mode::Resume {
-        epoch,
-        parent,
-        deadline,
-        ..
-    } = mode
-    else {
-        return Err(STALE);
+    let (epoch, deadline, parent, source, identity, transfer) = match mode {
+        Mode::Resume {
+            epoch,
+            deadline,
+            parent,
+            ..
+        } => (epoch, deadline, parent, &r.profile, &r.identity, false),
+        Mode::Transfer {
+            epoch,
+            deadline,
+            chain,
+            remaining,
+        } => {
+            let from = chain.last().ok_or(STALE)?;
+            pool::check_chain(&store.open()?, r, chain, remaining)?;
+            (
+                epoch,
+                deadline,
+                &from.operation,
+                &from.profile,
+                &from.identity,
+                true,
+            )
+        }
+        Mode::Watch { .. } => return Err(STALE),
     };
     if now() > *deadline
         || r.approval.is_some()
         || r.review.is_some()
-        || r.text != CONTINUE
-        || r.fresh
+        || r.text != if transfer { pool::CONTINUE } else { CONTINUE }
+        || r.fresh != transfer
+        || r.personal
+        || r.helper.is_some()
         || !r.context.is_empty()
         || !r.attachments.is_empty()
     {
@@ -309,11 +371,11 @@ pub(super) fn validate(store: &Store, r: &Request, mode: &Mode, consume: bool) -
         .prepare(
             "SELECT 1 FROM chats c JOIN projects p ON c.project=p.id JOIN turns t ON t.chat=c.id
            JOIN operations o ON o.turn_id=t.id JOIN profile_logins l ON l.profile=t.profile
-           WHERE c.id=?1 AND c.modified=?2 AND c.archived=0 AND p.policy<=?2 AND o.id=?3
+           WHERE c.id=?1 AND c.modified=?2 AND c.archived=0 AND p.policy<=?2 AND c.task_revision<=?2 AND o.id=?3
            AND t.profile=?4 AND t.identity=?5 AND l.identity=?5 AND t.state='failed'
            AND t.id=(SELECT max(id) FROM turns WHERE chat=c.id)",
         )?
-        .exists(params![r.chat, r.revision, parent, r.profile, r.identity])?
+        .exists(params![r.chat, r.revision, parent, source, identity])?
     {
         return Err(STALE);
     }
@@ -344,14 +406,15 @@ fn claim(store: &Store) -> Result<Option<Plan>> {
         .prepare("SELECT operation FROM waits WHERE state='claimed'")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let jobs = super::queue::list(store)?;
     if !claimed.is_empty() {
-        let jobs = super::queue::list(store)?;
         for op in claimed {
             if !jobs.iter().any(|job| job.operation == op) {
                 pause(store, &op)?;
             }
         }
     }
+    // Do not race the previous worker's chat lock during a handoff.
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let at = now();
     if tx.execute(
@@ -371,8 +434,16 @@ fn claim(store: &Store) -> Result<Option<Plan>> {
     ).optional()?;
     let mut plan = None;
     if let Some((op, chat, profile, payload)) = row {
+        if jobs.iter().any(|task| task.chat == chat) {
+            tx.execute(
+                "UPDATE waits SET due=?1 WHERE operation=?2",
+                params![at + 3, op],
+            )?;
+            tx.commit()?;
+            return Ok(None);
+        }
         plan = serde_json::from_str::<Plan>(&payload).ok().filter(|p| {
-            matches!(p.mode, Mode::Resume { .. })
+            matches!(p.mode, Mode::Resume { .. } | Mode::Transfer { .. })
                 && p.request.operation == op
                 && p.request.profile == profile
                 && p.request.chat == chat

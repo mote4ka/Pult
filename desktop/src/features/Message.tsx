@@ -9,7 +9,9 @@ import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
 
 import { copyItem, useMenu } from './ContextMenu'
+import { SentImages } from './AgentImages'
 import { Files } from './Attachments'
+import { TurnDetails } from './TokenDetails'
 import { duration, FileChanges, Steps, tokenCount } from './Activity'
 
 const MathMarkdown = lazy(() => import('./MathMarkdown'))
@@ -71,6 +73,7 @@ export const Message = memo(function Message({ turn: t, name, running, capture }
       </Fragment>)}
       <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
       <FileChanges steps={t.steps} />
+      <SentImages steps={t.steps} deliveries={t.deliveries} />
       {t.answer && <Answer text={t.answer} />}
       {!running && t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">
@@ -80,9 +83,10 @@ export const Message = memo(function Message({ turn: t, name, running, capture }
             aria-label={tr('Save reply to project memory')} onClick={()=>capture(t)}><BookPlus/></button>}
         <small>{[name, t.model, t.effort && effortName(t.effort)].filter(Boolean).join(' · ')}</small>
         {t.elapsed != null && <small className="task-stats" title={tr("Duration and token count reported by Codex, including input context")}>
-          <time>{duration(t.elapsed)}</time>{t.tokens ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
+          <time>{duration(t.elapsed)}</time>{t.timeline?.helperUsage && ' · ' + tr('Main chat')}{t.tokens != null ? ' · ' + tokenCount(t.tokens) : tr(" · Token count unavailable")}
         </small>}
       </div>
+      {!running && <TurnDetails turn={t} />}
     </div>
   </article>
 })

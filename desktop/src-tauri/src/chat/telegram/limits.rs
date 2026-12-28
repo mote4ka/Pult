@@ -45,27 +45,73 @@ fn window_label(l: Language, label: &str) -> String {
             .replace(" мин", l.t(" мин", " min", " 分钟")),
     }
 }
-fn display(w: &Sample, l: Language) -> String {
-    let reset = w
-        .reset
-        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| {
-            format!(
-                " · {} {} UTC",
-                l.t("сброс", "reset", "重置"),
-                t.format("%d.%m %H:%M")
-            )
-        })
-        .unwrap_or_default();
-    format!("{} · {:.1}%{reset}", window_label(l, &w.label), w.left)
-}
-fn changes(prev: &Sample, w: &Sample, at: i64, elapsed: i64) -> Vec<&'static str> {
-    let mut list = Vec::new();
-    if prev.reset.is_some_and(|t| t <= at) && prev.reset != w.reset {
-        list.push("reset");
+fn window(m: &mut Message, w: &Sample, l: Language, at: i64) {
+    m.plain(&format!("\n{}  ", window_label(l, &w.label)));
+    if w.reset.is_some_and(|t| t <= at) {
+        m.plain(l.t("ожидаю обновления", "refresh pending", "等待刷新"));
+        return;
     }
-    if prev.left <= 0. && w.left > 0. {
-        list.push("recovery")
+    // Keep a sliver of available quota visible without rounding it to zero.
+    let filled = if w.left <= 0. {
+        0
+    } else if w.left >= 100. {
+        10
+    } else {
+        ((w.left / 10.).round() as usize).clamp(1, 9)
+    };
+    m.plain(&format!(
+        "{}{}  ",
+        "▰".repeat(filled),
+        "▱".repeat(10 - filled)
+    ));
+    let percent = if w.left > 0. && w.left < 0.1 {
+        "<0.1%".into()
+    } else if w.left.fract() == 0. {
+        format!("{}%", w.left)
+    } else {
+        format!("{:.1}%", w.left)
+    };
+    m.bold(&percent);
+    if let Some(t) = w
+        .reset
+        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+    {
+        let mins = (t.timestamp() - at + 59) / 60;
+        let remaining = if mins >= 1440 {
+            format!(
+                "{}{} {}{}",
+                mins / 1440,
+                l.t(" д", "d", "天"),
+                mins % 1440 / 60,
+                l.t(" ч", "h", "小时")
+            )
+        } else if mins >= 60 {
+            format!(
+                "{}{} {}{}",
+                mins / 60,
+                l.t(" ч", "h", "小时"),
+                mins % 60,
+                l.t(" мин", "m", "分钟")
+            )
+        } else {
+            format!("{mins}{}", l.t(" мин", "m", "分钟"))
+        };
+        m.plain(&format!(
+            "\n↻ {} {remaining} · {} UTC",
+            l.t("через", "in", "剩余"),
+            t.format("%d.%m %H:%M")
+        ));
+    }
+}
+
+fn changes(prev: &Sample, w: &Sample, at: i64, elapsed: i64, c: &Config) -> Vec<&'static str> {
+    let mut list = Vec::new();
+    // A reset can restore an exhausted window. Prefer the more specific enabled
+    // notification without suppressing a reset-only subscription.
+    if prev.left <= 0. && w.left > 0. && c.notice("recovery") {
+        list.push("recovery");
+    } else if prev.reset.is_some_and(|t| t <= at) && prev.reset != w.reset && c.notice("reset") {
+        list.push("reset");
     }
     if prev.reset != w.reset {
         return list;
@@ -131,7 +177,7 @@ fn observe(store: &Store, cfg: &Config, p: &Profile, status: Option<&Account>) -
                         .find(|x| x.duration == sample.duration && x.label == sample.label)
                     {
                         sample.forecasted = prev.forecasted && prev.reset == sample.reset;
-                        for key in changes(prev, &sample, at, at - old.at) {
+                        for key in changes(prev, &sample, at, at - old.at, c) {
                             if key == "forecast" {
                                 if sample.forecasted {
                                     continue;
@@ -161,7 +207,7 @@ fn observe(store: &Store, cfg: &Config, p: &Profile, status: Option<&Account>) -
         Ok(())
     })
 }
-pub(super) fn render(store: &Store, l: Language, kind: &str, key: &str) -> Result<Option<String>> {
+pub(super) fn render(store: &Store, l: Language, kind: &str, key: &str) -> Result<Option<Message>> {
     let Ok(a) = serde_json::from_str::<Alert>(key) else {
         return Ok(None);
     };
@@ -183,55 +229,94 @@ pub(super) fn render(store: &Store, l: Language, kind: &str, key: &str) -> Resul
     if label.is_empty() {
         return Ok(None);
     }
+    let icon = match kind {
+        "recovery" => "🟢",
+        "reset" => "🔄",
+        "exhausted" => "🔴",
+        "critical" | "warning" | "forecast" => "⚠️",
+        "subscription" => "📅",
+        _ => "🔔",
+    };
+    let mut m = Message::heading(&format!("{icon} {} · {label}", api::clip(&p.name, 64)));
     // Older queued alerts stored the formatted label directly.
-    let detail = serde_json::from_str::<Sample>(&a.label)
-        .map(|w| display(&w, l))
-        .unwrap_or(a.label);
-    Ok(Some(format!("🔔 {label} · {}\n{detail}", p.name)))
+    if let Ok(w) = serde_json::from_str::<Sample>(&a.label) {
+        window(&mut m, &w, l, now());
+    } else {
+        m.plain(&format!("\n{}", a.label));
+    }
+    m.rows.push(vec![
+        (l.home()[1][0].into(), "/limits".into()),
+        (l.home()[2][0].into(), "/settings".into()),
+    ]);
+    Ok(Some(m))
 }
-pub(super) fn summary(store: &Store, l: Language) -> Result<String> {
+
+pub(super) fn summary(store: &Store, l: Language, arg: &str) -> Result<Message> {
+    const SIZE: usize = 4;
     let db = open(store)?;
-    let mut lines = vec![l
-        .t(
-            "📊 Остаток лимитов Codex",
-            "📊 Codex quota remaining",
-            "📊 Codex 剩余额度",
-        )
-        .to_owned()];
-    for p in store.workspace()?.profiles.iter().filter(|p| p.enabled) {
+    let profiles: Vec<_> = store
+        .workspace()?
+        .profiles
+        .into_iter()
+        .filter(|p| p.enabled)
+        .collect();
+    let start = arg
+        .parse::<usize>()
+        .ok()
+        .filter(|v| *v < profiles.len() && v % SIZE == 0)
+        .unwrap_or(0);
+    let at = now();
+    let mut m = Message::heading(l.t(
+        "📊 Остаток лимитов Codex",
+        "📊 Codex quota remaining",
+        "📊 Codex 剩余额度",
+    ));
+    if profiles.is_empty() {
+        m.plain(l.t(
+            "\nНет активных аккаунтов.",
+            "\nNo enabled accounts.",
+            "\n没有已启用的账号。",
+        ));
+    }
+    if profiles.len() > SIZE {
+        m.plain(&format!(
+            "   {}/{}",
+            start / SIZE + 1,
+            profiles.len().div_ceil(SIZE)
+        ));
+    }
+    for p in profiles.iter().skip(start).take(SIZE) {
         let s = report(&db, &p.id)?;
+        m.plain("\n\n");
+        m.bold(&api::clip(&p.name, 64));
         if s.at == 0 {
-            lines.push(format!(
-                "\n{} · {}",
-                p.name,
-                l.t("нет данных", "no data", "暂无数据")
-            ));
+            m.plain(l.t(" · нет данных", " · no data", " · 暂无数据"));
             continue;
         }
-        let age = (now() - s.at).max(0) / 60;
-        lines.push(format!(
-            "\n{} · {age} {}{}",
-            p.name,
-            l.t("мин назад", "min ago", "分钟前"),
-            if age > 10 {
-                l.t(" · устарело", " · stale", " · 已过期")
-            } else {
-                ""
-            }
-        ));
+        let age = (at - s.at).max(0) / 60;
+        if age == 0 {
+            m.plain(l.t(" · только что", " · just now", " · 刚刚"));
+        } else {
+            m.plain(&format!(
+                " · {age} {}{}",
+                l.t("мин назад", "min ago", "分钟前"),
+                if age > 10 {
+                    l.t(" · устарело", " · stale", " · 已过期")
+                } else {
+                    ""
+                }
+            ));
+        }
         for w in s.windows {
-            lines.push(if w.reset.is_some_and(|t| t <= now()) {
-                format!(
-                    "{} · {}",
-                    window_label(l, &w.label),
-                    l.t("ожидаю обновления", "refresh pending", "等待刷新")
-                )
-            } else {
-                display(&w, l)
-            })
+            window(&mut m, &w, l, at);
         }
     }
-    Ok(lines.join("\n"))
+    m.navigation(l, "limits", start, SIZE, start + SIZE < profiles.len());
+    m.rows.push(vec![
+        (l.home()[1][2].into(), "/status".into()),
+        (l.home()[2][0].into(), "/settings".into()),
+    ]);
+    Ok(m)
 }
 pub(super) async fn account(store: &Store, profile: &str) -> Result<Account> {
     let _guard = queue::profile_guard(store, profile, false)?;
@@ -278,7 +363,84 @@ pub(super) async fn monitor(store: &Store, run: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn restored_quota_is_sent_once_per_window_and_respects_both_toggles() {
+        for (notices, expected) in [
+            (vec!["reset", "recovery"], Some("recovery")),
+            (vec!["reset"], Some("reset")),
+            (vec!["recovery"], Some("recovery")),
+            (vec![], None),
+        ] {
+            let (_dir, store) = super::super::tests::fixture();
+            let profile = store.workspace().unwrap().profiles.remove(0);
+            let at = now();
+            let old = Report {
+                at: at - 300,
+                identity: digest("example"),
+                windows: vec![Sample {
+                    label: "5 ч".into(),
+                    duration: Some(300),
+                    left: 0.,
+                    reset: Some(at - 1),
+                    forecasted: false,
+                }],
+                subscription: None,
+            };
+            update(&store, |c, db| {
+                c.access.limits = true;
+                c.notices = notices.iter().map(|s| s.to_string()).collect();
+                db.execute(
+                    "INSERT INTO observations VALUES(?1,?2)",
+                    params![profile.id, serde_json::to_string(&old).unwrap()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let c = read(&store).unwrap();
+            let account = Account {
+                identity: "example".into(),
+                windows: vec![crate::providers::Window {
+                    label: "5 ч".into(),
+                    duration_mins: Some(300),
+                    left: 100.,
+                    reset: Some(at + 17999),
+                }],
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                observe(&store, &c, &profile, Some(&account)).unwrap();
+            }
+            let db = open(&store).unwrap();
+            let count: i64 = db
+                .query_row("SELECT count(*) FROM events", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, i64::from(expected.is_some()));
+            if let Some(expected) = expected {
+                let (kind, key): (String, String) = db
+                    .query_row("SELECT kind,ref FROM events", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })
+                    .unwrap();
+                assert_eq!(kind, expected);
+                for (l, _, _) in language::LANGUAGES {
+                    let msg = render(&store, l, &kind, &key).unwrap().unwrap();
+                    assert!(msg.text.contains(l.notice(expected)));
+                    assert!(msg.text.contains("100%") && msg.text.contains("UTC"));
+                    assert_eq!(msg.rows[0][0].1, "/limits");
+                    let stats = summary(&store, l, "").unwrap();
+                    assert!(stats.text.contains(&"▰".repeat(10)));
+                    assert!(stats.entities.len() >= 3);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn detect_real_changes_not_timer_or_repeated_polls() {
+        let c = Config {
+            notices: vec!["reset".into(), "recovery".into()],
+            ..Default::default()
+        };
+        let changes = |prev: &Sample, w: &Sample, at, elapsed| changes(prev, w, at, elapsed, &c);
         let w = |left, reset| Sample {
             left,
             reset: Some(reset),
@@ -297,7 +459,15 @@ mod tests {
         assert!(changes(&w(0., 500), &w(0., 500), 600, 300).is_empty());
         assert_eq!(
             changes(&w(0., 500), &w(100., 9000), 600, 300),
-            vec!["reset", "recovery"]
+            vec!["recovery"]
+        );
+        assert_eq!(
+            changes(&w(25., 500), &w(100., 9000), 600, 300),
+            vec!["reset"]
+        );
+        assert_eq!(
+            changes(&w(0., 9000), &w(35., 9000), 600, 300),
+            vec!["recovery"]
         );
         assert_eq!(
             changes(&w(65., 9000), &w(50., 9000), 600, 300),

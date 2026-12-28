@@ -12,10 +12,27 @@ fn main() {
         println!("codex 0.1.0");
         return;
     }
+    let home = std::env::var("CODEX_HOME").unwrap_or_default();
+    let profile = std::path::Path::new(&home)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let pool =
+        std::path::Path::new("night-test").is_file() && uuid::Uuid::parse_str(profile).is_ok();
+    let user = if pool { profile } else { "fixture" };
+    let team = std::path::Path::new("orchestrator-test").is_file();
     let mut thread = uuid::Uuid::new_v4().to_string();
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let data: Value = serde_json::from_str(&line).unwrap();
         let method = data["method"].as_str().unwrap_or("");
+        if team && data["id"] == 201 && method.is_empty() {
+            assert_eq!(data["result"]["success"], true);
+            emit(
+                json!({"method":"turn/completed","params":{"threadId":thread,
+                "turn":{"id":"fixture-turn","status":"completed"}}}),
+            );
+            continue;
+        }
         let result = match method {
             "initialize" => json!({"codexHome":std::env::var("CODEX_HOME").unwrap()}),
             "initialized" => continue,
@@ -23,7 +40,7 @@ fn main() {
                 "shell_tool":false,"unified_exec":false,"hooks":false,"apps":false,"plugins":false
             }}}),
             "account/read" => {
-                json!({"userId":"fixture","account":{"type":"chatgpt","planType":"plus"}})
+                json!({"userId":user,"account":{"type":"chatgpt","planType":"plus"}})
             }
             "account/rateLimits/read" if data["id"] == 29 => {
                 let reset = std::time::SystemTime::now()
@@ -32,6 +49,17 @@ fn main() {
                     .as_secs()
                     + 2;
                 json!({"ordinaryUsageAllowed":false,"rateLimits":{"primary":{"usedPercent":100,"resetsAt":reset}}})
+            }
+            "account/rateLimits/read" if team => {
+                let used = if pool {
+                    profile.as_bytes().last().unwrap() - b'0'
+                } else {
+                    8
+                };
+                json!({"ordinaryUsageAllowed":true,"rateLimits":{
+                    "primary":{"usedPercent":used,"windowDurationMins":300},
+                    "secondary":{"usedPercent":55,"windowDurationMins":10080}
+                }})
             }
             "account/rateLimits/read" => {
                 json!({"ordinaryUsageAllowed":true,"rateLimits":{"primary":{"usedPercent":10}}})
@@ -58,18 +86,45 @@ fn main() {
         };
         emit(json!({"id":data["id"],"result":result}));
         if method == "turn/start" {
+            let delta = if user.ends_with("000000000002") {
+                "offline second-progress "
+            } else {
+                "offline "
+            };
             emit(json!({"method":"item/agentMessage/delta","params":{
-                "threadId":thread,"turnId":"fixture-turn","delta":"offline "
+                "threadId":thread,"turnId":"fixture-turn","delta":delta
             }}));
             if std::path::Path::new("night-test").is_file() {
+                // Concurrent test processes must not interleave JSON writes.
+                let path = if team && pool {
+                    format!("worker-{profile}.jsonl")
+                } else {
+                    "starts.jsonl".into()
+                };
                 let mut log = std::fs::OpenOptions::new()
                     .append(true)
                     .create(true)
-                    .open("starts.jsonl")
+                    .open(path)
                     .unwrap();
                 let text = &data["params"]["input"][0]["text"];
                 writeln!(log, "{}", json!([thread, text])).unwrap();
-                if text == "night-fixture" {
+                if team
+                    && !pool
+                    && text
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("orchestrator-fixture"))
+                {
+                    emit(json!({"method":"item/tool/call","id":201,"params":{
+                        "threadId":thread,"turnId":"fixture-turn","tool":"project_exec",
+                        "arguments":{"program":"pult-team","cwd":".","args":["3","docs","1","ui","2","api"]}
+                    }}));
+                    continue;
+                }
+                if text == "night-fixture"
+                    || text == "pool-fixture"
+                    || (user.ends_with("000000000002")
+                        && text.as_str().is_some_and(|s| s.contains("pool-fixture")))
+                {
                     emit(
                         json!({"method":"turn/completed","params":{"threadId":thread,
                             "turn":{"id":"fixture-turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}

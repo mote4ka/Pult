@@ -1,6 +1,18 @@
-export type Totals = { requests: number, elapsed: number, timed: number, tokens: number, measured: number }
-export type Group = 'project' | 'profile' | 'chat'
-export type UsageRow = Record<Group, string> & Totals
+export type Totals = {
+  requests: number, elapsed: number, timed: number, tokens: number, measured: number,
+  partialLeader?: boolean, workerCalls?: number, workerMeasured?: number, workerTokens?: number,
+  helperCalls?: number, helperMeasured?: number, helperTokens?: number, detailed?: number,
+  breakdown?: NonNullable<import('../ipc/workspace').Turn['timeline']>['breakdown']
+}
+export type Group = 'project' | 'profile' | 'chat' | 'model'
+export type UsageRow = Record<Exclude<Group,'model'>, string> & {model?:string} & Totals
+
+export function measuredTokens(row: Totals) {
+  return row.measured + (row.helperMeasured ?? 0) + (row.workerMeasured ?? 0)
+}
+export function partialTokens(row: Totals) {
+  return !!row.partialLeader || measuredTokens(row) < row.requests + (row.helperCalls ?? 0) + (row.workerCalls ?? 0)
+}
 
 export function period(now: Date, days: number) {
   const midnight = (offset: number) => +new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
@@ -15,6 +27,25 @@ function add(total: Totals, row: Totals) {
   total.tokens += row.tokens
   total.timed += row.timed
   total.measured += row.measured
+  if (row.detailed && row.breakdown) {
+    total.detailed = (total.detailed ?? 0) + row.detailed
+    const detail = total.breakdown ??= {calls:0, input:0, cached:0, output:0, reasoning:0}
+    for (const key of ['calls','input','cached','output','reasoning'] as const) detail[key] += row.breakdown[key]
+  }
+  if (row.partialLeader) total.partialLeader=true
+  if (row.workerCalls) {
+    total.workerCalls = (total.workerCalls ?? 0) + row.workerCalls
+    total.workerMeasured = (total.workerMeasured ?? 0) + (row.workerMeasured ?? 0)
+    total.workerTokens = (total.workerTokens ?? 0) + (row.workerTokens ?? 0)
+  }
+  if (row.helperCalls) {
+    if ((total.helperMeasured ?? 0) === 0 || total.helperTokens != null) {
+      total.helperTokens = row.helperMeasured && row.helperTokens == null
+        ? undefined : (total.helperTokens ?? 0) + (row.helperTokens ?? 0)
+    }
+    total.helperCalls = (total.helperCalls ?? 0) + row.helperCalls
+    total.helperMeasured = (total.helperMeasured ?? 0) + (row.helperMeasured ?? 0)
+  }
 }
 
 export function aggregate(rows: UsageRow[], group: Group, project: string) {
@@ -22,7 +53,7 @@ export function aggregate(rows: UsageRow[], group: Group, project: string) {
   const items = new Map<string, Totals>()
   for (const row of rows) {
     if (project && row.project !== project) continue
-    const id = row[group]
+    const id = group === 'model' ? row.model?.trim() ?? '' : row[group]
     const item = items.get(id) ?? blank()
     add(item, row)
     items.set(id, item)

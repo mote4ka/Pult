@@ -42,7 +42,7 @@ fn enabled(rules: &Rules, right: Right) -> bool {
 
 fn file_right(tool: &str) -> Option<Right> {
     match tool {
-        "project_list" | "project_read" => Some(Right::Read),
+        "project_list" | "project_read" | "project_image" => Some(Right::Read),
         "project_write" | "project_mkdir" => Some(Right::Write),
         "project_delete" => Some(Right::Delete),
         _ => None,
@@ -57,6 +57,15 @@ fn tools(rules: &Rules) -> Value {
         file_right(entry["name"].as_str().unwrap_or_default())
             .is_some_and(|right| enabled(rules, right))
     });
+    if enabled(rules, Right::Read) {
+        items.push(spec(
+            "project_image",
+            "Use view to inspect a PNG, JPEG or WebP (shown in chat steps). Use send to deliver an image in the reply without returning pixels to the model. Max 12 MiB and 24 MP.",
+            json!({"path":{"type":"string","description":if full {"Project-relative path or absolute path to a user-requested local image."} else {"Project-relative path with / separators."}},
+                   "mode":{"type":"string","enum":["view","send"]}}),
+            &["path", "mode"],
+        ));
+    }
     if enabled(rules, Right::GitRead) && enabled(rules, Right::Read) {
         items.push(spec(
             "project_git",
@@ -102,6 +111,15 @@ fn tools(rules: &Rules) -> Value {
             &["program", "args", "cwd"],
         ));
     }
+    if enabled(rules, Right::Build) || enabled(rules, Right::Terminal) {
+        items.push(spec(
+            "suggest_project_action",
+            "Propose a reusable local project action. This never runs it. Use a short title in the user's language and a relative cwd. No secrets.",
+            json!({"title":{"type":"string","maxLength":72},"cwd":cwd,
+                "checks":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string","enum":crate::providers::checks::LOCAL}}}),
+            &["title", "cwd", "checks"],
+        ));
+    }
     if enabled(rules, Right::Mcp) {
         items.push(spec(
             "project_mcp",
@@ -145,7 +163,10 @@ impl FileArea {
             for spec in specs.as_array_mut().ok_or(INVALID)? {
                 let name = spec["name"].as_str().ok_or(INVALID)?;
                 if file_right(name).is_some()
-                    || matches!(name, "project_git" | "project_exec" | "project_mcp")
+                    || matches!(
+                        name,
+                        "project_git" | "project_exec" | "project_mcp" | "suggest_project_action"
+                    )
                 {
                     spec["inputSchema"]["properties"]["folder"] = folder.clone();
                 }
@@ -161,9 +182,7 @@ impl FileArea {
         Ok(())
     }
 
-    async fn dispatch(&mut self, call: &Value, stream: &Channel<Event>) -> Result<Output> {
-        let tool = call["tool"].as_str().ok_or(INVALID)?;
-        let args = &call["arguments"];
+    fn prepare(&mut self, args: &Value) -> Result<String> {
         if !args.is_object() || self.grant.operation.is_empty() {
             return Err(INVALID);
         }
@@ -178,6 +197,84 @@ impl FileArea {
         } else {
             String::new()
         };
+        Ok(location)
+    }
+
+    pub(crate) async fn picture(
+        &mut self,
+        args: &Value,
+        stream: &Channel<Event>,
+    ) -> Result<(String, Option<String>)> {
+        let location = self.prepare(args)?;
+        let view = match args["mode"].as_str() {
+            Some("send") => false,
+            Some("view") => true,
+            _ => return Err(INVALID),
+        };
+        let path = args["path"]
+            .as_str()
+            .filter(|s| s.len() <= 1024 && visible(s))
+            .ok_or(INVALID)?;
+        let external = Path::new(path).is_absolute();
+        if external && !self.full_access()? {
+            return Err(INVALID);
+        }
+        let mode = if view { "view" } else { "send" };
+        self.grant
+            .authorize(
+                Right::Read,
+                &[],
+                &format!("{location}project_image · {mode} · {path}"),
+                stream,
+            )
+            .await?;
+        self.verify_root()?;
+        let bytes = self.read_picture(path, external)?;
+        let target = (self.grant.store.clone(), self.grant.operation.clone());
+        let delivery = (!view).then(|| {
+            path.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(255)
+                .collect()
+        });
+        crate::agent_images::save(target, bytes, view, delivery).await
+    }
+
+    // Native Codex activity is not a request for additional permissions. Only
+    // snapshot linked files when read access is already allowed.
+    pub(crate) fn viewed_picture(&mut self, raw: &str) -> Option<Vec<u8>> {
+        let rules = self.grant.check(&self.grant.store.open().ok()?).ok()?;
+        if rules.get(&Right::Read) != Some(&Mode::Allow) {
+            return None;
+        }
+        let path = Path::new(raw);
+        let (slot, relative) = if path.is_absolute() {
+            self.grant
+                .roots
+                .iter()
+                .enumerate()
+                .find_map(|(i, link)| path.strip_prefix(&link.path).ok().map(|p| (i + 1, p)))?
+        } else {
+            (1, path)
+        };
+        self.select_root(slot).ok()?;
+        self.verify_root().ok()?;
+        self.read_picture(&relative.to_str()?.replace('\\', "/"), false)
+            .ok()
+    }
+
+    async fn dispatch(
+        &mut self,
+        call: &Value,
+        stream: &Channel<Event>,
+        check: bool,
+        config: Option<&crate::providers::Config>,
+    ) -> Result<Output> {
+        let tool = call["tool"].as_str().ok_or(INVALID)?;
+        let args = &call["arguments"];
+        let location = self.prepare(args)?;
         if let Some(right) = file_right(tool) {
             let path = args["path"].as_str().ok_or(INVALID)?;
             if path.len() > 1024 || !visible(path) {
@@ -236,6 +333,21 @@ impl FileArea {
                     }
                 }
             }
+            if let Some(cfg) = config.filter(|_| external && tool == "project_read") {
+                let file = Path::new(path);
+                if file.file_name() == Some("SKILL.md".as_ref())
+                    && crate::providers::skills::roots(cfg)
+                        .iter()
+                        .any(|root| file.starts_with(root))
+                {
+                    let text = crate::providers::skills::manifest(cfg, file).await?;
+                    if !self.full_access()? {
+                        return Err(INVALID);
+                    }
+                    self.verify_root()?;
+                    return Ok((text, None));
+                }
+            }
             let result = if external {
                 self.run_external(tool, path, args)
             } else {
@@ -244,6 +356,10 @@ impl FileArea {
             return result.map(|s| (s, None));
         }
         match tool {
+            "suggest_project_action" => {
+                let message = crate::quick_actions::suggest(self, args.clone())?;
+                Ok((message.into(), None))
+            }
             "project_git" => {
                 let action = args["action"].as_str().ok_or(INVALID)?;
                 if !matches!(action, "log" | "status" | "diff") {
@@ -340,6 +456,10 @@ impl FileArea {
                     )
                     .await?;
                 self.verify_root()?;
+                if check {
+                    // A permission prompt can outlive a change of profile access.
+                    crate::providers::checks::check_access(self)?;
+                }
                 let cwd = if external {
                     self.external_dir(Path::new(&request.cwd))?
                 } else {
@@ -366,7 +486,17 @@ impl FileArea {
         call: &Value,
         stream: &Channel<Event>,
     ) -> (Value, Option<i64>) {
-        let (success, text, code) = match self.dispatch(call, stream).await {
+        self.checked_call(call, stream, false, None).await
+    }
+
+    pub(crate) async fn checked_call(
+        &mut self,
+        call: &Value,
+        stream: &Channel<Event>,
+        check: bool,
+        config: Option<&crate::providers::Config>,
+    ) -> (Value, Option<i64>) {
+        let (success, text, code) = match self.dispatch(call, stream, check, config).await {
             Ok((text, code)) => (code.is_none_or(|n| n == 0), text, code),
             Err(error) => (false, error.0.to_owned(), None),
         };
@@ -377,7 +507,7 @@ impl FileArea {
     }
 }
 
-fn visible(s: &str) -> bool {
+pub(crate) fn visible(s: &str) -> bool {
     !s.chars().any(|c| {
         c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     })
@@ -415,7 +545,10 @@ impl Run {
                 req.program = stem.to_owned();
             }
         }
-        if !allowed(&req.program)
+        // The verifier runs in Pult. Never resolve its reserved name from PATH.
+        if req.program.eq_ignore_ascii_case("pult-checks")
+            || req.program.eq_ignore_ascii_case("pult-team")
+            || !allowed(&req.program)
             || !req
                 .program
                 .bytes()

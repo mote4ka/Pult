@@ -8,6 +8,7 @@ mod reconnect;
 pub(crate) mod service;
 pub(crate) mod sound;
 pub(crate) mod steer;
+pub(crate) mod team;
 pub(crate) mod telegram;
 
 use crate::{
@@ -40,6 +41,7 @@ const UNAVAILABLE: Failure = Failure("Профиль выключен или з�
 #[derive(Default)]
 pub struct Runtime {
     pub(crate) plans: crate::plan_runs::Runs,
+    pub(crate) assistants: crate::providers::assistant_api::Accounts,
     pub(crate) workers: background::Workers,
     pub(crate) prompts: Arc<crate::permissions::Prompts>,
     active: Mutex<HashMap<Slot, Running>>,
@@ -59,6 +61,7 @@ pub(crate) struct LocalGroup {
 enum Slot {
     Login,
     Local(Option<LocalGroup>, String),
+    Quick(String),
     Chat(String),
 }
 
@@ -165,6 +168,15 @@ impl Runtime {
         self.register(Slot::Local(group, operation.into()), "ollama", operation)
     }
 
+    pub(crate) fn register_quick(
+        &self,
+        project: &str,
+        profile: &str,
+        operation: &str,
+    ) -> Result<(Registration<'_>, oneshot::Receiver<()>)> {
+        self.register(Slot::Quick(project.into()), profile, operation)
+    }
+
     pub(crate) fn register_chat(
         &self,
         chat: &str,
@@ -190,6 +202,10 @@ impl Runtime {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[serde(default)]
+    personal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    helper: Option<crate::providers::checks::Helper>,
     #[serde(default)]
     subagents: bool,
     #[serde(default, rename = "maxSubagents")]
@@ -451,6 +467,9 @@ impl Store {
         let (state, answer, error) = match outcome {
             Ok((answer, session)) => {
                 progress.context_info.record(&tx, id, session)?;
+                if let Some(memory) = &progress.memory {
+                    memory.finish(&tx)?;
+                }
                 // A policy edit invalidates even a thread that is still answering.
                 // Keep its answer, but never restore that thread's old tool set.
                 tx.execute(
@@ -467,6 +486,14 @@ impl Store {
                 e.0,
             ),
         };
+        if !progress.team_usage.is_empty() {
+            tx.execute(
+                "INSERT INTO turn_context_info(turn,session_hash,info) VALUES(?1,'',json_object('shared',json_array(),'teamUsage',json(?2)))
+                 ON CONFLICT(turn) DO UPDATE SET info=json_set(info,'$.teamUsage',json(?2))",
+                params![id,serde_json::json!(&progress.team_usage).to_string()],
+            )?;
+        }
+        progress.breakdown.record(&tx, id, progress.tokens)?;
         checkpoint::details(
             &tx,
             id,
@@ -474,6 +501,7 @@ impl Store {
             progress.tokens,
             &progress.steps,
             progress.step_offset,
+            progress.checks.as_ref().and_then(|d| d.usage.as_ref()),
         )?;
         tx.execute(
             "UPDATE turns SET state=?2,answer=?3,error=?4 WHERE id=?1",
@@ -605,6 +633,14 @@ async fn inspect(cfg: &Config) -> Result<Account> {
 pub async fn inspect_profile(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
+    profile: String,
+) -> Result<Account> {
+    inspect_cached_profile(&state, &runtime, profile).await
+}
+
+async fn inspect_cached_profile(
+    state: &Store,
+    runtime: &Runtime,
     profile: String,
 ) -> Result<Account> {
     let _guard = runtime.inspection(&profile)?.lock_owned().await;
@@ -782,6 +818,41 @@ pub async fn send_codex_thread(
 }
 
 #[tauri::command]
+pub(crate) async fn sync_shared_skills(
+    state: State<'_, Store>,
+    library: State<'_, crate::library::Library>,
+    profile: Option<String>,
+) -> Result<usize> {
+    let _activity = state.activity(false)?;
+    let (repaired, expected) = crate::library::repair(&state, &library).await?;
+    if let Some(id) = profile.filter(|_| !expected.is_empty()) {
+        let cfg = state.config(&id)?;
+        if cfg.installed()
+            && !crate::providers::skills::catalog(&cfg, None)
+                .await?
+                .includes_shared(&expected)
+        {
+            return Err(Failure(
+                "Профиль пока не видит этот навык. Обновите список.",
+            ));
+        }
+    }
+    Ok(repaired)
+}
+
+#[tauri::command]
+pub(crate) async fn codex_skills(
+    state: State<'_, Store>,
+    profile: String,
+    change: Option<crate::providers::skills::Change>,
+) -> Result<crate::providers::skills::Catalog> {
+    let _activity = state.activity(false)?;
+    let config = state.config(&profile)?;
+    let _profile = queue::profile_guard(&state, &profile, false)?;
+    crate::providers::skills::catalog(&config, change).await
+}
+
+#[tauri::command]
 pub async fn send_message(
     state: State<'_, Store>,
     runtime: State<'_, Runtime>,
@@ -806,11 +877,23 @@ async fn run_project(
     mut request: Request,
     session: Option<String>,
     stream: Channel<Event>,
-    checked: Option<Config>,
-    overnight: Option<(night::Mode, bool)>,
+    background: Option<(Config, Option<(night::Mode, bool)>)>,
+    mut team: Option<&mut team::Runner>,
 ) -> Result<()> {
+    // A Web memory grant covers only the reviewed foreground recipient.
+    if request.review.as_ref().is_some_and(|r| r.memory.is_some())
+        && (request.personal
+            || request.helper.is_some()
+            || request.subagents
+            || team.is_some()
+            || background.is_some())
+    {
+        return Err(STALE);
+    }
+    let (checked, overnight) = background.unzip();
+    let overnight = overnight.flatten();
     let started = std::time::Instant::now();
-    let prompt = request.prompt()?;
+    let mut prompt = request.prompt()?;
     let (_registration, mut stop) =
         runtime.register_chat(&request.chat, &request.profile, &request.operation)?;
     let mut cfg = state.config(&request.profile)?;
@@ -838,6 +921,18 @@ async fn run_project(
         files: state.file_area(&request.project)?,
         ..Default::default()
     };
+    if let Some(helper) = request.helper.take() {
+        if progress.files.is_none() {
+            return Err(STALE);
+        }
+        progress.checks = Some(crate::providers::checks::Delegate::new(
+            helper,
+            &runtime.assistants,
+            &client.status,
+            &request.identity,
+            &request.version,
+        )?);
+    }
     if let Some(area) = &mut progress.files {
         area.bind(
             &request.operation,
@@ -847,6 +942,16 @@ async fn run_project(
     }
     match &overnight {
         Some((night::Mode::Watch { .. }, _)) => progress.watch_quota = true,
+        Some((mode @ night::Mode::Transfer { chain, .. }, _)) => {
+            if client.status.windows.is_empty()
+                || client.status.windows.iter().any(|w| w.left <= 0.0)
+            {
+                return Err(STALE);
+            }
+            (prompt, progress.context_info.shared) = night::pool::prompt(state, &request, chain)?;
+            night::validate(state, &request, mode, true)?;
+            progress.watch_quota = true;
+        }
         Some((mode @ night::Mode::Resume { head, .. }, _)) => {
             if client.status.windows.is_empty()
                 || client.status.windows.iter().any(|w| w.left <= 0.0)
@@ -857,6 +962,31 @@ async fn run_project(
             progress.resume_head = Some(head.clone());
         }
         None => {}
+    }
+    // Only desktop chat and user queue requests opt in. Keep preferences out of
+    // turns.text, context receipts, job payloads and verification prompts.
+    if request.personal {
+        progress.skills = tokio::select! {
+            biased;
+            _ = &mut stop => return Err(STOP),
+            skills = client.skill_inputs(&cfg, &request.text) => skills?,
+        };
+        progress.memory = crate::personal_memory::TurnMemory::prepare(
+            &state.open()?,
+            &request.text,
+            &request.generation.model,
+            &mut prompt,
+        )?;
+    }
+    let mut dispatcher = None;
+    if let Some(runner) = team.as_ref() {
+        let (link, rx) = tokio::select! {
+            biased;
+            _ = &mut stop => return Err(STOP),
+            res = Box::pin(runner.connect(state, runtime, &client.status)) => res?,
+        };
+        progress.orchestrator = Some(link);
+        dispatcher = Some(rx);
     }
     let id = state.begin(&request)?;
     progress.checkpoint = Some(checkpoint::Checkpoint::new(
@@ -870,11 +1000,21 @@ async fn run_project(
         progress.context_info.shared = review.shared;
     }
     progress.attachments = std::mem::take(&mut request.attachments);
+    // Keep the same thread, checkpoint and stop signal for the entire turn.
     let outcome = tokio::select! {
         biased;
         _=&mut stop=>Err(STOP),
-        res = client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream) => res,
+        res = Box::pin(client.chat(&cfg, session.as_deref(), &prompt, &request.generation, &mut progress, &stream)) => res,
+        _=async {
+            if let (Some(runner),Some(rx))=(team.as_mut(), dispatcher) {
+                // Allocate the dispatcher only on team turns. select! stores even disabled branches.
+                Box::pin(runner.serve(state,runtime,rx)).await;
+            }
+        }, if team.is_some() => Err(STOP),
     };
+    if let Some(runner) = team {
+        runner.collect(id, &mut progress);
+    }
     let elapsed = started.elapsed().as_millis() as i64;
     client.close(outcome.is_err()).await;
     state.complete(id, &outcome, &progress, elapsed)?;
@@ -891,6 +1031,8 @@ mod tests {
     use super::*;
     pub(super) fn request() -> Request {
         Request {
+            personal: false,
+            helper: None,
             subagents: false,
             max_subagents: None,
             chat: "first".into(),
@@ -958,6 +1100,30 @@ mod tests {
     }
 
     #[test]
+    fn project_turn_has_a_bounded_future() {
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let runtime = Runtime::default();
+        // Tauri wraps and moves this future before the first poll. In 0.33.0
+        // it was 163 KiB, enough to overflow the Windows worker stack.
+        fn size<F: std::future::Future>(_: impl FnOnce() -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let bytes = size(|| {
+            run_project(
+                &db,
+                &runtime,
+                request(),
+                None,
+                Channel::new(|_| Ok(())),
+                None,
+                None,
+            )
+        });
+        eprintln!("project turn future: {bytes} bytes");
+        assert!(bytes < 32 * 1024, "project turn future uses {bytes} bytes");
+    }
+
+    #[test]
     fn only_the_confirmed_text_can_be_sent_to_its_original_recipient() {
         let dir = tempfile::tempdir().unwrap();
         let db = Store {
@@ -999,6 +1165,50 @@ mod tests {
         );
         db.begin(&c).unwrap();
         assert_eq!(db.history("first").unwrap()[0].context, "Reviewed");
+    }
+
+    #[test]
+    fn stopped_turn_keeps_prior_delivery_receipts_but_not_the_cursor() {
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let mut r = request();
+        r.revision = db.workspace().unwrap().revision;
+        let first = db.begin(&r).unwrap();
+        db.finish(first, &Ok(("Answer".into(), "s1".into())), "")
+            .unwrap();
+        r.operation = uuid::Uuid::new_v4().to_string();
+        r.revision = db.workspace().unwrap().revision;
+        let second = db.begin(&r).unwrap();
+        let mut progress = Progress::default();
+        progress
+            .context_info
+            .shared
+            .push(crate::context_log::Source {
+                id: first,
+                shortened: true,
+            });
+        db.complete(second, &Ok(("Next".into(), "s2".into())), &progress, 1)
+            .unwrap();
+        r.operation = uuid::Uuid::new_v4().to_string();
+        r.revision = db.workspace().unwrap().revision;
+        let third = db.begin(&r).unwrap();
+        db.finish(third, &Err(STOP), "").unwrap();
+        let rows = db.history(&r.chat).unwrap();
+        assert!(rows
+            .iter()
+            .all(|t| t.cursor.is_none() && t.context_info.is_none()));
+        assert_eq!(rows[1].delivered_to.as_deref(), Some("A"));
+        let shared = &rows[1].timeline.as_ref().unwrap().shared;
+        assert!(shared.len() == 1 && shared[0].id == first && shared[0].shortened);
+        assert!(rows[2].delivered_to.is_none());
+        db.open()
+            .unwrap()
+            .execute("UPDATE profile_logins SET identity='B'", [])
+            .unwrap();
+        assert!(db
+            .history(&r.chat)
+            .unwrap()
+            .iter()
+            .all(|t| t.delivered_to.is_none()));
     }
 
     #[test]
@@ -1444,6 +1654,122 @@ mod tests {
         assert!(db.begin(&b).is_err());
         assert_eq!(db.workspace().unwrap().revision, snapshot.revision);
     }
+    #[test]
+    fn personal_memory_only_commits_after_success_and_stays_out_of_transfers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("chat.sqlite"),
+        };
+        let conn = db.open().unwrap();
+        let original = serde_json::json!({"version":"one","epoch":"one","codex":true,
+            "ollama":false,"mode":"review","entries":[{"id":"a","text":"personal preference",
+                "model":null,"pending":false,"updated":1}]});
+        conn.execute(
+            "INSERT INTO personal_memory VALUES(1,?1,0)",
+            [original.to_string()],
+        )
+        .unwrap();
+        for success in [false, true] {
+            let mut r = request();
+            r.personal = true;
+            r.text = "Запомни: краткие ответы".into();
+            r.revision = db.workspace().unwrap().revision;
+            let mut prompt = r.prompt().unwrap();
+            let progress = Progress {
+                memory: crate::personal_memory::TurnMemory::prepare(
+                    &conn,
+                    &r.text,
+                    &r.generation.model,
+                    &mut prompt,
+                )
+                .unwrap(),
+                ..Default::default()
+            };
+            assert!(prompt.contains("personal preference"));
+            assert!(!serde_json::to_string(&r)
+                .unwrap()
+                .contains("personal preference"));
+            let id = db.begin(&r).unwrap();
+            let result = if success {
+                Ok(("hi".into(), "thread".into()))
+            } else {
+                Err(STOP)
+            };
+            db.complete(id, &result, &progress, 42).unwrap();
+            assert_eq!(
+                db.workspace().unwrap().pending_memories,
+                usize::from(success)
+            );
+        }
+        let history = serde_json::to_string(&db.history("first").unwrap()).unwrap();
+        assert!(!history.contains("personal preference"));
+    }
+
+    #[test]
+    fn reviewed_interruptions_belong_to_one_chat_and_only_count_after_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("empty"),
+        };
+        let tokens = Approvals::default();
+        let mut sources = Vec::new();
+        for failure in [Failure("connection lost"), STOP] {
+            let mut r = request();
+            r.revision = db.workspace().unwrap().revision;
+            let id = db.begin(&r).unwrap();
+            db.finish(id, &Err(failure), "partial").unwrap();
+            sources.push(crate::context_log::Source {
+                id,
+                shortened: false,
+            });
+        }
+        let snapshot = db
+            .apply(
+                db.workspace().unwrap().revision,
+                crate::domain::Change::CreateChat {
+                    group: None,
+                    project: "first".into(),
+                },
+            )
+            .unwrap();
+        let review = |chat: &str| Review {
+            project: "first".into(),
+            chat: chat.into(),
+            profile: "codex".into(),
+            identity: "A".into(),
+            version: "1".into(),
+            fresh: false,
+            context: "Reviewed partial answer and steps".into(),
+            shared: sources.clone(),
+            revision: snapshot.revision,
+            stamp: None,
+        };
+        let other = snapshot.chats.iter().find(|c| c.id != "first").unwrap();
+        assert!(tokens.issue(&db, review(&other.id)).is_err());
+        let mut duplicate = review("first");
+        duplicate.shared.push(sources[1].clone());
+        assert!(tokens.issue(&db, duplicate).is_err());
+        let token = tokens.issue(&db, review("first")).unwrap();
+        let mut r = request();
+        r.revision = snapshot.revision;
+        r.context = review("first").context;
+        r.approval = Some(token);
+        r.authorize_context(&tokens).unwrap();
+        let id = db.begin(&r).unwrap();
+        let mut progress = Progress::default();
+        progress.context_info.shared = r.review.take().unwrap().shared;
+        assert!(crate::context_log::active(&db.open().unwrap(), "first")
+            .unwrap()
+            .is_empty());
+        db.complete(id, &Ok(("ok".into(), "session".into())), &progress, 1)
+            .unwrap();
+        let active = crate::context_log::active(&db.open().unwrap(), "first").unwrap();
+        assert_eq!(active[&id].turns, vec![id]);
+        assert_eq!(active[&id].shared.len(), 2);
+    }
+
     #[test]
     fn only_a_completed_turn_can_resume_on_the_same_login() {
         let dir = tempfile::tempdir().unwrap();

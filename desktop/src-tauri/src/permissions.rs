@@ -768,7 +768,15 @@ mod tests {
             "arguments":{"path":"forbidden.txt","content":"no"}});
         assert_eq!(files.call(&write, &stream).await.0["success"], false);
         assert!(!files.root.join("forbidden.txt").exists());
-        assert_eq!(files.specs().unwrap().as_array().unwrap().len(), 2);
+        let names: Vec<_> = files
+            .specs()
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].clone())
+            .collect();
+        assert_eq!(names, ["project_list", "project_read", "project_image"]);
     }
 
     #[tokio::test(start_paused = true)]

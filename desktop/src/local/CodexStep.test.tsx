@@ -26,6 +26,7 @@ function setup(plan:Plan) {
   let doc={version:0,body:JSON.stringify(plan)}
   const calls:string[]=[]
   vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
+    if(cmd==='shared_skills')return []
     if(cmd==='project_memory') return [{id:'one',version:'v',decision:'chosen',author:'User',source:'docs',updated:1}]
     if (cmd === 'begin_plan') return 'plan-token'
     if (cmd === 'end_plan') return

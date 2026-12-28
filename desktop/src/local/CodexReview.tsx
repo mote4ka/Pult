@@ -36,7 +36,7 @@ export function CodexReview({ project, profiles, accounts, initial, choose, open
     warn('')
     if (await save({ type: 'createChat', project: project.id })) {
       const id = useWorkspace.getState().chatId
-      if (data.chats.some(c => c.id === id)) warn('Не удалось определить новый чат. Откройте раздел заново.')
+      if (!id || data.chats.some(c => c.id === id)) warn('Не удалось определить новый чат. Откройте раздел заново.')
       else prepare(id)
     }
   }

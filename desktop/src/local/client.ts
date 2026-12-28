@@ -40,7 +40,7 @@ export function conversation(rows: LocalTurn[], model: LocalModel, text: string)
 
 export async function generate(model: LocalModel, messages: Message[], signal: AbortSignal,
   onDelta: (delta: string) => void = () => {}, memory?: Selection, group?: { id: string, limit: number },
-  options?: { draftPlan?: boolean, operation?: string, planRun?: [string, string] }) {
+  options?: { personal?: boolean, draftPlan?: boolean, operation?: string, planRun?: [string, string] }) {
   const operation = options?.operation ?? 'local:' + crypto.randomUUID()
   const stream = new Channel<string>()
   let active = true
@@ -49,7 +49,7 @@ export async function generate(model: LocalModel, messages: Message[], signal: A
   signal.throwIfAborted()
   signal.addEventListener('abort', stop)
   try {
-    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group, draftPlan: options?.draftPlan, planRun: options?.planRun })
+    const answer = await invoke<string>('ollama_chat', { operation, stream, model, messages, economy, memory, group, personal:options?.personal, draftPlan: options?.draftPlan, planRun: options?.planRun })
     signal.throwIfAborted()
     return answer
   } finally {

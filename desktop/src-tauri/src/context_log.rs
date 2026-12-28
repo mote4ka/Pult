@@ -23,6 +23,17 @@ pub struct FollowUp {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Timeline {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) breakdown: Option<crate::analytics::Breakdown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) helper_usage: Option<crate::providers::checks::HelperUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) team_usage: Vec<crate::analytics::WorkerUsage>,
+    #[serde(default)]
+    pub(crate) partial_leader: bool,
+    #[serde(default)]
     pub follow_ups: Vec<FollowUp>,
     #[serde(default)]
     pub step_offset: usize,

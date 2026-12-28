@@ -23,4 +23,9 @@
 .tg-settings .check:has(:checked) { background: color-mix(in srgb, var(--mint) 7%, transparent); }
 .tg-settings .check:hover { background: var(--hover); }
 .tg-settings .check input { margin: 0; accent-color: var(--accent); }
+.tg-settings .tg-group { min-width: 0; border: 0; margin: 14px 0 0; padding: 0; }
+.tg-settings .tg-group legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.tg-settings .tg-group small { display: block; margin-top: 6px; }
+.tg-settings .tg-group .check { border: 1px solid var(--edge); min-width: 0; padding: 9px; font-size: 13px; }
+.tg-settings .tg-group .check:has(:checked) { border-color: color-mix(in srgb, var(--mint) 35%, var(--edge)); }
 .tg-settings .tg-online { background: color-mix(in srgb, var(--mint) 10%, transparent); padding: 4px 9px; border-radius: 18px; }

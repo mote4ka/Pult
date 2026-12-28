@@ -330,6 +330,15 @@ fn public_name(name: &str) -> bool {
 }
 
 impl FileArea {
+    // Team tools only call run() with a relative path. The original grant
+    // remains bound to the user's folder for access and revocation checks.
+    pub(crate) fn in_team_copy(mut self, root: &Path) -> Result<Self> {
+        self.dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|_| MOVED)?;
+        self.root = root.to_path_buf();
+        self.seen.clear();
+        Ok(self)
+    }
+
     pub(crate) fn select_root(&mut self, slot: usize) -> Result<()> {
         if self.slot != slot {
             (self.root, self.dir) = open_root(&self.grant.roots, slot)?;
@@ -423,6 +432,53 @@ impl FileArea {
             dir = dir.open_dir(part).map_err(|_| FILE)?;
         }
         Err(FILE)
+    }
+
+    pub(crate) fn read_picture(&self, path: &str, external: bool) -> Result<Vec<u8>> {
+        use crate::agent_images::{INVALID, MAX_BYTES};
+        let (dir, name) = if external {
+            let path = Path::new(path);
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| allowed(n))
+                .ok_or(INVALID)?;
+            let dir = self.external_dir(path.parent().ok_or(INVALID)?)?;
+            (
+                Dir::open_ambient_dir(dir, ambient_authority()).map_err(|_| INVALID)?,
+                name.to_owned(),
+            )
+        } else {
+            self.location(path)?
+        };
+        if !matches!(
+            name.rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .as_deref(),
+            Some("png" | "jpg" | "jpeg" | "webp")
+        ) || !dir
+            .symlink_metadata(&name)
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES as u64)
+        {
+            return Err(INVALID);
+        }
+        let mut bytes = Vec::new();
+        dir.open(name)
+            .map_err(|_| INVALID)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| INVALID)?;
+        if bytes.len() > MAX_BYTES {
+            return Err(INVALID);
+        }
+        Ok(bytes)
+    }
+
+    // Only a validated skill catalog entry may use this read-only path.
+    // Never mark an installed skill as read for a later write or delete.
+    pub(crate) fn read_skill_manifest(dir: &Path) -> Result<String> {
+        let handle = Dir::open_ambient_dir(dir, ambient_authority()).map_err(|_| FILE)?;
+        Self::read(&handle, "SKILL.md")
     }
 
     fn read(dir: &Dir, name: &str) -> Result<String> {

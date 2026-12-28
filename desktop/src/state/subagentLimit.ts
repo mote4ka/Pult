@@ -1,15 +1,41 @@
+import { useSyncExternalStore } from 'react'
+
+export const subagentLimits = [1, 2, 3, 4, 5, 6, 7, 8]
+const listeners = new Set<() => void>()
 const key = 'pult.subagents.max'
 let fallback = 4
+let sessionOnly = false
+
+function subscribe(notify: () => void) {
+  function storage(event: StorageEvent) {
+    if (event.key === key || event.key === null) notify()
+  }
+  listeners.add(notify)
+  window.addEventListener('storage', storage)
+  return () => {
+    listeners.delete(notify)
+    window.removeEventListener('storage', storage)
+  }
+}
+
+export function useSubagentLimit() {
+  return useSyncExternalStore(subscribe, subagentLimit)
+}
 
 export function subagentLimit() {
+  if (sessionOnly) return fallback
   try {
     const value = Number(localStorage.getItem(key))
-    return Number.isInteger(value) && value >= 1 && value <= 8 ? value : 4
+    return subagentLimits.includes(value) ? value : 4
   } catch { return fallback }
 }
 
 export function saveSubagentLimit(value: number) {
-  if (!Number.isInteger(value) || value < 1 || value > 8) return
+  if (!subagentLimits.includes(value)) return
   fallback = value
-  try { localStorage.setItem(key, String(value)) } catch { /* session only */ }
+  try {
+    localStorage.setItem(key, String(value))
+    sessionOnly = false
+  } catch { sessionOnly = true }
+  listeners.forEach(notify => notify())
 }

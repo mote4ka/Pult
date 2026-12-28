@@ -13,6 +13,7 @@
     "test": "vitest run",
     "build:web": "npm run check && vite build",
     "build": "tauri build --no-bundle",
+    "build:local": "node scripts/build-local.mjs",
     "build:rpm": "tauri build --bundles rpm",
     "tauri": "tauri"
   },

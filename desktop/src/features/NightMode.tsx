@@ -55,7 +55,7 @@ export function NightPreferences() {
     <h4>{tr('Night mode')}</h4>
     <label className="check"><input type="checkbox" checked={enabled}
       onChange={e=>void nightStatus({enable:e.currentTarget.checked})}/>{tr('Enable night mode')}</label>
-    <small>{tr('Select the moon for one background request. Pult Service can continue it once on the same account after a verified quota reset within 12 hours. You can close Pult. Keep the computer awake. Turning off night mode cancels pending continuations.')}</small>
+    <small>{tr('Use the moon in chat for one background task. Wait for one quota reset on this account or enable an account pool and select recipients. Keep the computer awake for up to 12 h. Disabling night mode cancels pending transfers.')}</small>
     {enabled && (online ? <small>{tr('Ready for night tasks')}</small> :
       <button className="plain" type="button" onClick={()=>void nightStatus({enable:true})}>{tr('Start dispatcher')}</button>)}
     {error && <small role="alert">{error}</small>}

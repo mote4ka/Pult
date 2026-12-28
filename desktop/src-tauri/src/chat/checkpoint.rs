@@ -27,10 +27,15 @@ impl Checkpoint {
         }
     }
 
+    pub(crate) fn image_target(&self) -> (Store, String) {
+        (self.db.clone(), self.operation.clone())
+    }
+
     pub(crate) fn changed(&mut self, event: &Event) {
         match event {
             Event::Action(action) => {
-                if action.change.is_some()
+                if action.image.is_some()
+                    || action.change.is_some()
                     || (matches!(action.kind.as_str(), "write" | "edit") && action.status == "done")
                 {
                     self.next = Instant::now();
@@ -52,6 +57,8 @@ impl Checkpoint {
         };
         let (db, id, operation) = (log.db.clone(), log.id, log.operation.clone());
         let elapsed = log.started.elapsed().as_millis() as i64;
+        let breakdown = progress.breakdown;
+        let helper = progress.checks.as_ref().and_then(|d| d.usage.clone());
         let (answer, steps, tokens, offset) = (
             progress.partial.clone(),
             progress.steps.clone(),
@@ -72,7 +79,8 @@ impl Checkpoint {
                 params![id, answer, operation],
             )?;
             if changed == 1 {
-                details(&tx, id, elapsed, tokens, &steps, offset)?;
+                breakdown.record(&tx, id, tokens)?;
+                details(&tx, id, elapsed, tokens, &steps, offset,helper.as_ref())?;
             }
             tx.commit()?;
             Ok(())
@@ -95,7 +103,11 @@ pub(super) fn details(
     tokens: Option<i64>,
     steps: &[Step],
     offset: usize,
+    helper: Option<&crate::providers::checks::HelperUsage>,
 ) -> Result<()> {
+    if let Some(usage) = helper {
+        usage.record(tx, id)?;
+    }
     if offset > 0 {
         tx.execute(
             "UPDATE turn_context_info SET info=json_set(info,'$.stepOffset',?2)
@@ -109,6 +121,15 @@ pub(super) fn details(
         params![id,elapsed,tokens,serde_json::json!(steps).to_string()],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn image_fixture(db: &Store, operation: &str) -> Checkpoint {
+    let mut r = super::tests::request();
+    r.operation = operation.into();
+    r.revision = db.workspace().unwrap().revision;
+    let id = db.begin(&r).unwrap();
+    Checkpoint::new(db.clone(), id, r.operation, std::time::Instant::now())
 }
 
 #[cfg(test)]

@@ -1,9 +1,12 @@
 mod activity;
+pub(crate) mod assistant_api;
+pub(crate) mod checks;
 mod subagents;
 pub use activity::{Action, Step};
 mod codex;
 pub(crate) mod installer;
 pub(crate) mod local;
+pub(crate) mod skills;
 pub(crate) mod timing;
 use crate::files::FileArea;
 pub use codex::{sign_in, LoginMode};
@@ -28,6 +31,12 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Progress {
+    pub(crate) orchestrator: Option<crate::chat::team::Link>,
+    pub(crate) team_usage: Vec<crate::analytics::WorkerUsage>,
+    pub(crate) breakdown: crate::analytics::Breakdown,
+    pub(crate) skills: Vec<Value>,
+    pub(crate) memory: Option<crate::personal_memory::TurnMemory>,
+    pub(crate) checks: Option<checks::Delegate>,
     pub(crate) watch_quota: bool,
     pub(crate) resume_head: Option<String>,
     pub(crate) exhausted: Option<(String, String, i64)>,
@@ -35,10 +44,12 @@ pub struct Progress {
     pub context_info: crate::context_log::Info,
     pub partial: String,
     pub steps: Vec<Step>,
+    pub(crate) delivered_image: bool,
     pub step_offset: usize,
     pub attachments: Vec<crate::attachments::Attachment>,
     pub tokens: Option<i64>,
     pub files: Option<FileArea>,
+    pub(crate) team: Option<crate::chat::team::Tools>,
     pub(crate) inbox: Option<tokio::sync::mpsc::Receiver<crate::chat::steer::FollowUp>>,
 }
 
@@ -62,6 +73,8 @@ impl Progress {
                 .steps
                 .push(Step::Note(text.chars().take(4000).collect())),
             Event::Action(action) => {
+                self.delivered_image |=
+                    action.kind == "image" && action.status == "done" && action.image.is_some();
                 if let Some(Step::Action(previous)) = self
                     .steps
                     .iter_mut()

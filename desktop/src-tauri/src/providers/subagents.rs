@@ -64,6 +64,7 @@ impl Roster {
                 duration_ms: None,
                 exit_code: None,
                 change: None,
+                image: None,
             });
         let old = entry.clone();
         let short = |v: &str| {

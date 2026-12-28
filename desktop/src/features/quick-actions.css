@@ -1,0 +1,47 @@
+.qa-toggle { position: relative; flex: none; }
+.qa-toggle.marked { color: var(--mint); }
+.qa-toggle sup {
+  position: absolute; top: 0; right: 0;
+  min-width: 15px; padding: 0 3px; border-radius: 10px;
+  background: var(--mint); color: var(--surface); font-size: 10px; line-height: 15px;
+}
+dialog.qa-panel {
+  width: min(690px, 94vw); max-height: 85vh; padding: clamp(14px, 3vw, 24px);
+  background: var(--surface); color: var(--ink); text-align: left; font-size: 14px;
+}
+.qa-panel[open], .qa-form, .qa-result, .qa-status, .qa-summary { display: grid; gap: 10px; }
+.qa-panel[open] { grid-template-columns: minmax(0, 1fr); }
+.qa-panel > header, .qa-buttons, .qa-row, .qa-result strong {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.qa-panel > header { margin-bottom: 4px; }
+.qa-panel > header h2 { flex: none; font-size: 17px; }
+.qa-panel > header > svg, .qa-result strong:not(.warning) { color: var(--mint); }
+.qa-panel h3 { margin-right: auto; font-size: 14px; font-weight: 600; }
+.qa-panel small { color: var(--dim); font-size: 12px; }
+.qa-panel .qa-slash { color: var(--quiet); font-family: monospace; }
+.qa-panel :is(.qa-buttons, .qa-row) { flex-wrap: wrap; }
+.qa-row { padding-block: 10px; border-top: 1px solid var(--edge); }
+.qa-summary { gap: 3px; flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+.qa-summary small, .qa-result code { font: 12px/1.5 monospace; }
+.qa-panel .qa-buttons button { font-size: 13px; white-space: normal; }
+.qa-panel .qa-buttons small { flex: 1 1 180px; }
+.qa-panel :is(.qa-form, .qa-status) { padding: 14px; border-radius: 12px; background: var(--panel); min-width: 0; }
+.qa-fields, .qa-commands { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); gap: 8px; }
+.qa-form label { display: grid; gap: 4px; font-size: 12px; color: var(--dim); }
+.qa-form :is(input, select) { width: 100%; min-width: 0; color: var(--ink); background: var(--surface); }
+.qa-form .qa-buttons { justify-content: flex-end; }
+.qa-commands button { text-align: left; justify-content: flex-start; font: 12px/1.4 monospace; white-space: normal; }
+.qa-commands button span { color: var(--quiet); }
+.qa-commands button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--mint); }
+.qa-commands button[aria-pressed=true] span { color: var(--mint); }
+.qa-status, .qa-result { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.qa-result small { display: block; }
+.qa-result pre { background: var(--surface); max-height: 190px; overflow: auto; padding: 10px; white-space: pre-wrap; font-size: 12px; }
+.qa-status > button, .qa-result > button { justify-self: start; }
+.qa-panel summary { cursor: pointer; }
+.qa-panel label.check { display: flex; align-items: center; gap: 8px; padding-block: 5px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .qa-toggle.marked .lucide-loader-circle { animation: qa-spin 1.4s linear infinite; }
+}
+@keyframes qa-spin { to { transform: rotate(360deg); } }

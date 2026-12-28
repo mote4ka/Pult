@@ -1,3 +1,4 @@
+import { usePendingTeam } from '../state/team'
 import { locale, statusText, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
@@ -7,7 +8,7 @@ import { useConsultations } from '../state/consultations'
 import { useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import { ReleaseNotes } from './ReleaseNotes'
-import mark from '../../mark.svg'
+import { AppIcon } from './AppIcon'
 
 export const localUpdates = /windows/i.test(navigator.userAgent)
 type LocalBuild = { name: string, version: string, sha256: string, installer: boolean }
@@ -121,7 +122,8 @@ function stageName(progress: Progress) {
 export function PendingUpdate({ updates, ready }: { updates: Updates, ready: () => boolean }) {
   const tasks = useAgents(s => s.tasks.length)
   const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || pendingTeam || consulting
   const busy = useWorkspace(s => s.busy)
   useEffect(() => {
     if (!updates.scheduled || tasks || running || busy || updates.checking || updates.progress) return
@@ -147,13 +149,14 @@ export function UpdatePanel({ updates, drafts, signingIn, canRestart }: {
   const { available, checked, checking, progress, error, locationError, check, install, local, localAction } = updates
   const background = useAgents(s => s.tasks.length > 0)
   const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
-  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || consulting || background
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean)) || pendingTeam || consulting || background
   const busy = useWorkspace(s => s.busy)
   const blocked = running || signingIn || busy ? tr("Wait for active operations to finish.") :
     drafts || document.querySelector('.compose .attachment') ? tr("Save or clear unsaved drafts and remove attachments before installing.") : ''
   return <section className="update-panel">
     <div className="update-version">
-      <img src={mark} width={42} height={42} alt="" />
+      <AppIcon size={42} />
       <div><h4>Pult</h4><small>{tr("Version")} {currentBuild()}</small></div>
       <button className="plain" onClick={() => show(true)}>{tr("What's new")}</button>
       {notes && <ReleaseNotes close={() => show(false)} />}

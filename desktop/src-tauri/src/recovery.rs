@@ -37,6 +37,8 @@ const TABLES: &[&str] = &[
     "local_documents",
     "project_memory",
     "web_slots",
+    "agent_images",
+    "personal_memory",
 ];
 
 #[derive(Serialize)]
@@ -302,6 +304,16 @@ impl Store {
             "saved.project_memory",
             1,
         ))?;
+        db.execute_batch(&crate::personal_memory::CREATE.replacen(
+            "personal_memory",
+            "saved.personal_memory",
+            1,
+        ))?;
+        // Older copies predate inline images. Migrate only the attached memory copy.
+        db.execute_batch(
+            &crate::agent_images::CREATE
+                .replace("EXISTS agent_images", "EXISTS saved.agent_images"),
+        )?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -340,6 +352,7 @@ impl Store {
                 [],
             )?;
         }
+        crate::personal_memory::after_restore(&tx)?;
         // Never import a network route from a backup. Keep routes for the same local IDs.
         tx.execute(
             "DELETE FROM main.profile_proxies WHERE profile NOT IN (SELECT id FROM main.profiles)",
@@ -361,6 +374,42 @@ impl Store {
 }
 
 #[test]
+fn restores_reply_and_step_images_with_their_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    let db = store.open().unwrap();
+    db.execute_batch(
+        "INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+         VALUES(1,'first','codex','a','test','','ok','done','',10,'first');
+         INSERT INTO agent_images VALUES
+         ('step',1,NULL,x'0102',x'0304'), ('reply',1,'inline',x'0506',x'0708');",
+    )
+    .unwrap();
+    let id = store.backup().unwrap().remove(0).id;
+    db.execute_batch(
+        "DELETE FROM agent_images;
+         INSERT INTO agent_images VALUES('later',1,NULL,x'00',x'00');",
+    )
+    .unwrap();
+    store
+        .restore(&id, store.workspace().unwrap().revision)
+        .unwrap();
+    let rows: String = db
+        .query_row(
+            "SELECT group_concat(id || ':' || ifnull(delivery,'-') || ':' ||
+             hex(thumbnail) || ':' || hex(preview), ',' ORDER BY id)
+             FROM agent_images WHERE turn = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, "reply:inline:0506:0708,step:-:0102:0304");
+}
+
+#[test]
 fn restores_v5_without_modifying_the_saved_copy() {
     restore_previous_copy(5);
 }
@@ -379,7 +428,7 @@ fn restore_previous_copy(previous: i64) {
     };
     let db = store.open().unwrap();
     db.execute_batch(
-        "DROP TABLE profile_proxies; DROP TABLE project_extra_roots; DROP TABLE agent_projects; DROP TABLE agent_defaults;",
+        "DROP TABLE agent_images; DROP TABLE profile_proxies; DROP TABLE project_extra_roots; DROP TABLE agent_projects; DROP TABLE agent_defaults;",
     )
     .unwrap();
     if previous == 5 {

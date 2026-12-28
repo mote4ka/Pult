@@ -122,7 +122,8 @@ export function DraftsDialog({ book, entries, routing, data, busy, open, close }
             <button type="button" className="plain" disabled={locked} onClick={() => confirm(undefined)}>{tr('Cancel')}</button>
             {currentAction !== 'switch'
               ? <button className="draft-delete" disabled={locked || !!job?.steering} onClick={() => {
-                book.put(key, currentAction === 'files' ? { text: draft.text, files: [] } : undefined)
+                if (currentAction === 'files') book.put(key, { ...draft, files: [], issue: undefined })
+                else book.discardActive(key)
                 confirm(undefined)
                 mark(undefined)
                 box.current?.querySelector<HTMLButtonElement>('.draft-heading button')?.focus()
@@ -131,7 +132,7 @@ export function DraftsDialog({ book, entries, routing, data, busy, open, close }
           </div> : <div className="draft-options">
             <button type="button" className="icon" title={tr('Discard draft')} aria-label={tr('Discard draft')}
               disabled={locked || !!job?.steering} onClick={() => confirm({ key, kind: 'discard' })}><Trash2 /></button>
-            {!!draft.text && draft.files.length > 0 && <button className="plain" disabled={locked || !!job?.steering || draft.preparing}
+            {!!draft.text && draft.files.length > 0 && <button className="plain" disabled={locked || !!job?.steering || !!draft.preparing}
               onClick={() => confirm({ key, kind: 'files' })}>{tr('Remove attachments')}</button>}
             {draft.text && <button type="button" className="plain" disabled={locked} onClick={() => void copy(item)}>
               {copied === key ? <><Check />{tr('Copied')}</> : <><Copy />{tr('Copy text')}</>}

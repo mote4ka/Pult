@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { tr, type MessageKey } from '../i18n'
-import mark from '../../mark.svg'
+import { AppIcon } from './AppIcon'
 
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
@@ -19,15 +19,39 @@ const changes: [string, MessageKey][] = [
   ['0.36.0', "Transfer an encrypted plan and keep both versions locally when they conflict."],
   ['0.35.0', "Search a linked folder, review edits, test Python drafts and undo individual file changes."],
   ['0.34.0', "Set time and Codex token thresholds for a plan or choose Ollama only."],
+  ['0.33.1', "Fixed an Orchestrator crash on send. The leader now sees each quota window and reset time. Earlier transfers keep their labels after interruptions."],
   ['0.33.0', "Check a proposed Python file offline in Docker and review failed attempts."],
+  ['0.33.0', "Enable Orchestrator in chat. Your active account decides what to delegate, assigns work in parallel and reviews the changes before you apply them."],
+  ['0.32.16', "Right-click the subagents button to set the limit. Context review now selects the latest interruption and saved steps."],
+  ['0.32.15', "Install shared skills from a folder, ZIP or TAR archive. Choose an ordered account pool for a night task."],
+  ['0.32.14', "See chat, assistant and cache usage in Accounts and under each reply."],
+  ['0.32.13', "Save project checks as quick actions and run them locally without a model."],
+  ['0.32.12', "Find local Codex skills, group them and compare them with a GitHub repository without moving any files."],
+  ['0.32.11', "Install all available skills from a GitHub repository in one click. Shared skills are grouped by repository."],
+  ['0.32.10', "GitHub results show a description and skill count. Expand a repository to review its SKILL.md files."],
+  ['0.32.9', "Drag the sidebar divider to preview the width. Release it to resize all chats at once."],
+  ['0.32.9', "Switch accounts with your draft and files. Restoring a backup now brings back agent images."],
+  ['0.32.9', "Filter GitHub repositories by stars, choose a page size and open skills from large repositories."],
+  ['0.32.8', "Faster skill search, compact chat indicators and image previews in agent steps and replies."],
+  ['0.32.7', "Search GitHub for individual skills and install them for all accounts. New profiles check the shared library automatically."],
   ['0.32.6', 'Review step answers as separate Git copies and apply one file at a time.'],
+  ['0.32.6', "In Settings → Skills, browse installed packs and standalone skills. Install individual skills from GitHub for all accounts."],
   ['0.32.5', 'Watch a plan in another window, pause after active steps and copy selected results as Markdown.'],
+  ['0.32.5', "Install skills from GitHub once for Codex and Ollama. Browse by repository or group existing skills in Settings."],
   ['0.32.4', 'Assign a plan step to Codex and review its input before sending.'],
+  ['0.32.4', "Set a default assistant in Settings and override it for individual chats."],
+  ['0.32.4', "Telegram shows quota bars and time to reset, with a single alert when a reset restores access."],
+  ['0.32.4', "Snow now scrolls with messages. The shield in the toolbar opens agent permissions."],
   ['0.32.3', 'Draft a plan with Ollama or by hand, pin decisions to steps and review each attempt.'],
+  ['0.32.3', "Manage Codex skills by profile in Settings and choose skills in project chats."],
   ['0.32.2', "Pult Service keeps night tasks running after you close the app."],
   ['0.32.2', "Subagents can read project files. Set their limit in General and see active time in chat."],
   ['0.32.2', "Night mode can resume a task once after a verified quota reset on the same account."],
+  ['0.32.2', "Manage personal memory in Settings. Choose which chats receive your preferences and review suggestions from Codex."],
   ['0.32.1', 'When an Ollama model changes, earlier messages stay visible and are left out of new requests.'],
+  ['0.32.1', "Group usage by model in Accounts to see token totals and shares."],
+  ['0.32.1', "Drag the divider between chats to resize them. Double-click it to equalize their widths."],
+  ['0.32.1', "Choose an assistant in the model menu to delegate routine checks."],
   ['0.32.0', 'Run independent Ollama agents together and let an editor wait for their replies.'],
   ['0.31.2', 'On Mac, use the Go menu to switch views. Link a Web profile from the chat recipient list.'],
   ['0.31.1', 'Open Codex Web in the workspace or choose Ollama in a project chat.'],
@@ -90,7 +114,7 @@ export function ReleaseNotes({ close, previous }: { close: () => void, previous?
     return () => node.close()
   }, [])
   return <dialog ref={dialog} className="release-notes" aria-labelledby="release-title" onCancel={close}>
-    <img src={mark} width="44" height="44" alt="" />
+    <AppIcon size={44} />
     <h2 id="release-title">{tr("What's new")} · Pult {version}</h2>
     {changes.filter(([v]) => !previous || v === version.split('-')[0] || newer(v,previous)).map(([v, item]) =>
       <p key={item}><strong>{v}</strong> {tr(item)}</p>)}

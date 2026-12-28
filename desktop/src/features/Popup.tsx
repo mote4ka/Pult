@@ -15,7 +15,7 @@ export function Popup({ className, children, trigger, close, label, style, menu 
       node.style.left = Math.max(6, Math.min(Number(style?.left), window.innerWidth - width - 6)) + 'px'
       node.style.top = Math.max(6, Math.min(Number(style?.top), window.innerHeight - height - 6)) + 'px'
     }
-    const selected = node.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled')
+    const selected = node.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled,button[aria-checked=true]:enabled')
     ;(node.querySelector<HTMLInputElement>('input[type=range]') ?? selected ?? node.querySelector<HTMLButtonElement>('button:enabled'))?.focus()
   }, [label, menu, style?.left, style?.top])
 
@@ -37,8 +37,12 @@ export function Popup({ className, children, trigger, close, label, style, menu 
     const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
     const index = items.findIndex(item => item === document.activeElement)
     const last = items.length - 1
-    const next = { Home: 0, End: last, ArrowUp: index <= 0 ? last : index - 1,
-      ArrowDown: index >= last ? 0 : index + 1 }[e.key]
+    const grid = panel.current?.classList.contains('number-menu')
+    const step = grid ? 4 : 1
+    const next = { Home: 0, End: last, ArrowUp: (index - step + items.length) % items.length,
+      ArrowDown: (index + step) % items.length,
+      ArrowLeft: grid ? (index <= 0 ? last : index - 1) : undefined,
+      ArrowRight: grid ? (index >= last ? 0 : index + 1) : undefined }[e.key]
     if (next !== undefined) {
       e.preventDefault()
       items[next]?.focus()

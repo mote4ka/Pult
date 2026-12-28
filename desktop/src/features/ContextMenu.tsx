@@ -7,7 +7,7 @@ import type { LucideIcon } from 'lucide-react'
 import { Popup } from './Popup'
 import './context-menu.css'
 
-type Item = { text: string, icon: LucideIcon, run: () => unknown, disabled?: boolean, danger?: boolean, separate?: boolean }
+type Item = { text: string, icon?: LucideIcon, checked?: boolean, run: () => unknown, disabled?: boolean, danger?: boolean, separate?: boolean }
 type Open = (event: ReactMouseEvent, label: string, items: Item[]) => void
 const MenuContext = createContext<Open>(() => {})
 export const useMenu = () => useContext(MenuContext)
@@ -105,30 +105,36 @@ export function ContextMenus({ children }: { children: ReactNode }) {
     }
     const hide = () => setPanel(undefined)
     const outside = (e: Event) => { if (!(e.target as Element)?.closest?.('.context-menu')) hide() }
+    // Streaming chat panes scroll independently of the button that opened the menu.
+    const scrolled = (e: Event) => {
+      if (e.target === document || (e.target instanceof Element && e.target.contains(trigger.current))) hide()
+    }
     document.addEventListener('contextmenu', context, true)
     document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('scroll', outside, true)
+    document.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', hide)
     window.addEventListener('blur', hide)
     return () => {
       document.removeEventListener('contextmenu', context, true)
       document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('scroll', outside, true)
+      document.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('resize', hide)
       window.removeEventListener('blur', hide)
     }
   }, [show])
+  const numeric = panel?.items.every(item => item.checked !== undefined)
   return <MenuContext.Provider value={open}>
     {children}
     {panel && createPortal(<Popup trigger={trigger} close={() => setPanel(undefined)} label={panel.label}
-      className="context-menu" menu style={{ top: panel.top, left: panel.left }}>
-      {panel.items.map(({ text, icon: Icon, run, disabled, danger, separate }) =>
+      className={numeric ? "context-menu number-menu" : "context-menu"} menu style={{ top: panel.top, left: panel.left }}>
+      {numeric && <div role="presentation" className="number-label">{panel.label}</div>}
+      {panel.items.map(({ text, icon: Icon, checked, run, disabled, danger, separate }) =>
         <button key={text} className={'plain' + (danger ? ' destructive' : '') + (separate ? ' separated' : '')}
-          type="button" role="menuitem" disabled={disabled} onClick={async () => {
+          type="button" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} disabled={disabled} onClick={async () => {
             trigger.current?.focus({ preventScroll: true })
             try { await run(); setPanel(current => current === panel ? undefined : current) }
             catch { fail(true) }
-          }}><Icon />{text}</button>)}
+          }}>{Icon && <Icon />}{text}</button>)}
       {error && <small className="warning" role="alert">{tr("Action unavailable. Check permissions.")}</small>}
     </Popup>, panel.parent)}
   </MenuContext.Provider>

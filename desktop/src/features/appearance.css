@@ -4,6 +4,17 @@
 .wallpaper > * { width: 100%; height: 100%; object-fit: inherit; object-position: inherit; }
 .wallpaper-error { position: absolute; inset: 4px 4px auto auto; z-index: 4; background: var(--surface); padding: 6px; }
 .snowfall { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9; }
+/* A ridge belongs to its scrollable surface. The browser moves and clips both together. */
+[data-snow-edge] { position: relative; }
+[data-snow-edge]::before {
+  content: ''; pointer-events: none; position: absolute; bottom: 100%; height: 5px;
+  inset-inline: var(--snow-inset); clip-path: var(--snow-shape);
+  background: linear-gradient(#f1f8ffdb 60%, #bbd0e7e6);
+}
+[data-snow-edge=light]::before { background: linear-gradient(#779abbdb 60%, #b4cfe4e6); }
+.feed .code-block[data-snow-edge] { overflow: visible; }
+.feed .code-block[data-snow-edge]::before { bottom: calc(100% + 1px); }
+.feed .code-block[data-snow-edge] > div { overflow: hidden; border-radius: inherit; }
 /* Custom themes isolate the composer, so the popup's own z-index cannot lift it above the snow. */
 .snowfall ~ main .compose:has(.model-list) { position: relative; z-index: 10; }
 

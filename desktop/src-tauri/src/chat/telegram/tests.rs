@@ -187,7 +187,10 @@ async fn offline_bot_polling_delivery_and_stop_while_poll_is_pending() {
     assert_eq!(name, "sendMessage");
     assert_eq!(request["chat_id"], 123);
     assert_eq!(request["protect_content"], false);
-    assert_eq!(request["reply_markup"]["keyboard"][0][0], "📁 Проекты");
+    assert_eq!(
+        request["reply_markup"]["inline_keyboard"][0][0]["text"],
+        "📁 Проекты"
+    );
     assert!(request["text"].as_str().unwrap().contains(VERSION));
     reply.send(json!(true)).unwrap();
     let (name, request, reply) = rx.recv().await.unwrap();
@@ -213,11 +216,33 @@ async fn offline_bot_polling_delivery_and_stop_while_poll_is_pending() {
     let (name, request, reply) = rx.recv().await.unwrap();
     assert_eq!(name, "editMessageReplyMarkup");
     assert_eq!(request["message_id"], 77);
+    let buttons = request["reply_markup"]["inline_keyboard"]
+        .as_array()
+        .unwrap();
+    assert_eq!(buttons.len(), 7);
+    assert_eq!(buttons[0][0]["text"], "○ Готово");
     assert!(!read(&store).unwrap().notice("done"));
+    reply.send(json!(true)).unwrap();
+    let (name, request, reply) = rx.recv().await.unwrap();
+    assert_eq!(name, "getUpdates");
+    assert_eq!(request["offset"], 4);
+    reply.send(json!([{"update_id":4,"callback_query":{"id":"page","data":format!("{}:/projects_0",&scope[..10]),
+        "from":{"id":123,"is_bot":false},"message":{"date":now(),"from":{"is_bot":true},
+        "message_id":88,"chat":{"type":"private","id":123}}}}])).unwrap();
+    let (name, _, reply) = rx.recv().await.unwrap();
+    assert_eq!(name, "answerCallbackQuery");
+    reply.send(json!(true)).unwrap();
+    let (name, request, reply) = rx.recv().await.unwrap();
+    assert_eq!(name, "editMessageText");
+    assert_eq!(request["message_id"], 88);
+    assert!(request["text"]
+        .as_str()
+        .unwrap()
+        .contains("Выберите проект"));
     reply.send(json!(true)).unwrap();
     let (name, request, _pending) = rx.recv().await.unwrap();
     assert_eq!(name, "getUpdates");
-    assert_eq!(request["offset"], 4);
+    assert_eq!(request["offset"], 5);
     update(&store, |c, _| {
         c.notices.push("permission".into());
         Ok(())
@@ -293,6 +318,7 @@ async fn language_buttons_and_protection_are_independent_of_access() {
     assert!(projects.text.contains("Choose a project"));
     assert_eq!(projects.rows.len(), 1);
     assert!(projects.rows[0][0].1.starts_with("/project_"));
+    assert!(projects.rows[0][0].0.starts_with("✓ "));
     assert!(!projects.text.contains("/project_"));
     assert!(commands::dispatch(&store, &en, "/language_unknown")
         .await
@@ -314,6 +340,16 @@ async fn language_buttons_and_protection_are_independent_of_access() {
     let message = commands::dispatch(&store, &after, "/settings")
         .await
         .unwrap();
+    let mut keys = message
+        .rows
+        .iter()
+        .flatten()
+        .filter_map(|(_, cmd)| cmd.strip_prefix("/alert_"))
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    let mut expected = NOTICES.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
     let (sent, ()) = tokio::join!(client.send(123, &after, message), async {
         let (_, body, reply) = rx.recv().await.unwrap();
         assert!(body["text"].as_str().unwrap().contains("通知"));

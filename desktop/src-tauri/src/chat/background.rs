@@ -35,6 +35,9 @@ const LOST: Failure =
 
 #[derive(Serialize, Deserialize)]
 struct Start {
+    // Bootstrap pipe only. This field is never part of a Request, database or replay packet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assistant: Option<crate::providers::assistant_api::Ticket>,
     file: PathBuf,
     source: PathBuf,
     language: String,
@@ -113,6 +116,7 @@ fn reply_error(message: String) -> Failure {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn start_agent(
     state: State<'_, Store>,
@@ -122,6 +126,7 @@ pub(crate) async fn start_agent(
     stream: Channel<Value>,
     notify: Option<bool>,
     night: Option<bool>,
+    pool: Option<Vec<super::night::pool::Target>>,
 ) -> std::result::Result<(), String> {
     let mut request = request;
     let _activity = state.activity(false)?;
@@ -139,10 +144,21 @@ pub(crate) async fn start_agent(
         .insert(op.clone(), Proxy(tx));
     let _link = Link(&runtime.workers, op);
     let start = Start {
+        assistant: request
+            .helper
+            .as_ref()
+            .map(|h| h.ticket(&runtime.assistants))
+            .transpose()?
+            .flatten(),
         notify: notify.unwrap_or(false),
         remote: None,
         night: if night == Some(true) {
-            Some(super::night::watch(&state)?)
+            Some(super::night::pool::arm(
+                &state,
+                &runtime,
+                &request,
+                pool.unwrap_or_default(),
+            )?)
         } else {
             None
         },
@@ -301,6 +317,7 @@ pub(super) async fn submit_remote(
     store.cursor(&request)?;
     permit.check(store, &request)?;
     let start = Start {
+        assistant: None,
         night: None,
         file: store.file.clone(),
         source: store.source.clone(),
@@ -323,6 +340,7 @@ pub(super) async fn submit_continuation(
     spawn_request(
         store,
         Start {
+            assistant: None,
             night: Some(mode),
             file: store.file.clone(),
             source: store.source.clone(),
@@ -402,7 +420,9 @@ async fn serve(mut start: Start) -> Result<()> {
     if let Some(permit) = &start.remote {
         permit.check(&db, request)?
     }
-    if let Some(mode @ super::night::Mode::Resume { .. }) = &start.night {
+    if let Some(mode @ (super::night::Mode::Resume { .. } | super::night::Mode::Transfer { .. })) =
+        &start.night
+    {
         super::night::validate(&db, request, mode, false)?;
     }
     let mut ticket = queue::Ticket::join(&db, request)?;
@@ -414,6 +434,9 @@ async fn serve(mut start: Start) -> Result<()> {
     ));
     let stream = events();
     let runtime = Arc::new(Runtime::default());
+    if let Some(ticket) = start.assistant.take() {
+        runtime.assistants.attach(ticket)?;
+    }
     let operation = request.operation.clone();
     let mut timer = tokio::time::interval(Duration::from_millis(350));
     let mut listening = true;
@@ -449,6 +472,17 @@ async fn serve(mut start: Start) -> Result<()> {
         }
     };
     db.bind_status(&request.profile, &mut status)?;
+    if let Some(mode @ super::night::Mode::Transfer { .. }) = &start.night {
+        if !ticket.cancelled()?
+            && status.identity == request.identity
+            && status.version == request.version
+            && status.windows.iter().any(|w| w.left == 0.0)
+        {
+            super::night::pool::skip_empty(&db, request, mode, start.notify)?;
+            // This worker did not run a turn. Only the eventual recipient may signal success.
+            return Err(STOP);
+        }
+    }
     status.authorize(&request.identity)?;
     runtime
         .cache
@@ -475,8 +509,8 @@ async fn serve(mut start: Start) -> Result<()> {
         start.request,
         session,
         stream,
-        Some(config),
-        start.night.map(|mode| (mode, start.notify)),
+        Some((config, start.night.map(|mode| (mode, start.notify)))),
+        None,
     );
     tokio::pin!(turn);
     let mut replies = tokio::task::JoinSet::new();
@@ -543,7 +577,11 @@ pub(crate) fn main() {
             start.request.project.clone(),
         )
     });
-    let continuation = matches!(start.night, Some(super::night::Mode::Resume { .. })).then(|| {
+    let continuation = matches!(
+        start.night,
+        Some(super::night::Mode::Resume { .. } | super::night::Mode::Transfer { .. })
+    )
+    .then(|| {
         (
             Store {
                 file: database.clone(),

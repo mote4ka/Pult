@@ -1,6 +1,7 @@
 import { locale, tr } from '../i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { describe } from '../ipc/workspace'
+import { syncSharedSkills } from './SkillLibrary'
 import { currentBuild } from './Updates'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Check, FolderOpen, SquareTerminal, Trash2, X } from 'lucide-react'
@@ -83,7 +84,13 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
     if (change.type === 'setProxy') proxyChanged?.(change.profile)
     if (change.type === 'createProfile') {
       const added = useWorkspace.getState().data?.profiles.find(p => !data.profiles.some(old => old.id === p.id))
-      if (added) created(added.id)
+      if (added) {
+        created(added.id)
+        // The account is already saved. A repair failure must never resubmit it.
+        void syncSharedSkills(added.id).catch(e => {
+          if (!useWorkspace.getState().error) useWorkspace.setState({ error: tr('Check shared skills in Settings. {0}', describe(e)) })
+        })
+      }
     }
   }
   function change(): Change | null {
