@@ -149,12 +149,18 @@ fi
 
 # Keep backups private. Do not copy login directories or change the live DB.
 check_closed
+for suffix in '' -wal -shm -journal; do
+  file="$data/desktop.sqlite$suffix"
+  [[ ! -L "$file" && ( ! -e "$file" || -f "$file" ) ]] ||
+    die "Невозможно безопасно скопировать desktop.sqlite$suffix. Проверьте тип файла."
+done
 if [[ -e "$app" || -e "$data/desktop.sqlite" ]]; then
+  [[ ! -L "$data/backups" ]] || die 'Папка резервных копий является символической ссылкой.'
   mkdir -p "$data/backups"
   backup=$(mktemp -d "$data/backups/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
   for suffix in '' -wal -shm -journal; do
     file="$data/desktop.sqlite$suffix"
-    if [[ -e "$file" ]]; then cp "$file" "$backup/"; fi
+    if [[ -e "$file" ]]; then cp -P "$file" "$backup/"; fi
   done
   if [[ -e "$app" ]]; then
     ditto -c -k --sequesterRsrc --keepParent "$app" "$backup/Pult.app.zip"

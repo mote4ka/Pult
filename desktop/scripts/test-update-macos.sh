@@ -101,6 +101,12 @@ case "${0##*/}" in
   codesign) [[ $1 == --verify && ${FAIL:-} != signature ]] ;;
   lipo) [[ $3 == arm64 && ${FAIL:-} != arch ]] ;;
   mv)
+    if [[ ${FAIL:-} == interrupt && $2 == */previous.app ]]; then
+      /bin/mv "$@"
+      touch "$MOCK_DIR/interrupted"
+      kill -TERM "$PPID"
+      exit 0
+    fi
     if [[ ${FAIL:-} == rename && $1 == */new/Pult.app ]]; then exit 1; fi
     exec /bin/mv "$@" ;;
   open) [[ $1 == "$MOCK_DIR/Programs/Pult.app" ]] && touch "$MOCK_DIR/opened" ;;
@@ -112,7 +118,14 @@ for cmd in gh git uname sysctl pgrep curl ditto plutil codesign lipo mv open; do
 reject() {
   local before
   before=$(cat "$app/version")
-  if /bin/bash fixture.sh "$@" >log 2>&1; then echo 'Expected failure' >&2; exit 1; fi
+  if /bin/bash fixture.sh "$@" >log 2>&1; then
+    echo "Expected failure (${FAIL:-verification})" >&2
+    exit 1
+  fi
+  if [[ ${FAIL:-} == interrupt ]]; then
+    [[ -f interrupted ]] || { echo 'Updater did not reach the first rename'; exit 1; }
+    rm interrupted
+  fi
   [[ $(cat "$app/version") == "$before" && ! -e opened ]]
   [[ $(cat "$data/desktop.sqlite-wal") == pending ]]
 }
@@ -126,10 +139,22 @@ reject "$tag" "$hash"
 echo 0.7.1 > "$app/version"
 reject mac-0.7.1-beta.18 "$hash" 'fixture file.zip'
 echo 0.4.1 > "$app/version"
-for cause in running signature arch backup rename; do
+for cause in running signature arch backup rename interrupt; do
   FAIL="$cause" reject "$tag" "$hash" 'fixture file.zip'
 done
 [[ -n $(find "$data/backups" -name Pult.app.zip -print) ]]
+mkdir -p "$data/profiles/test"
+printf 'fixture only' > "$data/profiles/test/auth.json"
+ln -s "$data/profiles/test/auth.json" "$data/desktop.sqlite-journal"
+reject "$tag" "$hash" 'fixture file.zip'
+[[ -z $(find "$data/backups" -name desktop.sqlite-journal -print) ]]
+unlink "$data/desktop.sqlite-journal"
+mv "$data/backups" "$sandbox/saved-backups"
+ln -s "$data/profiles" "$data/backups"
+reject "$tag" "$hash" 'fixture file.zip'
+[[ -z $(find "$data/profiles" -name desktop.sqlite -print) ]]
+unlink "$data/backups"
+mv "$sandbox/saved-backups" "$data/backups"
 /bin/bash fixture.sh "$tag" "$hash" 'fixture file.zip'
 [[ -f opened && $(cat "$app/version") == 0.9.7 ]]
 for backup in "$data"/backups/*; do
@@ -212,7 +237,7 @@ pack broken
 reject --actions
 grep -q 'Контрольная сумма ZIP' log
 pack
-for cause in norun expired commit download signature arch running rename; do
+for cause in norun expired commit download signature arch running rename interrupt; do
   FAIL="$cause" reject --actions
 done
 reject --actions 'fixture file.zip'
