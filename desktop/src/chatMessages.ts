@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "The message queue rechecks your account after sleep before sending.": ["После сна очередь повторно проверяет аккаунт перед отправкой сообщения.", "唤醒后，消息队列会在发送前重新检查账号。"],
   "See linked account limits and switch Web profiles with pinned notes directly in chat.": ["Проверяйте лимиты связанных аккаунтов и переключайте Web-профили с закреплёнными записями прямо в чате.", "直接在聊天中查看关联账号额度，携带固定记录切换网页账号。"],
   "Use {0} in chat": ["Выбрать {0} в чате", "在聊天中使用 {0}"],
   "Open Web {0} for {1}": ["Открыть Web {0} для {1}", "为 {1} 打开 Web {0}"],
