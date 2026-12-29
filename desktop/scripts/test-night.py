@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -17,7 +18,51 @@ def until(predicate, seconds=25):
         if predicate():
             return
         time.sleep(0.1)
-    raise AssertionError("Timed out waiting for night task")
+    raise AssertionError("Timed out waiting for the offline worker")
+
+
+def check_suspension(binary, opts, db, work, boot, request):
+    # Suspend only the disposable worker. A second window must not be able to
+    # restart its operation, even if the fixture has already produced a reply.
+    chat = str(uuid.uuid4())
+    db.execute("INSERT INTO chats(id,project) VALUES(?,'first')", (chat,))
+    db.commit()
+    operation = str(uuid.uuid4())
+    revision, = db.execute("SELECT revision FROM workspace").fetchone()
+    request = dict(request, chat=chat, operation=operation, revision=revision, fresh=False, text="wake-fixture")
+    data = json.dumps({**boot, "language": "en", "review": None, "request": request}) + "\n"
+    finish = work / "finish"
+    finish.unlink()
+    log = work / "starts.jsonl"
+    count = len(log.read_text().splitlines())
+    agent = [binary, "--pult-agent"]
+    worker = subprocess.Popen(agent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **opts)
+    try:
+        worker.stdin.write(data)
+        worker.stdin.close()
+        until(lambda: db.execute("SELECT state,answer FROM turns WHERE chat=?", (chat,)).fetchall()
+              == [("stopped", "offline ")])
+        worker.send_signal(signal.SIGSTOP)
+        try:
+            until(lambda: os.WIFSTOPPED(os.waitpid(worker.pid, os.WUNTRACED | os.WNOHANG)[1]), 5)
+            finish.touch()
+            duplicate = subprocess.run(agent, input=data, timeout=10, capture_output=True, check=True, **opts)
+            assert json.loads(duplicate.stdout.splitlines()[-1]).get("End"), duplicate.stdout
+        finally:
+            worker.send_signal(signal.SIGCONT)
+        assert worker.wait(timeout=15) == 0
+        assert json.loads(worker.stdout.read().splitlines()[-1]) == {"End": None}
+        starts = log.read_text().splitlines()[count:]
+        assert len(starts) == 1 and json.loads(starts[0])[1] == "wake-fixture", starts
+        assert db.execute("SELECT profile,identity,state,answer FROM turns WHERE chat=?", (chat,)).fetchall() == [
+            (request["profile"], request["identity"], "done", "offline result")]
+        assert db.execute("SELECT COUNT(*) FROM operations WHERE id=?", (operation,)).fetchone() == (1,)
+        print("Verified suspended worker, blocked duplicate, unchanged account and one saved reply")
+    finally:
+        finish.touch()
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=5)
 
 
 def check(binary, fixture, root):
@@ -101,6 +146,8 @@ def check(binary, fixture, root):
             assert "pool-fixture" in task and "offline" in task and "night-fixture" not in task, task
         assert not host.execute("SELECT 1 FROM waits").fetchone()
         print("Verified three accounts, quota handoffs, distinct threads and bounded progress")
+        if sys.platform == "darwin":
+            check_suspension(binary, opts, db, work, boot, packet["request"])
     finally:
         host.execute("UPDATE host SET epoch=''")
         host.commit()

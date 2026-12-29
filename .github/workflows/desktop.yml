@@ -234,7 +234,7 @@ jobs:
           extracted="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Info.plist")
           python3 scripts/test-installed.py "$extracted/MacOS/$exe" "$RUNNER_TEMP/pult-fixtures"
-      - name: Check one offline night continuation with the packaged Mac app
+      - name: Check offline night continuation and worker suspension with the packaged Mac app
         if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
         run: |
           app="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
