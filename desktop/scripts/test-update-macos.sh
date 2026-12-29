@@ -251,7 +251,7 @@ echo 'macOS updater mock checks passed'
 
 # Also exercise the packaged, signed app on a native runner. Keep only git,
 # GitHub, process and launch mocks. Run real ditto, plutil, lipo and codesign.
-if [[ $# == 1 ]]; then
+if [[ $# -ge 1 ]]; then
   [[ $(uname -s) == Darwin && -f $1 ]]
   mv "$app" "$sandbox/mock.app"
   for cmd in ditto codesign plutil lipo; do mv "bin/$cmd" "$sandbox/old-$cmd"; done
@@ -267,4 +267,45 @@ if [[ $# == 1 ]]; then
   /bin/bash native/scripts/fixture.sh --actions | grep 'уже установлен'
   [[ ! -e opened ]]
   echo 'Verified native macOS Actions installation and repeat update'
+
+  if [[ $# == 2 ]]; then
+    # The old binary is never executed. Only the newly built app opens the
+    # synthetic Beta 85 database. No system Applications folder is touched.
+    digest=$(shasum -a 256 "$2")
+    [[ ${digest%% *} == 749e84ec7d6bd2926faef02d1518e384bc49f4a8a0bdadb7e259b21a04ed3b54 ]]
+    mv "$app" "$sandbox/clean.app"
+    ditto -x -k "$2" "$sandbox/Programs"
+    codesign --verify --deep --strict "$app"
+    [[ $(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist") == 0.30.5 ]]
+    export PULT_DESKTOP_DATA_DIR="$sandbox/Beta 85 data"
+    state=$PULT_DESKTOP_DATA_DIR
+    python3 "$here/test-installed.py" --seed-beta85 "$state"
+    cp "$state/desktop.sqlite" original.sqlite
+    mkdir -p "$state/profiles/test"
+    printf 'fixture only' > "$state/profiles/test/auth.json"
+    for cause in rename interrupt; do
+      if FAIL="$cause" /bin/bash native/scripts/fixture.sh --actions; then exit 1; fi
+      if [[ $cause == interrupt ]]; then [[ -f interrupted ]]; fi
+      [[ ! -e opened && $(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist") == 0.30.5 ]]
+      codesign --verify --deep --strict "$app"
+      cmp original.sqlite "$state/desktop.sqlite"
+    done
+    /bin/bash native/scripts/fixture.sh --actions
+    [[ -f opened && $(cat "$state/profiles/test/auth.json") == 'fixture only' ]]
+    mv opened upgraded-launch
+    copies=("$state"/backups/*)
+    [[ ${#copies[@]} == 3 ]]
+    for copy in "${copies[@]}"; do
+      cmp original.sqlite "$copy/desktop.sqlite"
+      [[ -z $(find "$copy" ! -path "$copy" ! -name desktop.sqlite ! -name Pult.app.zip -print) ]]
+      ditto -x -k "$copy/Pult.app.zip" "$copy/check"
+      codesign --verify --deep --strict "$copy/check/Pult.app"
+      [[ $(plutil -extract CFBundleShortVersionString raw -o - "$copy/check/Pult.app/Contents/Info.plist") == 0.30.5 ]]
+    done
+    diff -qr "$sandbox/clean.app" "$app"
+    /bin/bash native/scripts/fixture.sh --actions | grep 'уже установлен'
+    [[ ! -e opened ]]
+    python3 "$here/test-installed.py" --verify-beta85 "$app/Contents/MacOS/pult-desktop" "$state"
+    echo 'Verified Beta 85 rollback, private backups, upgrade and repeat update'
+  fi
 fi

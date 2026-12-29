@@ -240,9 +240,15 @@ jobs:
           app="$RUNNER_TEMP/verify-pult/Pult.app/Contents"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           python3 scripts/test-night.py "$app/MacOS/$exe" src-tauri/target/debug/examples/agent_fixture "$RUNNER_TEMP/pult-night"
+      - name: Fetch the pinned Beta 85 app for rollback testing
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H 'Accept: application/octet-stream' repos/mote4ka/Pult/releases/assets/939890182 > "$RUNNER_TEMP/beta85.zip"
       - name: Test macOS updates with the packaged application in a disposable directory
         if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (inputs.build == 'Apple Silicon' || inputs.build == 'Mac Universal')
-        run: /bin/bash scripts/test-update-macos.sh "$PWD/Pult-macOS.zip"
+        run: /bin/bash scripts/test-update-macos.sh "$PWD/Pult-macOS.zip" "$RUNNER_TEMP/beta85.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: runner.os == 'macOS'
         with:
