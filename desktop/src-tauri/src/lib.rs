@@ -240,6 +240,7 @@ pub fn run() {
         chat::team::apply_team,
         chat::team::discard_team,
         memory::project_memory,
+        memory::source::memory_source,
         ollama::ollama_models,
         ollama::ollama_chat,
         proxy::test_proxy,

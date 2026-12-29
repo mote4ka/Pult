@@ -1,5 +1,6 @@
 //! Project decisions are separate from queue snapshots. Only explicit, versioned
 //! selections can extend a reviewed prompt. No entry is added to chat by default.
+pub(crate) mod source;
 use crate::{
     domain::{Failure, Result},
     storage::Store,
@@ -300,7 +301,7 @@ mod tests {
             author: "me".into(),
         })
     }
-    fn store(dir: &tempfile::TempDir) -> Store {
+    pub(super) fn store(dir: &tempfile::TempDir) -> Store {
         Store {
             file: dir.path().join("test.sqlite"),
             source: dir.path().join("legacy"),
