@@ -3829,6 +3829,7 @@ describe('Project message queue', () => {
     let report!: (id: string, status: 'running' | 'done' | 'failed') => void
     let identity = 'first'
     let checking: Promise<void> | undefined
+    let beforeDispatch: (() => Promise<void>) | undefined
     const rows: any[] = []
     const requests: any[] = []
     let finish!: (result?: 'done' | 'stopped' | 'rejected') => void
@@ -3842,7 +3843,10 @@ describe('Project message queue', () => {
       if (cmd === 'inspect_profile' && args.profile === 'a' && checking) await checking
       if (cmd === 'inspect_profile') return { models: [{ id:'m', label:'Test model', default:true, efforts:[], preferred:null }],
         ready:true, version:'1', identity:args.profile === 'a' ? identity : 'second', user:'user', plan:'Pro', windows:pool ? [{label:'5h',left:83,reset:null}] : [] }
-      if (cmd === 'history') return args.chat === 'atlas' ? rows.slice() : []
+      if (cmd === 'history') {
+        if (beforeDispatch && args.chat === 'atlas' && rows.length && !useStreams.getState().jobs.atlas) await beforeDispatch()
+        return args.chat === 'atlas' ? rows.slice() : []
+      }
       if (cmd === 'send_message' || cmd === 'start_agent') {
         requests.push(args.request)
         if (rejectNext) { rejectNext = false; throw 'Rejected before startup' }
@@ -3889,6 +3893,13 @@ describe('Project message queue', () => {
       },
       finish: (result?: 'done' | 'stopped') => act(async () => { finish(result) }),
       rejectNext: () => { rejectNext = true },
+      holdQueueHistory: () => {
+        let release!: () => void
+        const wait = new Promise<void>(resolve => { release = resolve })
+        const read = vi.fn(() => wait)
+        beforeDispatch = read
+        return { read, release }
+      },
       delayCheck: () => {
         let resume!: () => void
         checking = new Promise<void>(resolve => { resume = resolve })
@@ -4063,6 +4074,38 @@ describe('Project message queue', () => {
     await run.finish()
     await screen.findByText('Reply 2')
     expect(screen.queryByLabelText('Очередь сообщений')).toBeNull()
+  })
+
+  it.each([true, false])('rechecks the login when a history read returns before the first wake event (changed=%s)', async changed => {
+    const run = await runningChat()
+    run.queue('After sleep')
+    const held = run.holdQueueHistory()
+    await run.finish()
+    await waitFor(() => expect(held.read).toHaveBeenCalled())
+    const completeCheck = run.delayCheck()
+    vi.useFakeTimers({ toFake:['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 120_000)
+      if (changed) run.changeLogin()
+      await act(async () => held.release())
+      expect(run.requests).toHaveLength(1)
+      await act(async () => {
+        document.dispatchEvent(new Event('resume'))
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(run.requests).toHaveLength(1)
+      await completeCheck()
+      if (changed) {
+        await screen.findByText('Чтобы увидеть очередь, вернитесь к исходному аккаунту.')
+        expect(run.requests).toHaveLength(1)
+      } else {
+        await waitFor(() => expect(run.requests).toHaveLength(2))
+        expect(run.requests[1]).toMatchObject({text:'After sleep',profile:'a',identity:'first'})
+        await run.finish()
+        await screen.findByText('Reply 2')
+        expect(run.requests).toHaveLength(2)
+      }
+    } finally { vi.useRealTimers() }
   })
 
   it('waits for the post-turn profile check even if the previous quota was valid', async () => {

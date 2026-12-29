@@ -1,4 +1,5 @@
 import type { Status } from './Usage'
+import { clockChanged, expired, localTime } from '../state/daily'
 
 // Keep at most two CLI processes in flight. A manual refresh supersedes a
 // pending read, but waits for that process to exit before starting another.
@@ -39,6 +40,20 @@ export class ProfileChecks {
 
   poll(id: string) {
     if (!this.queued.has(id) && !this.active.has(id)) this.refresh(id)
+  }
+
+  // A history/dependency read can complete before WebKit delivers its first
+  // wake event, or during the render that invalidates a previous inspection.
+  queueGuard = (id: string, account: Status) => {
+    const ticket = this.tickets.get(id)
+    const start = localTime()
+    return () => {
+      if (!ticket || ticket !== this.tickets.get(id) || this.active.has(id) || this.queued.has(id)) return false
+      const now = localTime()
+      if (!clockChanged(start, now) && !expired(account, +now.date / 1000)) return true
+      this.refresh(id)
+      return false
+    }
   }
 
   refresh(id?: string) {

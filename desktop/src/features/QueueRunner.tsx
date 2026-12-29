@@ -9,11 +9,13 @@ import { transmit, useStreams } from '../state/streams'
 import { useWorkspace } from '../state/workspace'
 import { generation, useChatSpeed } from './ModelPicker'
 import type { Accounts } from './Usage'
+import type { ProfileChecks } from './profileChecks'
 
 // One runner per chat lives above both chat panes. A navigation or a remount
 // cannot create a new send. Only a specific completed operation or Resume can.
-export function QueueRunner({ q, routing, data, accounts, refresh, checking, background, reviewing }: {
+export function QueueRunner({ q, routing, data, accounts, refresh, checking, background, reviewing, queueGuard }: {
   q: ChatQueue, routing: Routing, data: Snapshot, accounts: Accounts, refresh: (id: string) => void,
+  queueGuard: ProfileChecks['queueGuard'],
   checking: boolean, background: boolean, reviewing: boolean,
 }) {
   const { queues } = routing.book
@@ -60,6 +62,7 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
 
     if (waiting || detached) return
     let current = true
+    const stillVerified = queueGuard(q.profile, account)
     const verified = after?.length
       ? invoke<boolean>('tasks_succeeded', { project: q.project, tasks: after })
       : true
@@ -83,6 +86,7 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
         queues.pause(q.chat,'helper')
         return
       }
+      if (!stillVerified()) return
       const operation = crypto.randomUUID()
       if (!queues.claim(q, operation)) return
       const delivered = () => queues.settle(q.chat, operation, true)
@@ -101,7 +105,7 @@ export function QueueRunner({ q, routing, data, accounts, refresh, checking, bac
       if (current && queues.chats.get(q.chat) === q) queues.pause(q.chat, 'interrupted')
     })
     return () => { current = false }
-  }, [q, queues, after, waiting, detached, recipientMatches, job, agent, busy, reviewing, checking, completed,
+  }, [q, queues, after, waiting, detached, recipientMatches, job, agent, busy, reviewing, checking, completed, queueGuard,
     account, project, selection?.allowed, selection?.model, selection?.effort, tier, chat?.turns, data.revision, background])
   return null
 }

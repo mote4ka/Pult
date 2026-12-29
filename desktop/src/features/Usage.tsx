@@ -160,7 +160,7 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
     return result
   }, [raw, masked, now])
   return {
-    now, accounts, checking,
+    now, accounts, checking, queueGuard: checks.queueGuard,
     update: (id: string, value: Status) => checks.update(id, value),
     refresh: (id?: string) => {
       setAccounts(prev => Object.fromEntries(Object.entries(prev).map(([key, status]) =>

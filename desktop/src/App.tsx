@@ -152,7 +152,7 @@ function Workspace() {
   const [review, setReview] = useState<{ chat: string, id: string, transfer?: string, recover?: number, fromWeb?: boolean, memory?:WebTransfer }>()
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
-  const { accounts, now, update, checking, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
+  const { accounts, now, update, checking, queueGuard, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
   const installer = useCliInstall(refreshUsage)
   const [, refreshDrafts] = useState(0)
   const scope = source?.draftScope
@@ -442,7 +442,7 @@ function Workspace() {
     ])
   }} data-motion={themes.motion ? "on" : "off"} data-update={updates.available || undefined} className={`layout${collapsed ? ' collapsed' : ''}`}>
     {Array.from(book.queues.chats.values(), q =>
-      <QueueRunner key={q.chat} q={q} data={data} routing={routing} accounts={accounts} refresh={refreshUsage}
+      <QueueRunner key={q.chat} q={q} data={data} routing={routing} accounts={accounts} refresh={refreshUsage} queueGuard={queueGuard}
         checking={checking.has(q.profile)} background={settings.backgroundAgents} reviewing={review?.chat === q.chat} />)}
     {themes.theme === themes.active && <Wallpaper theme={themes.theme} motion={themes.motion} />}
     {themes.winter && themes.motion && <Snowfall light={foreground(themes.theme.surface) === '#000000'} />}
