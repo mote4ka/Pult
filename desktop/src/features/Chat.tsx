@@ -487,11 +487,11 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
       {!local && back && <button className="plain return" disabled={active || busy || loading}
         onClick={() => reviewSwitch(back)} title={tr("Return to ") + back.name}><Undo2 />{tr("Go back")}</button>}
     </div>
-    {reply && <WebMemory project={project.id} name={project.name} slots={slots} disabled={busy}
+    {reply && <WebMemory project={project.id} sourceChat={chat.id} name={project.name} slots={slots} disabled={busy}
       scope={data?.draftScope} chatDestination={chatDestination}
       initial={{decision:reply.answer,author:reply.model?.slice(0,120) || 'Pult',source:tr('Chat reply #{0}',reply.id)}}
       visit={connectWeb} close={()=>rememberReply(undefined)}/>}
-    <WebAccounts switcher={switcher} project={project.id} projectName={project.name} slots={slots} links={links} profiles={allowedProfiles} accounts={accounts}
+    <WebAccounts switcher={switcher} project={project.id} sourceChat={chat.id} projectName={project.name} slots={slots} links={links} profiles={allowedProfiles} accounts={accounts}
       scope={data?.draftScope} chatDestination={chatDestination}
       recipient={!changed && !channel ? profile?.id : undefined} visit={connectWeb}
       disabled={active || busy || loading || locked || !!preparing || !!target}

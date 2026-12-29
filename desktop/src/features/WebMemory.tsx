@@ -11,7 +11,7 @@ import { estimateSharedTokens } from '../state/contextBudget'
 import './webMemory.css'
 
 type Props = {
-  initial?:MemoryDraft, choose?:(profile:Profile)=>void,
+  initial?:MemoryDraft, sourceChat?:string, choose?:(profile:Profile)=>void,
   scope?:string, switchTo?:number, chatDestination?:ChatDestination,
   project:string, name?:string, slots:number[], active?:number, disabled:boolean,
   close:()=>void, visit:(slot:number)=>void
@@ -28,7 +28,7 @@ function current(chosen:Entry[], entries:Entry[]) {
     row.decision===e.decision && row.source===e.source && row.author===e.author))
 }
 
-function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,scope,chatDestination,choose}:Props) {
+function Panel({project,name,slots,active,disabled,close,visit,initial,sourceChat,switchTo,scope,chatDestination,choose}:Props) {
   const [draft,seed]=useState(initial)
   const {entries,loading,error,load}=useProjectMemory()
   const dialog=useRef<HTMLDialogElement>(null)
@@ -170,7 +170,7 @@ function Panel({project,name,slots,active,disabled,close,visit,initial,switchTo,
         {status && <small role="status">{status}</small>}
       </>}
       <button className="plain" disabled={copying} onClick={()=>{review(false);report('')}}>{tr('Change selection')}</button>
-    </div> : <MemoryPanel initial={draft} busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} onContinue={entry=>{
+    </div> : <MemoryPanel initial={draft} sourceChat={sourceChat} busy={disabled || discard} capture={active ? 'Web '+active : 'Pult'} onContinue={entry=>{
       seed(undefined)
       if (!entry) { select([]); return }
       select([entry])

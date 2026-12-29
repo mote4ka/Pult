@@ -42,6 +42,20 @@ dialog.web-memory {
 .web-memory:has(footer) .web-review textarea { height:clamp(96px,calc(90vh - 442px),320px); }
 .web-memory .web-review > button { justify-self:start; }
 .web-memory .memory-edit .local-row { flex-wrap:wrap; }
+.web-memory .memory-result .local-row { gap:6px; }
+.web-memory .memory-result label { margin-right:auto; }
+.web-memory .memory-result button.plain { margin:0; padding:4px 6px; font-size:13px; color:var(--mint); }
+.web-memory .memory-result button svg, .web-memory .memory-fill svg { width:16px; height:16px; }
+.web-memory .memory-fill > label { grid-column:auto; min-width:0; }
+.web-memory .memory-fill label span { display:flex; gap:6px; align-items:center; color:var(--quiet); font-size:13px; }
+.web-memory .memory-fill select { width:100%; min-width:0; margin:6px 0 0; text-overflow:ellipsis; }
+.web-memory .memory-fill > :not(label) { grid-column:1/-1; }
+.web-memory .memory-excerpt { padding:12px 14px; max-height:35vh; overflow:auto; user-select:text;
+  border:1px solid var(--edge); border-radius:10px; background:var(--surface); }
+.web-memory .memory-excerpt strong { color:var(--mint); font-size:13px; }
+.web-memory .memory-excerpt p { margin:4px 0 12px; white-space:pre-wrap; line-height:1.5; font-size:14px; }
+.web-memory .memory-excerpt p:last-child { margin-bottom:0; }
+@media (max-width:500px) { .web-memory .memory-fill > label { grid-column:1/-1; } }
 .local-summary { grid-column:1/-1; display:grid; min-width:0; gap:6px; }
 .local-summary select { width:auto; max-width:100%; margin:0; padding:6px; }
 .local-summary button { padding:5px 8px; }

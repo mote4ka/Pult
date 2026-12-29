@@ -27,13 +27,13 @@ function indicator(link: WebLink | undefined, profiles: Profile[], accounts: Acc
 }
 
 type Props = {
-  project:string, projectName?:string, scope?:string, chatDestination?:ChatDestination,
+  project:string, projectName?:string, sourceChat?:string, scope?:string, chatDestination?:ChatDestination,
   slots:number[], links:Links, profiles:Profile[], accounts:Accounts,
   active?:number, recipient?:string, disabled:boolean, switcher?:ReturnType<typeof useMemorySwitch>,
   visit:(slot:number)=>void, visitReviewed?:(slot:number)=>void, choose?:(profile:Profile)=>void, hide?:(slot:number)=>void
 }
 
-export function WebAccounts({project,projectName,scope,chatDestination,slots,links,profiles,accounts,active,recipient,disabled,visit,visitReviewed,choose,hide,switcher}:Props) {
+export function WebAccounts({project,projectName,sourceChat,scope,chatDestination,slots,links,profiles,accounts,active,recipient,disabled,visit,visitReviewed,choose,hide,switcher}:Props) {
   const [browsing,show]=useState(false)
   const destination=switcher?.destination
   function select(slot: number, chat?: Profile) {
@@ -84,7 +84,7 @@ export function WebAccounts({project,projectName,scope,chatDestination,slots,lin
   </div>
   {switcher?.preferenceError && <small role="alert">{tr('Could not save this selection on the device.')}</small>}
   {(browsing || destination) && <WebMemory key={JSON.stringify([scope,project,active])} project={project} name={projectName}
-    scope={scope} chatDestination={chatDestination}
+    scope={scope} sourceChat={sourceChat} chatDestination={chatDestination}
     slots={slots} active={active} disabled={disabled} close={()=>{show(false); switcher?.prepare(undefined)}} visit={visitReviewed ?? visit}
     switchTo={destination} choose={destination ? choose : undefined}/>}</>
 }

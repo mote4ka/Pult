@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { BookOpen, Plus, RefreshCw } from 'lucide-react'
+import { BookOpen, ListPlus, Plus, RefreshCw, Undo2 } from 'lucide-react'
 import { locale, statusText, tr } from '../i18n'
 import { LocalSummary } from './LocalSummary'
+import { MemoryFill } from './MemoryFill'
 
 export type MemoryDraft = { decision: string, source: string, author: string }
 type Reference = { id: string, version: string }
@@ -75,11 +76,14 @@ export function MemoryProvider({ project, children }: { project: string, childre
   return <Library.Provider value={library}>{children}</Library.Provider>
 }
 
-export function MemoryPanel({ busy, capture, initial, onContinue, pick, children }: {
-  initial?: MemoryDraft,
+export function MemoryPanel({ busy, capture, initial, sourceChat, onContinue, pick, children }: {
+  initial?: MemoryDraft, sourceChat?: string,
   busy: boolean, capture?: string, onContinue?: (entry: Entry | undefined) => void, pick?: (entry: Entry) => ReactNode, children?: ReactNode
 }) {
-  const { entries, loading, error, load } = useContext(Library)!
+  const { project, entries, loading, error, load } = useContext(Library)!
+  const resultId = useId()
+  const [choosing, choose] = useState(false)
+  const [undo, restore] = useState<{ draft: MemoryDraft, next: string }>()
   const [query, search] = useState('')
   const [draft, edit] = useState<(MemoryDraft & { original?: Reference }) | undefined>(initial)
   const [summarizing,hold] = useState(false)
@@ -102,21 +106,31 @@ export function MemoryPanel({ busy, capture, initial, onContinue, pick, children
       <button disabled={locked || !!draft} onClick={() => {
         remove(undefined)
         setUnresolved(false)
+        restore(undefined)
         setNext('')
         edit({ decision: '', source: capture ? tr('Work summary') : '', author: capture ?? '' })
       }}><Plus />{capture ? tr('Save summary') : tr('Add decision')}</button>
     </div>}
-    <small>{capture && draft ? tr('This entry will be available to Web accounts and agents in this project.') :
-      tr('Entries belong to this project only.')}</small>
+    {choosing ? <h2>{tr('Choose a chat or project')}</h2> :
+      <small>{capture && draft ? tr('This entry will be available to Web accounts and agents in this project.') :
+        tr('Entries belong to this project only.')}</small>}
     {error && <p role="alert" className="warning">{error}</p>}
     {unresolved && <small role="alert">{tr('Summary saved. Select the entry manually to continue.')}</small>}
-    {draft && <form className="memory-edit" onSubmit={async e => {
+    {draft && (choosing ? <MemoryFill project={project} sourceChat={sourceChat} disabled={locked}
+      replacing={!!draft.decision.trim() || !!next.trim()} cancel={() => choose(false)}
+      apply={filled => {
+        restore({draft, next})
+        edit(filled.draft)
+        setNext(filled.next)
+        choose(false)
+      }}/> : <form className="memory-edit" onChange={() => restore(undefined)} onSubmit={async e => {
       e.preventDefault()
       if (cannotSave || !draft) return
       const submitter = (e.nativeEvent as SubmitEvent).submitter
       const continueWork = summary && submitter?.getAttribute('value') === 'continue'
       const saved = await load({ type: 'save', ...draft, decision:body })
       if (!saved) return
+      restore(undefined)
       edit(undefined)
       setNext('')
       search('')
@@ -128,9 +142,21 @@ export function MemoryPanel({ busy, capture, initial, onContinue, pick, children
         setUnresolved(matches.length !== 1)
       }
     }}>
-      <label>{summary ? tr('Work summary') : tr('Decision')}<textarea autoFocus required maxLength={summary ? undefined : 8000} value={draft.decision}
-        placeholder={summary ? tr('Paste the result or describe what is done.') : undefined}
-        disabled={locked} onChange={e => edit({ ...draft, decision: e.target.value })} /></label>
+      <div className="memory-result">
+        <div className="local-row">
+          <label htmlFor={resultId}>{summary ? tr('Work summary') : tr('Decision')}</label>
+          {summary && undo && <button type="button" className="plain" disabled={locked} onClick={() => {
+            edit(undo.draft)
+            setNext(undo.next)
+            restore(undefined)
+          }}><Undo2/>{tr('Undo autofill')}</button>}
+          {summary && <button type="button" className="plain" disabled={locked}
+            onClick={() => choose(true)}><ListPlus/>{tr('Fill from…')}</button>}
+        </div>
+        <textarea id={resultId} autoFocus required maxLength={summary ? undefined : 8000} value={draft.decision}
+          placeholder={summary ? tr('Paste the result or describe what is done.') : undefined}
+          disabled={locked} onChange={e => edit({ ...draft, decision: e.target.value })} />
+      </div>
       {summary && !!draft.decision.trim() && <LocalSummary text={draft.decision} disabled={busy || loading}
         hold={hold} apply={decision=>edit({...draft,decision})}/>}
       {summary && <label className="memory-next">{tr('Next step')}<textarea maxLength={8000} value={next}
@@ -148,7 +174,7 @@ export function MemoryPanel({ busy, capture, initial, onContinue, pick, children
         {summary && <small className={body.length>8000?'warning':''}>{body.length} / 8000</small>}
       </div>
       {summary && body.length>8000 && <small className="memory-next warning">{tr('Shorten the summary and next step to 8,000 characters before saving.')}</small>}
-    </form>}
+    </form>)}
     {!!entries.length && !(capture && draft) && <>
       <input type="search" value={query} placeholder={tr('Search decisions, sources and authors')}
         aria-label={tr('Search decisions, sources and authors')} onChange={e => search(e.target.value)} />
