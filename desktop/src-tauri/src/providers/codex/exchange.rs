@@ -523,7 +523,7 @@ async fn quota_and_transport_failures_keep_the_partial_reply_without_raw_errors(
     }
 }
 #[tokio::test]
-async fn orchestrator_uses_the_active_thread_and_cannot_write_originals() {
+async fn orchestrator_preserves_project_tools_and_respects_permissions() {
     let (_dir, db, root, id) = crate::files::tests::fixture();
     let mut files = db.file_area(&id).unwrap().unwrap();
     files.bind("test", "codex", Default::default());
@@ -563,13 +563,13 @@ async fn orchestrator_uses_the_active_thread_and_cannot_write_originals() {
             (
                 30,
                 "project_write",
-                json!({"path":"unsafe.txt","content":"blocked"}),
-                false,
+                json!({"path":"leader.txt","content":"leader edit"}),
+                true,
             ),
             (
                 31,
                 "project_exec",
-                json!({"program":"node","cwd":".","args":["--version"]}),
+                json!({"program":"../invalid","cwd":".","args":["--version"]}),
                 false,
             ),
             (
@@ -600,7 +600,10 @@ async fn orchestrator_uses_the_active_thread_and_cannot_write_originals() {
         server.end().await;
     });
     assert_eq!(result.unwrap(), "reviewed");
-    assert!(!root.join("unsafe.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("leader.txt")).unwrap(),
+        "leader edit"
+    );
 }
 
 #[tokio::test(start_paused = true)]

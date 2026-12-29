@@ -7,7 +7,7 @@ import type { Progress } from './streams'
 export type Consultation = {
   scope: string, operation: string, name: string, profile: string, identity: string,
   model: string, effort: string | null, text: string, answer: string, status: 'running' | 'done' | 'failed',
-  cancelling?: boolean, error?: string, tokens?: number, stage?: string,
+  started?: number, cancelling?: boolean, error?: string, tokens?: number, stage?: string,
 }
 
 export const useConsultations = create<{ jobs: Consultation[] }>(() => ({ jobs:[] }))
@@ -48,6 +48,7 @@ export async function consult(input: Input, refresh: (id:string) => void) {
       update(operation,{status:'failed',error:describe('Запрос остановлен.')})
       return
     }
+    update(operation,{started:Date.now()})
     const stream = new Channel<Progress>()
     stream.onmessage = event => {
       if (event.kind === 'quota') publishQuota(profile, identity, event.value)

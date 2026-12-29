@@ -307,6 +307,11 @@ impl FileArea {
                     )
                 };
                 if let Some(other) = claim()? {
+                    if other == self.grant.operation {
+                        return Err(Failure(
+                            "The leader already owns this path. Return the change to the leader.",
+                        ));
+                    }
                     self.grant
                         .confirm_wait(
                             right,
@@ -347,6 +352,9 @@ impl FileArea {
                     self.verify_root()?;
                     return Ok((text, None));
                 }
+            }
+            if check {
+                crate::providers::checks::check_access(self)?;
             }
             let result = if external {
                 self.run_external(tool, path, args)

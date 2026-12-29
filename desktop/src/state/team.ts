@@ -10,44 +10,53 @@ import { useStreams, type Progress } from './streams'
 import { publish, useWorkspace } from './workspace'
 
 
+export type WorkMode = 'isolated' | 'sources' | 'shared'
 export type TeamInput = {
+  mode?:WorkMode,
   scope: string, chat: string, leader: PoolTarget, members: PoolTarget[],
   generation: {model:string, effort:string|null, serviceTier?:string},
 }
 type Assignment = {slot:number, task:string}
 type Change = {path:string, slot:number, created:boolean, diff:string}
-type Outcome = {tasks:Assignment[], token:string|null, reports:string[], edits:Change[], approved:boolean, report:string, conflicts:string[]}
+type Round = {tasks:Assignment[],reports:string[],tokens:(number|null)[],report:string,conflicts:string[]}
+type Outcome = {previous?:Round[], written?:string[], tasks:Assignment[], token:string|null, reports:string[], edits:Change[], approved:boolean, report:string, conflicts:string[]}
 type Phase = 'planning' | 'running' | 'review' | 'ready' | 'applying' | 'applied' | 'failed'
-type Activity = {stage?:string, detail?:string, done?:boolean, tokens?:number}
+type Activity = {stage?:string, detail?:string, done?:boolean, tokens?:number, durationMs?:number}
 export type Team = {
   input:TeamInput, operation:string, phase:Phase, tasks:Assignment[], result?:Outcome,
-  progress:Record<number,Activity>, permission?:Prompt, error?:string, stopping?:boolean,
+  round?:number, involved?:number[], permissionSlot?:number, progress:Record<number,Activity>, assignedAt?:number, permission?:Prompt, error?:string, stopping?:boolean,
 }
-type Update = {slot:number, event:Progress | {kind:'review'} | {kind:'finished',value:boolean} | {kind:'assignments',value:Assignment[]}}
+type Update = {slot:number, event:Progress | {kind:'review'} | {kind:'finished',value:boolean} | {kind:'dispatchError',value:string} | {kind:'assignments',value:Assignment[],round?:number}}
 type Refresh = (id:string)=>void
 
 // The pool belongs to this project, chat and signed-in leader. Never replace
 // unavailable accounts with another login, even if its display name matches.
 export function useOrchestrator(scope:string) {
   const key = 'pult.orchestrator:' + scope
-  const [change,setChange] = useState<{key:string, members:PoolTarget[]}>()
-  const members = useMemo<PoolTarget[]>(()=>{
-    if (change?.key===key) return change.members
+  type Selection = {members:PoolTarget[], mode:WorkMode}
+  const [change,setChange] = useState<Selection & {key:string}>()
+  const {members,mode} = useMemo<Selection>(()=>{
+    if (change?.key===key) return change
     try {
-      const parsed = JSON.parse(localStorage.getItem(key) ?? '[]')
-      if (Array.isArray(parsed) && parsed.length<=3 && parsed.every(m=>
-        typeof m?.profile==='string' && typeof m.identity==='string' && typeof m.version==='string')) return parsed
+      const parsed = JSON.parse(localStorage.getItem(key) ?? 'null')
+      // Older versions saved a bare array. Do not silently expand file access.
+      const members = Array.isArray(parsed) ? parsed : parsed?.members
+      if (Array.isArray(members) && members.length<=3 && members.every(m=>
+        typeof m?.profile==='string' && typeof m.identity==='string' && typeof m.version==='string')) {
+        const mode = parsed.mode==='sources' || parsed.mode==='shared' ? parsed.mode : 'isolated'
+        return {members,mode}
+      }
     } catch { /* Invalid storage cannot grant access. */ }
-    return []
+    return {members:[], mode:'sources'}
   },[key,change])
-  function save(members:PoolTarget[]) {
-    setChange({key,members})
+  function save(members:PoolTarget[],mode:WorkMode) {
+    setChange({key,members,mode:members.length ? mode : 'sources'})
     try {
-      if (members.length) localStorage.setItem(key,JSON.stringify(members))
+      if (members.length) localStorage.setItem(key,JSON.stringify({members,mode}))
       else localStorage.removeItem(key)
     } catch { /* Use the selection for the current view. */ }
   }
-  return {members,save,enabled:members.length>0}
+  return {members,mode,save,enabled:members.length>0}
 }
 
 export function sameWorker(a:PoolTarget,b:PoolTarget) {
@@ -74,14 +83,22 @@ function streamFor(job:Team) {
     if (!account) return
     const item={...active.progress[slot]}
     if (event.kind==='quota') return publishQuota(account.profile,account.identity,event.value)
-    if (event.kind==='permission') return update(chat,operation,{permission:event.value ?? undefined})
-    if (event.kind==='assignments') return update(chat,operation,{phase:'running',tasks:event.value})
+    if (event.kind==='permission') return update(chat,operation,{permission:event.value ?? undefined,permissionSlot:event.value ? slot : undefined})
+    if (event.kind==='dispatchError') return update(chat,operation,{error:describe(event.value)})
+    if (event.kind==='assignments') return update(chat,operation,{
+      phase:'running',tasks:event.value,round:event.round ?? (active.round ?? 0)+1,
+      involved:[...new Set([...(active.involved ?? []),...event.value.map(t=>t.slot)])],
+      progress:{},assignedAt:Date.now(),error:undefined,
+    })
     if (event.kind==='review') return update(chat,operation,{phase:'review'})
     if (event.kind==='accepted') item.stage=undefined
-    else if (event.kind==='stage') item.stage=event.value
+    else if (event.kind==='stage') { item.stage=event.value; item.detail=undefined }
     else if (event.kind==='action') item.detail=event.value.detail
     else if (event.kind==='tokens') item.tokens=event.value
-    else if (event.kind==='finished') item.done=event.value
+    else if (event.kind==='finished') {
+      item.done=event.value
+      if (active.assignedAt!=null) item.durationMs=Math.max(0,Date.now()-active.assignedAt)
+    }
     else return
     update(chat,operation,{progress:{...active.progress,[slot]:item}})
   }
@@ -99,8 +116,12 @@ export function orchestratedSend(input:TeamInput,refresh:Refresh) {
     const job:Team={input,operation,phase:'planning',tasks:[],progress:{}}
     useTeams.setState(({jobs})=>({jobs:{...jobs,[chat]:job}}))
     try {
-      const result=await invoke<Outcome|null>('orchestrate',{...args,members,updates:streamFor(job)})
-      if (result) update(chat,operation,{phase:'ready',result,tasks:result.tasks,permission:undefined})
+      const result=await invoke<Outcome|null>('orchestrate',{...args,members,mode:input.mode ?? 'isolated',updates:streamFor(job)})
+      if (result) {
+        const tasks=[...(result.previous ?? []).flatMap(r=>r.tasks),...result.tasks]
+        update(chat,operation,{phase:'ready',result,tasks:result.tasks,permission:undefined,
+          involved:[...new Set(tasks.map(t=>t.slot))],round:(result.previous?.length ?? 0)+1})
+      }
       else useTeams.setState(({jobs})=>jobs[chat]?.operation===operation ? {jobs:{...jobs,[chat]:undefined}} : {})
     } catch(e) {
       update(chat,operation,{phase:'failed',error:describe(e),permission:undefined})
@@ -111,7 +132,7 @@ export function orchestratedSend(input:TeamInput,refresh:Refresh) {
         // A preflight check may invalidate a worker before assignments arrive.
         for (const member of members) refresh(member.profile)
       }
-      for (const {slot} of finished?.operation === operation ? finished.tasks : []) {
+      for (const slot of finished?.operation === operation ? finished.involved ?? [] : []) {
         const account=members[slot-1]
         if (account) refresh(account.profile)
       }

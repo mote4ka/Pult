@@ -6,6 +6,8 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.33.3', "Delegate follow-up work, include untracked sources or choose a shared folder. The leader can edit and test under project permissions."],
+  ['0.33.2', "Track other accounts on the right of the chat. Open a circle to see the assignment, current activity and token usage."],
   ['0.33.1', "Fixed an Orchestrator crash on send. The leader now sees each quota window and reset time. Earlier transfers keep their labels after interruptions."],
   ['0.33.0', "Enable Orchestrator in chat. Your active account decides what to delegate, assigns work in parallel and reviews the changes before you apply them."],
   ['0.32.16', "Right-click the subagents button to set the limit. Context review now selects the latest interruption and saved steps."],

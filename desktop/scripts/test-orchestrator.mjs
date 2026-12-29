@@ -19,6 +19,7 @@ const work = join(data, 'chat-workdir')
 const folder = join(home, 'project')
 mkdirSync(work, {recursive:true})
 mkdirSync(folder)
+writeFileSync(join(folder,'new.py'),'seed')
 for (const name of ['finish','night-test','orchestrator-test']) writeFileSync(join(work, name), '')
 copyFileSync(join(rust,'target/debug/examples/agent_fixture.exe'), join(home,'codex.exe'))
 writeFileSync(join(data, 'desktop.sound'), '"off"')
@@ -64,12 +65,22 @@ async function send(ids) {
     roster.push({profile,version:status.version,identity:status.identity})
   }
   const results = []
-  for (const text of ['hello','orchestrator-fixture']) {
+  for (const text of ['hello','orchestrator-fixture','solo-fixture','shared-fixture']) {
     const {revision} = await invoke('workspace')
     const request = {chat:'first',project:'first',text,generation:{model:'test',effort:null},
       fresh:false,context:'',revision,operation:crypto.randomUUID(),...roster[0]}
     const channel = ()=>'__CHANNEL__:'+transformCallback(()=>{})
-    results.push(await invoke('orchestrate',{request,members:roster.slice(1),stream:channel(),updates:channel()}))
+    if (text==='solo-fixture') {
+      await invoke('send_message',{request,stream:channel()})
+      continue
+    }
+    const mode = text==='shared-fixture' ? 'shared' : 'sources'
+    const result = await invoke('orchestrate',{request,members:roster.slice(1),mode,stream:channel(),updates:channel()})
+    results.push(result)
+    if (result?.token) {
+      // Only this disposable project is used to verify manual application.
+      if (!await invoke('apply_team',{token:result.token,operation:crypto.randomUUID(),stream:channel()})) throw Error('Apply failed')
+    }
   }
   return results
 }
@@ -99,26 +110,35 @@ try {
     return reply.result.result.value
   }
   await waitFor(()=>evaluate('!!window.__TAURI_INTERNALS__?.invoke'))
-  const [direct, team] = await evaluate('('+send.toString()+')('+JSON.stringify(ids)+')')
+  const [direct, team, shared] = await evaluate('('+send.toString()+')('+JSON.stringify(ids)+')')
   assert.equal(direct,null)
-  assert.deepEqual(team.tasks.map(t=>t.slot), [3,1,2])
+  assert.deepEqual(team.previous[0].tasks.map(t=>t.slot), [3,1,2])
+  assert.deepEqual(team.tasks.map(t=>t.slot), [1])
+  assert.equal(team.edits.length,1)
+  assert.match(team.edits[0].diff,/\+revised/)
+  assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'revised')
+  assert.equal(readFileSync(join(folder,'leader.txt'),'utf8'),'leader')
+  assert.equal(readFileSync(join(folder,'worker.txt'),'utf8'),'shared')
+  assert.deepEqual(shared.written,['worker.txt'])
+  assert.equal(shared.token,null)
+  assert.equal(readFileSync(join(folder,'solo.txt'),'utf8'),'ordinary turn')
   assert.equal(team.approved, true)
-  assert.equal(team.reports.length, 3)
-  assert.equal(db.prepare("SELECT count(*) AS n FROM turns WHERE state='done'").get().n, 2)
+  assert.equal(team.previous[0].reports.length, 3)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM turns WHERE state='done'").get().n, 4)
   const starts = readFileSync(join(work,'starts.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
-  assert.equal(starts.length,2)
-  assert.equal(starts[0][0],starts[1][0])
+  assert.equal(starts.length,4)
+  assert.equal(new Set(starts.map(([id])=>id)).size,1)
   for (const [,text] of starts.slice(0,2)) {
     assert.match(text,/Leader: 5h 92%/)
     assert.match(text,/7d 45%/)
     for (const slot of [1,2,3]) assert.ok(text.includes('Worker '+slot+': 5h '+(100-slot)+'%'))
   }
   for (const [index,id] of ids.entries()) {
-    const [,text] = JSON.parse(readFileSync(join(work,'worker-'+id+'.jsonl'),'utf8'))
+    const [,text] = JSON.parse(readFileSync(join(work,'worker-'+id+'.jsonl'),'utf8').split('\n')[0])
     assert.ok(text.includes(JSON.stringify(['ui','api','docs'][index])))
     assert.ok(!text.includes('Leader: 5h'))
   }
-  console.log('Verified a direct reply, three parallel assignments, quota details and leader thread reuse')
+  console.log('Verified three parallel workers, revision of untracked code, single patch application, shared writes and a normal writable turn on the same thread')
 } finally {
   socket?.close()
   if (app.exitCode===null) app.kill()

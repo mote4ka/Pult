@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { locale, stepText, tr } from '../i18n'
+import { locale, stepText, statusText, tr } from '../i18n'
 import { thinkingMessages } from '../messages'
 import { useEffect, useMemo, useState } from 'react'
 import { Network, Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
@@ -33,18 +33,19 @@ function ToolRow({ item, live }: { item: ToolAction, live: boolean }) {
   } as const
   const [Icon, title] = Object.hasOwn(labels, item.kind) ? labels[item.kind] : labels.tool
   const running = item.status === 'running' && live
+  const detail = item.detail.startsWith('pult-team\n') ? 'pult-team · '+statusText(item.detail.slice(10)) : item.detail
   const failed = item.status === 'failed'
   const state = running ? tr('In progress') : failed ? tr('Failed') : item.status === 'running' ? tr('Interrupted') : tr('Completed')
   return <details className={'tool-row' + (failed ? ' tool-failed' : '')}>
     <summary>
       {running ? <LoaderCircle className="tool-spin" /> : failed ? <XCircle /> : <Icon />}
       <span>{item.id.startsWith('verifier:') ? tr('Assistant') : title}</span>
-      {item.detail && item.kind !== 'plan' && <span className="tool-path truncate" title={item.detail}>{item.detail.split('\n')[0]}</span>}
+      {item.detail && item.kind !== 'plan' && <span className="tool-path truncate" title={detail}>{detail.split('\n')[0]}</span>}
       {item.kind === 'subagent' && item.durationMs != null && !running && <small className="agent-elapsed">{agentDuration(item.durationMs)}</small>}
       <ChevronRight className="tool-caret" />
     </summary>
     <div className="tool-details">
-      {item.detail && (item.kind === 'plan' || item.detail.includes('\n') || item.detail.length > 32) && <div>{item.detail}</div>}
+      {item.detail && (item.kind === 'plan' || item.detail.includes('\n') || item.detail.length > 32) && <div>{detail}</div>}
       <small>{[state, item.durationMs != null && (item.kind === 'subagent' ? agentDuration(item.durationMs) : item.durationMs + ' ' + tr('ms')),
         item.exitCode != null && tr('Exit code {0}', item.exitCode)].filter(Boolean).join(' · ')}</small>
     </div>

@@ -6,7 +6,7 @@ import { provisionalReset } from './quota'
 import { stageLabel } from './Activity'
 import { PermissionCard } from './AgentPermissions'
 import type { PoolTarget, usePool } from './AccountPool'
-import { applyTeam, resetTeam, sameWorker, stopTeam, teamBusy, teamPending, type Team, type TeamInput, type useOrchestrator } from '../state/team'
+import { applyTeam, resetTeam, sameWorker, stopTeam, teamBusy, teamPending, type Team, type TeamInput, type WorkMode, type useOrchestrator } from '../state/team'
 import './team.css'
 
 type Props = {
@@ -23,7 +23,8 @@ export function teamLabel(team:Team){
     case 'applying': return tr('Applying changes…')
     case 'applied': return tr('Changes applied')
     case 'failed': return tr('Team stopped')
-    default: return team.result?.approved ? tr('Leader approved') : tr('Changes withheld')
+    default: if (team.input.mode==='shared') return team.result?.report ? tr('Check the working folder') : tr('Team finished')
+      return team.result?.approved ? tr('Leader approved') : tr('Changes withheld')
   }
 }
 
@@ -50,19 +51,23 @@ export function TeamPanel({accounts,input,team,permission,options,settings,linke
   const content=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     if (content.current) content.current.scrollTop=0
-  },[team?.phase,permission?.id])
+  },[team?.phase,team?.round,permission?.id])
   const [chosen,select]=useState(settings.members)
+  const [mode,setMode]=useState<WorkMode>(settings.mode)
+  const [confirmed,confirmShared]=useState(settings.enabled && settings.mode==='shared')
   const lost=chosen.some(m=>!options.some(o=>sameWorker(m,o)))
   const pending=teamPending(team)
   const working=teamBusy(team)
   const result=team?.result
   const generation=(pending && team ? team.input : input).generation
   function toggle({profile,version,identity}:PoolTarget){
+    confirmShared(false)
     select(selected=>selected.some(m=>m.profile===profile) ? selected.filter(m=>m.profile!==profile)
       : [...selected,{profile,version,identity}])
   }
   function save(members:PoolTarget[]){
-    settings.save(members)
+    if (members.length && mode==='shared' && !confirmed) return
+    settings.save(members,mode)
     if (team && !pending) resetTeam(team)
     close()
   }
@@ -89,23 +94,54 @@ export function TeamPanel({accounts,input,team,permission,options,settings,linke
             </button>
           })}
         </div>
-        {!linked ? <small className="warning">{tr('Link a Git working folder or an empty folder for Team.')}</small>
+        {!linked ? <small className="warning">{tr('Link a working folder before using the orchestrator.')}</small>
           : !options.length ? <small>{tr('No other account has access, available quota and the same model settings.')}</small>
           : !ready && <small className="warning">{tr('Finish the current task, queue or night mode before enabling the orchestrator.')}</small>}
         {lost && <div role="alert" className="warning">{tr('The pool changed. Review the accounts before sending.')}
           <button type="button" className="plain" onClick={()=>select([])}>{tr('Choose again')}</button></div>}
-        <small>{tr('Workers receive their assignment and a private copy of tracked text files in the first folder. Each uses its own quota. Only you can apply changes.')}</small>
-        <small>{tr('Keep Pult open. Background mode, the assistant, built-in subagents and terminal commands are paused for these requests.')}</small>
+        <div className="team-mode">
+          <label>{tr('Worker files')}
+            <select value={mode} onChange={e=>{setMode(e.target.value as WorkMode);confirmShared(false)}}>
+              <option value="isolated">{tr('Private copies · Git only')}</option>
+              <option value="sources">{tr('Private copies · include untracked sources')}</option>
+              <option value="shared">{tr('Shared folder')}</option>
+            </select>
+          </label>
+          {mode==='shared' ? <>
+            <p className="warning">{tr('Workers edit the first folder directly. Writes remain on disk even if the task stops. A second worker cannot overwrite the same file in one round.')}</p>
+            <label className="team-confirm"><input type="checkbox" checked={confirmed} onChange={e=>confirmShared(e.target.checked)}/>
+              {tr('Allow direct changes by the selected workers')}</label>
+          </> : <>
+            <small>{tr('Each worker gets a private copy of tracked text in the first folder. Review and apply the combined patch yourself.')}</small>
+            {mode==='sources' && <small>{tr('Also include common source files outside the Git index. Hidden, ignored and generated files are skipped.')}</small>}
+          </>}
+        </div>
+        <small>{tr('The leader can edit the project directly and run tests under your permissions. Workers use their own quotas. Keep Pult open.')}</small>
         <button type="button" className="plain team-consult" onClick={consult}>
           <UsersRound/>{tr('Ask another account separately')}{consultations>0 && ' · '+consultations}
         </button>
       </>}
       {team && <>
-        <strong role="status">{working && <LoaderCircle className="spin"/>}{teamLabel(team)}</strong>
+        <strong role="status">{working && <LoaderCircle className="spin"/>}{teamLabel(team)}{!!team.round && team.round>1 && <small>{tr('Round {0}',team.round)}</small>}</strong>
+        {team.input.mode==='shared' && <small className="warning">{tr('Shared folder · worker changes are saved immediately.')}</small>}
         {team.error && <p className="warning" role="alert">{team.error}</p>}
         {permission && <PermissionCard prompt={permission} operation={team.operation}
-          key={permission.id} profile={name(input.leader.profile)} project={project}/>}
+          key={permission.id} profile={name(team.input.members[(team.permissionSlot ?? 0)-1]?.profile ?? input.leader.profile)} project={project}/>}
         {result && <>
+          {result.previous?.map((round,index)=><details key={index} className="team-round">
+            <summary>{tr('Round {0}',index+1)} · {round.tasks.map(t=>name(team.input.members[t.slot-1]!.profile)).join(', ')}</summary>
+            {round.report && <p className="warning">{statusText(round.report)}</p>}
+            {round.conflicts.length>0 && <p>{tr('Conflicting paths')} · {round.conflicts.join(', ')}</p>}
+            {round.tasks.map(({slot,task},i)=><section className="team-worker" key={slot}>
+              <strong>{name(team.input.members[slot-1]!.profile)}</strong>
+              {round.tokens[i]!=null && <small>{tr('Tokens')} · {round.tokens[i].toLocaleString(locale)}</small>}
+              <p dir="auto">{task}</p><p dir="auto">{statusText(round.reports[i] ?? '')}</p>
+            </section>)}
+          </details>)}
+          {!!result.written?.length && <details>
+            <summary>{tr('Saved directly · {0}',result.written.length)}</summary>
+            <pre dir="ltr">{result.written.join('\n')}</pre>
+          </details>}
           {result.report && <p className="team-report" dir="auto">{statusText(result.report)}</p>}
           {!!result.conflicts.length && <p className="warning">{tr('Conflicting paths')} · {result.conflicts.join(', ')}</p>}
           {result.edits.map(edit=><details key={edit.slot+':'+edit.path}>
@@ -135,7 +171,7 @@ export function TeamPanel({accounts,input,team,permission,options,settings,linke
     <footer>
       {!pending && <>
         {settings.enabled && <button className="plain" type="button" onClick={()=>save([])}>{tr('Disable orchestrator')}</button>}
-        <button className="primary" disabled={!ready || lost || !chosen.length} type="button" onClick={()=>save(chosen)}>
+        <button className="primary" disabled={!ready || lost || !chosen.length || mode==='shared' && !confirmed} type="button" onClick={()=>save(chosen)}>
           {settings.enabled ? tr('Save') : tr('Enable orchestrator')}
         </button>
       </>}

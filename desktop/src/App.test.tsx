@@ -1,4 +1,5 @@
-import { teamPending, useTeams } from './state/team'
+import { accountIndicators } from './features/Subagents'
+import { orchestratedSend, teamPending, type Team, useTeams } from './state/team'
 import { refreshPacks } from './features/SkillLibrary'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -15,7 +16,7 @@ import { PermissionCard } from './features/AgentPermissions'
 import { rights, type Rules } from './state/agentPermissions'
 import { FileChanges, Steps } from './features/Activity'
 import { Usage, type Status } from './features/Usage'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { Snapshot } from './ipc/workspace'
 import { publish, until, useWorkspace } from './state/workspace'
 
@@ -58,12 +59,67 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Workspace', () => {
+  it('tracks assigned slots across review, cancellation and access changes without showing idle accounts', () => {
+    const member=(profile:string)=>({profile,identity:'login-'+profile,version:'1'})
+    const job:Team={
+      operation:'work',phase:'running',progress:{1:{done:false},3:{tokens:18}},
+      input:{chat:'atlas',scope:'here',members:['b','c','d'].map(member),leader:member('a'),generation:{model:'astra',effort:null}},
+      tasks:[{slot:3,task:'Docs · API'},{slot:1,task:'Design'}],
+    }
+    const items=()=>accountIndicators(job,[],id=>id)
+    expect(items().map(a=>[a.slot,a.name,a.task,a.status,a.tokens])).toEqual([
+      [3,'d','Docs · API','running',18],[1,'b','Design','failed',undefined],
+    ])
+    expect(accountIndicators(job,[],(id,identity)=>identity==='login-b' ? id : undefined).map(a=>a.slot)).toEqual([1])
+    job.stopping=true
+    expect(items().map(a=>a.status)).toEqual(['stopping','failed'])
+    job.phase='failed'
+    expect(items().map(a=>a.status)).toEqual(['failed'])
+    job.phase='review'
+    job.progress[3]!.done=true
+    expect(items().map(a=>a.status)).toEqual(['done','failed'])
+  })
+
+  it('clears stale progress on redispatch and refreshes accounts from earlier rounds', async () => {
+    const member=(profile:string)=>({profile,identity:profile,version:'1'})
+    const refresh=vi.fn()
+    const input={scope:'here',chat:'atlas',members:[member('b'),member('c')],leader:member('a'),generation:{model:'astra',effort:null}}
+    const first=[{slot:2,task:'Tests'},{slot:1,task:'Page'}]
+    const second=[{slot:1,task:'Revise the page'}]
+    const job=()=>useTeams.getState().jobs.atlas!
+    vi.mocked(invoke).mockReset().mockImplementation((async(cmd:string,args:any)=>{
+      expect(cmd).toBe('orchestrate')
+      const emit=(slot:number,kind:string,value?:unknown)=>args.updates.onmessage({slot,event:{kind,value}})
+      emit(0,'assignments',first)
+      emit(1,'tokens',110)
+      emit(1,'finished',false)
+      emit(2,'finished',true)
+      emit(0,'review')
+      expect(job().progress[1]?.done).toBe(false)
+      emit(0,'dispatchError','There are no proposed files to approve.')
+      expect(job().error).toBe('Нет изменений для одобрения.')
+      emit(0,'assignments',second)
+      expect(job().round).toBe(2)
+      expect(job().error).toBeUndefined()
+      expect(job().progress).toEqual({})
+      expect(accountIndicators(job(),[],id=>id).map(a=>[a.slot,a.status,a.task])).toEqual([[1,'running','Revise the page']])
+      emit(1,'finished',true)
+      emit(0,'review')
+      return {tasks:second,previous:[{tasks:first}],reports:['OK'],edits:[],conflicts:[],approved:true,token:null,report:''}
+    }) as typeof invoke)
+    await orchestratedSend(input,refresh)({request:{operation:'leader'},stream:new Channel()})
+    expect(job().involved).toEqual([2,1])
+    expect(refresh.mock.calls).toEqual([['c'],['b']])
+  })
+
   it('delegates the normal message automatically and applies reviewed patches only on click even after quota runs out', async () => {
     const data = seed()
     data.projects[0]!.files = '/work/atlas'
     let depleted = false
     let allow!:()=>void
     const permission = new Promise<void>(resolve=>{allow=resolve})
+    let finish!:()=>void
+    const worker = new Promise<void>(resolve=>{finish=resolve})
     vi.mocked(isTauri).mockReturnValue(true)
     vi.mocked(invoke).mockReset().mockImplementation((async (cmd:string, args:any) => {
       if (cmd === 'workspace') return data
@@ -78,6 +134,8 @@ describe('Workspace', () => {
         args.stream.onmessage({kind:'permission',value:null})
         args.updates.onmessage({slot:0,event:{kind:'assignments',value:[{slot:1,task:'Create page'}]}})
         args.updates.onmessage({slot:1,event:{kind:'tokens',value:22}})
+        args.updates.onmessage({slot:1,event:{kind:'action',value:{kind:'write',status:'running',id:'w',detail:'index.html'}}})
+        await worker
         args.updates.onmessage({slot:1,event:{kind:'finished',value:true}})
         args.updates.onmessage({slot:0,event:{kind:'review'}})
         depleted = true
@@ -92,6 +150,7 @@ describe('Workspace', () => {
     fireEvent.click(await screen.findByLabelText('Оркестратор'))
     const setup = within(await screen.findByRole('dialog',{name:'Оркестратор'}))
     expect(setup.queryByRole('textbox')).toBeNull()
+    expect((setup.getByLabelText('Файлы исполнителей') as HTMLSelectElement).value).toBe('sources')
     expect(setup.getByText('5 ч 45%')).toBeTruthy()
     expect(setup.getByText('Неделя 67%')).toBeTruthy()
     expect(setup.getByText('5 ч 80%')).toBeTruthy()
@@ -108,17 +167,30 @@ describe('Workspace', () => {
     expect(planning.getByText('Read page')).toBeTruthy()
     expect(screen.getAllByText('Read page')).toHaveLength(1)
     fireEvent.click(planning.getByLabelText('Закрыть'))
+    expect(screen.queryByRole('group',{name:'Активность агентов'})).toBeNull()
     await act(async()=>allow())
+    const orbit=within(await screen.findByRole('group',{name:'Активность агентов'}))
+    const circle=orbit.getByRole('button',{name:'Оркестратор · Личный · Выполняется'})
+    expect(circle.querySelectorAll('.agent-wave i')).toHaveLength(5)
+    fireEvent.click(circle)
+    expect(orbit.getByText('Create page')).toBeTruthy()
+    expect(orbit.getByText('index.html')).toBeTruthy()
+    expect(orbit.getByText('22 ток.')).toBeTruthy()
+    expect(orbit.getByText('astra')).toBeTruthy()
+    await act(async()=>finish())
     await screen.findByText(/Проверить правки/)
+    expect(circle.getAttribute('data-state')).toBe('done')
+    expect(circle.querySelector('.agent-wave')).toBeNull()
+    expect(orbit.getByText(/Активное время/)).toBeTruthy()
     expect(invoke).toHaveBeenCalledWith('orchestrate',expect.objectContaining({
       request:expect.objectContaining({text:'Build a site',profile:'a',fresh:false,context:'',approval:null}),
-      members:[{profile:'b',identity:'b',version:'1'}],
+      mode:'sources',members:[{profile:'b',identity:'b',version:'1'}],
     }))
     expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
     expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('')
     fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Next task'}})
     expect((screen.getByLabelText('Отправить') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText('Оркестратор'))
+    fireEvent.click(orbit.getByText('Подробнее'))
     const dialog = within(screen.getByRole('dialog',{name:'Оркестратор'}))
     expect(dialog.getByText('Create page')).toBeTruthy()
     expect(invoke).not.toHaveBeenCalledWith('apply_team',expect.anything())
@@ -127,6 +199,7 @@ describe('Workspace', () => {
     await waitFor(()=>expect((screen.getByLabelText('Получатель') as HTMLSelectElement).options[0]?.disabled).toBe(true))
     fireEvent.click(dialog.getByText('Применить правки (1)'))
     await dialog.findByText('Правки применены')
+    expect(screen.queryByRole('group',{name:'Активность агентов'})).toBeNull()
     expect(invoke).toHaveBeenCalledWith('apply_team',expect.objectContaining({token:'apply'}))
     expect(teamPending(useTeams.getState().jobs.atlas)).toBe(false)
   })
@@ -152,6 +225,9 @@ describe('Workspace', () => {
     const open=()=>fireEvent.click(screen.getByLabelText('Оркестратор'))
     open()
     fireEvent.click(await within(screen.getByRole('dialog')).findByText('Личный'))
+    fireEvent.change(screen.getByLabelText('Файлы исполнителей'),{target:{value:'shared'}})
+    expect((screen.getByText('Включить оркестратор') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('Разрешить выбранным исполнителям менять проект напрямую'))
     fireEvent.click(screen.getByText('Включить оркестратор'))
     const field=screen.getByLabelText('Сообщение') as HTMLTextAreaElement
     const send=()=>fireEvent.click(screen.getByLabelText('Отправить'))
@@ -159,6 +235,7 @@ describe('Workspace', () => {
     send()
     await waitFor(()=>expect(useStreams.getState().jobs.atlas).toBeUndefined())
     expect(field.value).toBe('Question')
+    expect(invoke).toHaveBeenCalledWith('orchestrate',expect.objectContaining({mode:'shared'}))
     fail=false
     send()
     await waitFor(()=>expect(useStreams.getState().jobs.atlas).toBeUndefined())
@@ -1510,6 +1587,8 @@ it('sends an in-flight follow-up once, waits for confirmation and retains a reje
 
 it('reviews the exact text for an independent profile and never injects the result automatically', async () => {
   const state = seed()
+  let finish!:(value:string)=>void
+  const result = new Promise<string>(resolve=>{finish=resolve})
   vi.mocked(isTauri).mockReturnValue(true)
   vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
     if (cmd === 'workspace') return state
@@ -1518,7 +1597,7 @@ it('reviews the exact text for an independent profile and never injects the resu
       ready:true,identity:'login-' + args.profile,version:'1',user:'test',plan:'Pro',windows:[],
     }
     if (cmd === 'approve_consultation') return 'separate-grant'
-    if (cmd === 'consult') return 'Independent finding'
+    if (cmd === 'consult') return result
   }) as typeof invoke)
   render(<App />)
   await screen.findByText('Model a')
@@ -1533,12 +1612,23 @@ it('reviews the exact text for an independent profile and never injects the resu
   fireEvent.click(panel.getByText('Проверить задачу'))
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'consult')).toBe(false)
   fireEvent.click(panel.getByText('Отправить в «Личный»'))
-  await panel.findByText('Independent finding')
+  fireEvent.click(panel.getByLabelText('Закрыть'))
+  const orbit=within(await screen.findByRole('group',{name:'Активность агентов'}))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByLabelText('История чата')).toBeNull()
+  fireEvent.click(orbit.getByRole('button',{name:'Независимые субагенты · Личный · Выполняется'}))
+  expect(orbit.getByText('Review')).toBeTruthy()
+  expect(orbit.queryByText('Only this')).toBeNull()
+  fireEvent.click(orbit.getByText('Подробнее'))
+  const reopened=within(screen.getByRole('dialog',{name:'Независимые субагенты'}))
+  await act(async()=>finish('Independent finding'))
+  await reopened.findByText('Independent finding')
+  expect(screen.queryByRole('group',{name:'Активность агентов'})).toBeNull()
   expect(invoke).toHaveBeenCalledWith('consult', expect.objectContaining({request:expect.objectContaining({
     text:'Review',context:'Only this',profile:'b',identity:'login-b',approval:'separate-grant',
     generation:{model:'b',effort:'high'},fresh:true,
   })}))
-  fireEvent.click(panel.getByText('Проверить для «Студия»'))
+  fireEvent.click(reopened.getByText('Проверить для «Студия»'))
   expect((screen.getByLabelText('Предпросмотр контекста') as HTMLTextAreaElement).value).toContain('Independent finding')
   expect(screen.getByDisplayValue('private draft')).toBeDefined()
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message','approve_context','choose_profile'].includes(cmd))).toBe(false)
@@ -3356,7 +3446,8 @@ describe('Project message queue', () => {
         if (rejectNext) { rejectNext = false; throw 'Rejected before startup' }
         report = (id, status) => args.stream.onmessage({ kind: 'action', value: {
           id: 'subagent:' + id, kind: 'subagent', status, detail: 'Agent ' + id + ' · m',
-          durationMs: status === 'running' ? null : 65000,
+          // A resumed Codex child can still carry its previous duration.
+          durationMs: 65000,
         } })
         args.stream.onmessage({kind:'accepted'})
         return new Promise<void>((resolve, reject) => {
@@ -3487,6 +3578,9 @@ describe('Project message queue', () => {
     run.report('3','running')
     expect(first.getAttribute('data-state')).toBe('running')
     expect(first.querySelector('.agent-wave')).not.toBeNull()
+    fireEvent.click(first)
+    expect(orbit.getByRole('status').textContent).not.toContain('Активное время')
+    fireEvent.keyDown(document,{key:'Escape'})
     expect(orbit.getAllByRole('button')).toHaveLength(3)
     const toggle = screen.getByRole('button', group)
     fireEvent.contextMenu(toggle)

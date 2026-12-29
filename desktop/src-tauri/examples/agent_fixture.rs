@@ -7,6 +7,20 @@ fn emit(message: Value) {
     io::stdout().flush().unwrap();
 }
 
+fn tool(thread: &str, id: i32, name: &str, args: Value) {
+    emit(json!({"method":"item/tool/call","id":id,"params":{
+        "threadId":thread,"turnId":"fixture-turn","tool":name,"arguments":args
+    }}));
+}
+fn assign(thread: &str, id: i32, args: Value) {
+    tool(
+        thread,
+        id,
+        "project_exec",
+        json!({"program":"pult-team","cwd":".","args":args}),
+    );
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("codex 0.1.0");
@@ -21,12 +35,56 @@ fn main() {
         std::path::Path::new("night-test").is_file() && uuid::Uuid::parse_str(profile).is_ok();
     let user = if pool { profile } else { "fixture" };
     let team = std::path::Path::new("orchestrator-test").is_file();
+    let mut instructions = String::new();
     let mut thread = uuid::Uuid::new_v4().to_string();
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let data: Value = serde_json::from_str(&line).unwrap();
         let method = data["method"].as_str().unwrap_or("");
-        if team && data["id"] == 201 && method.is_empty() {
-            assert_eq!(data["result"]["success"], true);
+        if team && method.is_empty() {
+            let id = data["id"].as_i64().unwrap();
+            let reply = &data["result"];
+            assert_eq!(reply["success"], id != 206, "{reply}");
+            match id {
+                201 => {
+                    assign(&thread, 202, json!(["1", "revise"]));
+                    continue;
+                }
+                202 => {
+                    assign(&thread, 203, json!(["approve"]));
+                    continue;
+                }
+                204 => {
+                    assign(&thread, 205, json!(["2", "shared write"]));
+                    continue;
+                }
+                206 => {
+                    assert!(reply["contentItems"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Orchestrator is off"));
+                    tool(
+                        &thread,
+                        207,
+                        "project_write",
+                        json!({"path":"solo.txt","content":"ordinary turn"}),
+                    );
+                    continue;
+                }
+                210 | 212 => {
+                    let before = if id == 210 { "seed" } else { "draft" };
+                    let after = if id == 210 { "draft" } else { "revised" };
+                    assert_eq!(reply["contentItems"][0]["text"], before);
+                    tool(
+                        &thread,
+                        id as i32 + 1,
+                        "project_write",
+                        json!({"path":"new.py","content":after}),
+                    );
+                    continue;
+                }
+                203 | 205 | 207 | 211 | 213 | 214 => (),
+                _ => panic!("unexpected tool id {id}"),
+            }
             emit(
                 json!({"method":"turn/completed","params":{"threadId":thread,
                 "turn":{"id":"fixture-turn","status":"completed"}}}),
@@ -67,6 +125,12 @@ fn main() {
             "model/list" => json!({"data":[{"model":"test","isDefault":true}]}),
             "thread/turns/list" => json!({"data":[{"id":"fixture-turn","status":"failed"}]}),
             "thread/start" | "thread/resume" => {
+                if team {
+                    instructions = data["params"]["developerInstructions"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                }
                 if method == "thread/resume" {
                     thread = data["params"]["threadId"].as_str().unwrap().to_string();
                 }
@@ -102,17 +166,50 @@ fn main() {
                     .unwrap();
                 let text = &data["params"]["input"][0]["text"];
                 writeln!(log, "{}", json!([thread, text])).unwrap();
-                if team
-                    && !pool
-                    && text
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("orchestrator-fixture"))
-                {
-                    emit(json!({"method":"item/tool/call","id":201,"params":{
-                        "threadId":thread,"turnId":"fixture-turn","tool":"project_exec",
-                        "arguments":{"program":"pult-team","cwd":".","args":["3","docs","1","ui","2","api"]}
-                    }}));
-                    continue;
+                if team {
+                    let prompt = text.as_str().unwrap();
+                    if !pool {
+                        if prompt.starts_with("solo-fixture") {
+                            assert!(instructions.contains("Normal project turn"));
+                        } else {
+                            assert!(instructions
+                                .contains("this turn only you lead the Pult orchestrator"));
+                        }
+                    }
+                    if !pool && prompt.starts_with("orchestrator-fixture") {
+                        assign(&thread, 201, json!(["3", "docs", "1", "ui", "2", "api"]));
+                        continue;
+                    }
+                    if !pool && prompt.starts_with("shared-fixture") {
+                        tool(
+                            &thread,
+                            204,
+                            "project_write",
+                            json!({"path":"leader.txt","content":"leader"}),
+                        );
+                        continue;
+                    }
+                    if !pool && prompt.starts_with("solo-fixture") {
+                        assert!(
+                            prompt.contains("Orchestrator is off") && !prompt.contains("Worker 1:")
+                        );
+                        assign(&thread, 206, json!(["1", "ignored"]));
+                        continue;
+                    }
+                    if pool && (prompt.ends_with("\"ui\"") || prompt.ends_with("\"revise\"")) {
+                        let call = if prompt.ends_with("\"ui\"") { 210 } else { 212 };
+                        tool(&thread, call, "project_read", json!({"path":"new.py"}));
+                        continue;
+                    }
+                    if pool && prompt.ends_with("\"shared write\"") {
+                        tool(
+                            &thread,
+                            214,
+                            "project_write",
+                            json!({"path":"worker.txt","content":"shared"}),
+                        );
+                        continue;
+                    }
                 }
                 if text == "night-fixture"
                     || text == "pool-fixture"

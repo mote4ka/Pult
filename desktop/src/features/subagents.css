@@ -3,6 +3,10 @@
   background: color-mix(in srgb,var(--accent) 15%,var(--surface)); color: var(--accent);
 }
 .conversation-body { display:flex; flex:1; position:relative; min-height:0; min-width:0; container-type:inline-size; }
+.welcome .conversation-body:not(:has(.subagent-orbit)) { display:contents; }
+.welcome .conversation-body:has(.subagent-orbit) { justify-content:center; }
+.welcome .conversation-body:has(.subagent-orbit) .greeting { margin-inline:68px; }
+.welcome:has(.subagent-orbit)::after { content:''; flex:1; }
 .conversation-body:has(.subagent-orbit) .archive { padding-right:68px; }
 .subagent-orbit {
   position:absolute; z-index:3; inset:0 12px 0 auto;
@@ -89,6 +93,19 @@ dialog.consultations { width:min(660px,94vw); overflow-wrap:anywhere }
 .agent-badge { position:absolute; top:calc(100% + 1px); left:50%; transform:translateX(-50%); font-size:10px; line-height:14px; color:var(--ink); background:var(--surface); padding:0 3px; border-radius:4px; }
 .subagent-orbit .subagent-circles { gap:24px; padding-bottom:22px; }
 .agent-elapsed { color:var(--dim); }
+.subagent-circle[data-account] .agent-index {
+  display:grid; place-items:center; background:var(--surface); color:color-mix(in srgb,var(--signal) 55%,var(--ink));
+  border-color:color-mix(in srgb,var(--signal) 50%,var(--edge));
+}
+.subagent-circle .agent-index svg { width:10px; height:10px; }
+.subagent-circle .account-label {
+  max-width:58px; overflow:hidden; text-overflow:ellipsis; font-size:11px; font-weight:550;
+}
+.subagent-info :is(.agent-task,.agent-action) {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden;
+}
+.subagent-info .agent-action { -webkit-line-clamp:2; font-size:12px; }
+.subagent-info .agent-details { justify-self:start; color:var(--accent); padding:3px 0; }
 
 .pending-night { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:12px; padding:4px 8px; border-left:2px solid var(--accent); overflow-wrap:anywhere; }
 .pending-night .plain { margin-inline-start:auto; color:var(--accent); }

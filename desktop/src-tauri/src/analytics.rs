@@ -163,7 +163,7 @@ impl Store {
                 .ok()
                 .and_then(|s| serde_json::from_str::<Vec<WorkerUsage>>(s).ok())
             {
-                for worker in workers.into_iter().take(3) {
+                for worker in workers {
                     let mut worker_key = key.clone();
                     worker_key.3 = worker.profile;
                     let entry = totals.entry(worker_key).or_insert_with_key(make_row);
