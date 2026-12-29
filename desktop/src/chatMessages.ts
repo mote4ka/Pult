@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Fill a shared memory draft from a Pult chat or project and review it before saving.": ["Заполните черновик общей памяти из чата или проекта Pult и проверьте текст перед сохранением.", "从 Pult 聊天或项目填充共享记忆草稿，在保存前检查内容。"],
   "Fill from…": ["Заполнить из…", "从…填充"],
   "Project": ["Проект", "项目"],
   "Entire project": ["Весь проект", "整个项目"],
