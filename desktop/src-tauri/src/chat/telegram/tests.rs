@@ -387,4 +387,126 @@ fn callbacks_require_current_scope_owner_chat_and_a_menu_command() {
     assert!(press(button(5, 123, 123, &format!("{prefix}:/stop"))).is_none());
     assert_eq!(press(button(6, 123, 123, &data)).unwrap().1, "/language_en");
     assert!(press(button(6, 123, 123, &data)).is_none());
+    let agents = "/subagents_abcdef123456_8";
+    assert_eq!(
+        press(button(7, 123, 123, &format!("{prefix}:{agents}")))
+            .unwrap()
+            .1,
+        agents
+    );
+}
+#[tokio::test]
+async fn chat_controls_restore_only_the_verified_account_and_its_own_subagent_limit() {
+    let (_dir, s) = fixture();
+    s.open()
+        .unwrap()
+        .execute_batch(
+            "
+        INSERT INTO chats(id,project) VALUES('other','first');
+        INSERT INTO profiles(id,name,provider,enabled) VALUES('plus','Plus','codex',1);
+        INSERT INTO profile_logins VALUES('codex','A'),('plus','B');
+    ",
+        )
+        .unwrap();
+    let command = async |text: &str| commands::dispatch(&s, &read(&s).unwrap(), text).await;
+    assert!(command("/subagents")
+        .await
+        .unwrap()
+        .text
+        .contains("выключена"));
+    update(&s, |c, _| {
+        c.access.control = true;
+        Ok(())
+    })
+    .unwrap();
+    let first = format!("/chat_{}", &digest("first")[..12]);
+    let other = format!("/chat_{}", &digest("other")[..12]);
+    let menu = command(&first).await.unwrap();
+    assert!(menu.rows.iter().flatten().any(|(_, cmd)| cmd == "/account"));
+    let accounts = command("👤 Аккаунт").await.unwrap();
+    let plus = &accounts
+        .rows
+        .iter()
+        .flatten()
+        .find(|(t, _)| t.contains("Plus"))
+        .unwrap()
+        .1;
+    let original = &accounts
+        .rows
+        .iter()
+        .flatten()
+        .find(|(_, cmd)| cmd != plus)
+        .unwrap()
+        .1;
+    command(plus).await.unwrap();
+    let buttons = command("👥 Субагенты").await.unwrap();
+    let three = &buttons.rows[0][2].1;
+    assert!(command(&format!("{}9", three)).await.is_err());
+    command(three).await.unwrap();
+    assert_eq!(read(&s).unwrap().current_limit(), Some(3));
+    let status = command("/status").await.unwrap();
+    assert!(status
+        .rows
+        .iter()
+        .flatten()
+        .any(|(t, cmd)| cmd == "/subagents" && t.contains("до 3")));
+    command(&other).await.unwrap();
+    assert!(command(plus).await.is_err());
+    let choices = command("/account").await.unwrap();
+    command(&choices.rows[0][0].1).await.unwrap();
+    assert!(command(three).await.is_err());
+    assert_eq!(read(&s).unwrap().current_limit(), None);
+    command(&first).await.unwrap();
+    assert_eq!(read(&s).unwrap().profile, "plus");
+    assert_eq!(read(&s).unwrap().current_limit(), Some(3));
+    command(&buttons.rows[2][0].1).await.unwrap();
+    assert_eq!(read(&s).unwrap().current_limit(), None);
+    command(&buttons.rows[1][3].1).await.unwrap();
+    assert_eq!(read(&s).unwrap().current_limit(), Some(8));
+    command(original).await.unwrap();
+    assert_eq!(read(&s).unwrap().current_limit(), None);
+    assert!(command(three).await.is_err());
+    command(plus).await.unwrap();
+    s.open()
+        .unwrap()
+        .execute(
+            "UPDATE profile_logins SET identity='C' WHERE profile='plus'",
+            [],
+        )
+        .unwrap();
+    assert!(command(three).await.is_err());
+    assert!(command(&first).await.unwrap().text.contains("/account"));
+    assert!(read(&s).unwrap().profile.is_empty());
+    assert!(command(plus).await.is_err());
+    let c = read(&s).unwrap();
+    apply(
+        &s,
+        Action::Configure {
+            scope: c.scope,
+            access: Access::default(),
+            notices: vec![],
+        },
+    )
+    .unwrap();
+    assert!(read(&s).unwrap().targets.is_empty());
+    assert!(command(&first).await.is_err());
+}
+#[tokio::test]
+async fn stale_project_grant_shows_how_to_select_projects_without_disclosing_names() {
+    let (_dir, store) = fixture();
+    update(&store, |c, _| {
+        c.access.projects = vec!["deleted".into()];
+        c.project = "deleted".into();
+        Ok(())
+    })
+    .unwrap();
+    let c = read(&store).unwrap();
+    let list = commands::dispatch(&store, &c, "/projects").await.unwrap();
+    assert!(list.rows.is_empty() && list.text.contains("Доступные проекты"));
+    let status = commands::dispatch(&store, &c, "/status").await.unwrap();
+    assert!(!status
+        .rows
+        .iter()
+        .flatten()
+        .any(|(_, cmd)| matches!(cmd.as_str(), "/chats" | "/tasks" | "/account")));
 }

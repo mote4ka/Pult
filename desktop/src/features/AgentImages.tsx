@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronRight, ImageOff, Images } from 'lucide-react'
 import type { Step, ToolAction } from '../ipc/workspace'
@@ -11,10 +11,45 @@ export function hasImage(step: Step | undefined): step is Picture {
     && step.status === 'done' && !!step.image
 }
 
+type Browser = {
+  select: (item: Picture) => void
+  previews: Map<string, string>
+}
+const BrowserContext = createContext<Browser | null>(null)
+
+// A turn may contain many separate strips. Keep one viewer for the turn,
+// and separate the agent's deliveries from the images it inspected.
+export function ImageBrowser({ steps = [], children }: { steps?: Step[], children: ReactNode }) {
+  const parent = useContext(BrowserContext)
+  if (parent) return children
+  return <BrowserOwner steps={steps}>{children}</BrowserOwner>
+}
+
+function BrowserOwner({ steps, children }: { steps: Step[], children: ReactNode }) {
+  const [selected, select] = useState<Picture>()
+  const browser = useMemo<Browser>(() => ({ select, previews: new Map() }), [])
+  const pictures = selected ? steps.filter(hasImage).filter(p => p.kind === selected.kind) : []
+  const index = pictures.findIndex(p => p.image === selected?.image)
+  const current = pictures[index]
+  return <BrowserContext.Provider value={browser}>
+    {children}
+    {current && <ImageViewer
+      item={{ name: current.detail || tr('View image'), thumbnail: browser.previews.get(current.image) }}
+      agentImage={current.image} close={() => select(undefined)}
+      navigation={pictures.length > 1 ? {
+        index, count: pictures.length,
+        move: direction => select(previous => {
+          const from = pictures.findIndex(p => p.image === previous?.image)
+          return from < 0 ? previous : pictures[(from + direction + pictures.length) % pictures.length]
+        }),
+      } : undefined} />}
+  </BrowserContext.Provider>
+}
+
 function Thumbnail({ item }: {item: Picture}) {
   const button = useRef<HTMLButtonElement>(null)
   const [src, set] = useState<string | null>()
-  const [open, show] = useState(false)
+  const browser = useContext(BrowserContext)!
   const name = item.detail || tr('View image')
   useEffect(() => {
     let current = true
@@ -35,21 +70,26 @@ function Thumbnail({ item }: {item: Picture}) {
     return () => { current = false; observer?.disconnect() }
   }, [item.image])
 
-  return <>
-    <button ref={button} type="button" className="agent-thumbnail" onClick={() => show(true)}
-      aria-label={name} title={src === null ? name + ' · ' + tr('Image preview unavailable.') : name}
-      disabled={!src} aria-busy={src === undefined}>
-      {src ? <img src={src} alt={name} onError={() => set(null)} /> : src === null && <ImageOff />}
-    </button>
-    {open && src && <ImageViewer item={{ name, thumbnail:src }} agentImage={item.image} close={() => show(false)} />}
-  </>
+  useEffect(() => {
+    if (!src) return
+    browser.previews.set(item.image, src)
+    return () => { browser.previews.delete(item.image) }
+  }, [browser, item.image, src])
+
+  return <button ref={button} type="button" className="agent-thumbnail" onClick={() => browser.select(item)}
+    aria-label={name} title={src === null ? name + ' · ' + tr('Image preview unavailable.') : name}
+    disabled={!src} aria-busy={src === undefined}>
+    {src ? <img src={src} alt={name} onError={() => set(null)} /> : src === null && <ImageOff />}
+  </button>
 }
 
 export function Gallery({ items }: { items: Picture[] }) {
   const sent = items[0]?.kind === 'image'
-  const strip = <div className={'agent-gallery' + (sent ? ' agent-sent' : '')}>
-    {items.map(item => <Thumbnail key={item.image} item={item} />)}
-  </div>
+  const strip = <ImageBrowser steps={items}>
+    <div className={'agent-gallery' + (sent ? ' agent-sent' : '')}>
+      {items.map(item => <Thumbnail key={item.image} item={item} />)}
+    </div>
+  </ImageBrowser>
   if (sent) return strip
   return <details className="tool-row agent-views" open>
     <summary><Images /><span>{tr('Viewed images · {0}', items.length)}</span><ChevronRight className="tool-caret" /></summary>

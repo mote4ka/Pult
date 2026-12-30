@@ -752,7 +752,7 @@ export const messages = {
   "Account names, quotas and subscription dates": ["Имена аккаунтов, лимиты и даты подписок","账号名称、额度和订阅日期"],
   "Read chat titles and messages with /history": ["Просмотр названий чатов и переписки через /history","使用 /history 查看聊天标题和消息"],
   "Include answer text in completion alerts": ["Текст ответа в уведомлении о завершении","完成提醒包含回复内容"],
-  "Send requests, choose account and model, stop tasks": ["Отправка запросов, выбор аккаунта и модели, остановка задач","发送请求、选择账号和模型、停止任务"],
+  "Send requests, choose an account and model, manage subagents and stop tasks": ["Отправка запросов, выбор аккаунта и модели, управление субагентами и остановка задач","发送请求、选择账号和模型、管理子代理及停止任务"],
   "Remote tasks inherit project permissions, including full access if enabled. Answers may reveal earlier context. Only approve actions on this computer.": ["Удалённые задачи наследуют права проекта, включая полный доступ, если он включён. Ответы могут раскрыть прошлый контекст. Подтверждение действий доступно только на компьютере.","远程任务继承项目权限，包括已启用的完全访问。回复可能包含之前的上下文。只能在此电脑上审批操作。"],
   "Allow remote tasks": ["Разрешить удалённые задачи","允许远程任务"],
   "Shared projects": ["Доступные проекты","共享项目"],

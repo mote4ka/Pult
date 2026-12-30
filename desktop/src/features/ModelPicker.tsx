@@ -1,7 +1,7 @@
 import { tr, type MessageKey } from '../i18n'
 import { create } from 'zustand'
-import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Infinity as Maximum, RotateCcw, Zap } from 'lucide-react'
+import { type ReactNode, type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Infinity as Maximum, RotateCcw, Workflow, Zap } from 'lucide-react'
 import type { Change, Conversation } from '../ipc/workspace'
 import { Popup } from './Popup'
 import { useWorkspace } from '../state/workspace'
@@ -57,7 +57,7 @@ function SpeedButton({ model, speed, compact }: { model: Model, speed: Speed, co
   const label = tr('Fast mode · 1.5×')
   return <button type="button" className={compact ? 'icon depth-fast' : 'plain depth-fast'}
     aria-label={label} aria-pressed={!!speed.tier} disabled={!model.fastTier}
-    title={model.fastTier ? label : tr('Fast mode is unavailable for this model')} onClick={speed.toggle}>
+    title={model.fastTier ? label + ' · ' + tr('Token counts reflect actual usage. Quota costs may differ.') : tr('Fast mode is unavailable for this model')} onClick={speed.toggle}>
     <Zap />{!compact && label}
   </button>
 }
@@ -207,7 +207,9 @@ function ReasoningSlider({ model, effort, save, models, speed }: {
   </div>
 }
 
-export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed, verifier }: {
+export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed, verifier, delegation, orchestrator }: {
+  delegation?: ReactNode
+  orchestrator?: { active: boolean, count: number, pending: number, open: () => void }
   verifier?: { name?:string, open:()=>void }
   chat: Selection, models: Model[], disabled: boolean, nextRequest?: boolean, speed: Speed, onPick?: (model: string, effort: string | null) => void,
 }) {
@@ -223,7 +225,10 @@ export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed
   useEffect(() => { open(undefined) }, [classic, chat.id])
   useEffect(() => {
     if (!menu) return
-    const hide = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) open(undefined) }
+    const hide = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('.context-menu.number-menu')) return
+      if (!ref.current?.contains(e.target as Node)) open(undefined)
+    }
     document.addEventListener('pointerdown', hide, true)
     return () => { document.removeEventListener('pointerdown', hide, true) }
   }, [menu])
@@ -283,10 +288,19 @@ export function ModelPicker({ chat, models, disabled, nextRequest, onPick, speed
         {model.efforts.map(value => <button key={value} className="plain" aria-disabled={busy && !pending} aria-pressed={value === effort}
           onClick={() => void pick(model, value)}>{effortName(value)}{value === effort && <Check className="ml-auto" />}</button>)}
       </>}
-      {verifier && <button type="button" className="plain verification-link" aria-label={tr('Assistant')}
-        onClick={()=>{open(undefined); verifier.open()}}>
-        <Bot aria-hidden="true"/>{tr('Assistant')}<small className="truncate">{verifier.name ?? tr('Off')}</small>
-      </button>}
+      {(verifier || delegation || orchestrator) && <div className="model-tools">
+        {verifier && <button type="button" className="plain verification-link" aria-label={tr('Assistant')}
+          onClick={()=>{open(undefined); verifier.open()}}>
+          <Bot aria-hidden="true"/>{tr('Assistant')}<small className="truncate">{verifier.name ?? tr('Off')}</small>
+        </button>}
+        {delegation}
+        {orchestrator && <button type="button" className="plain" aria-label={tr('Orchestrator')}
+          aria-pressed={orchestrator.active} onClick={()=>{open(undefined); orchestrator.open()}}>
+          <Workflow aria-hidden/>{tr('Orchestrator')}
+          <small>{orchestrator.active ? tr('Agents · {0}', orchestrator.count) : tr('Off')}
+            {orchestrator.pending > 0 && ' · ' + tr('Consultations · {0}', orchestrator.pending)}</small>
+        </button>}
+      </div>}
     </Popup>}
   </div>
 }

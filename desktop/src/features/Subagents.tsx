@@ -32,15 +32,15 @@ export function useDelegation(scope: string) {
       text: String(value), checked: value === limit, run: () => saveSubagentLimit(value),
     })))
   }
-  return { selected, toggle, changeLimit, limitHint: tr('Limit {0} · Right-click to change', limit) }
+  return { selected, toggle, changeLimit, limit, limitHint: tr('Limit {0} · Right-click to change', limit) }
 }
 
-export function SubagentToggle({ selected, toggle, disabled, changeLimit, limitHint }: ReturnType<typeof useDelegation> & { disabled: boolean }) {
+export function SubagentToggle({ selected, toggle, disabled, changeLimit, limit, limitHint }: ReturnType<typeof useDelegation> & { disabled: boolean }) {
   const action = selected ? tr('Disable subagents in this chat') : tr('Enable subagents in this chat')
-  return <button type="button" className="icon subagent-toggle" aria-pressed={selected} disabled={disabled}
+  return <button type="button" className="plain" aria-pressed={selected} disabled={disabled}
     aria-label={tr('Codex subagents')} title={action + '\n' + limitHint}
     onContextMenu={changeLimit} onClick={toggle}>
-    <Network />
+    <Network aria-hidden />{tr('Subagents')}<small>{selected ? tr('Up to {0}', limit) : tr('Subagents off')}</small>
   </button>
 }
 

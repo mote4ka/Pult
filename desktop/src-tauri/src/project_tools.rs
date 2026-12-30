@@ -294,6 +294,14 @@ impl FileArea {
             }
             self.grant.authorize(right, &[], &detail, stream).await?;
             self.verify_root()?;
+            let label = || {
+                if self.grant.roots.len() > 1 && !external {
+                    format!("{} · {path}", self.slot)
+                } else {
+                    path.to_owned()
+                }
+            };
+            let mut shared_target = None;
             if matches!(tool, "project_write" | "project_delete" | "project_mkdir") {
                 let target = self.write_path(path)?;
                 if self.writer.is_none() {
@@ -308,6 +316,10 @@ impl FileArea {
                 };
                 if let Some(other) = claim()? {
                     if other == self.grant.operation {
+                        if let Some(worker) = &self.shared {
+                            worker.conflict(label()).await;
+                            return Err(Failure("Another team member owns this path. Ask the leader to resolve the conflict."));
+                        }
                         return Err(Failure(
                             "The leader already owns this path. Return the change to the leader.",
                         ));
@@ -325,6 +337,9 @@ impl FileArea {
                     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
                     while let Some(owner) = claim()? {
                         if owner != other || tokio::time::Instant::now() >= deadline {
+                            if let Some(worker) = &self.shared {
+                                worker.conflict(label()).await;
+                            }
                             return Err(Failure(
                                 "The file is still busy. Read it again before retrying.",
                             ));
@@ -336,6 +351,9 @@ impl FileArea {
                     if self.write_path(path)? != target {
                         return Err(MOVED);
                     }
+                }
+                if let Some(worker) = &self.shared {
+                    shared_target = Some((worker.clone(), target, label()));
                 }
             }
             if let Some(cfg) = config.filter(|_| external && tool == "project_read") {
@@ -356,10 +374,19 @@ impl FileArea {
             if check {
                 crate::providers::checks::check_access(self)?;
             }
-            let result = if external {
-                self.run_external(tool, path, args)
+            let mut run = || {
+                if external {
+                    self.run_external(tool, path, args)
+                } else {
+                    self.run(tool, path, args)
+                }
+            };
+            let result = if let Some((worker, target, label)) = shared_target {
+                worker
+                    .apply(&target, label, tool == "project_mkdir", run)
+                    .await
             } else {
-                self.run(tool, path, args)
+                run()
             };
             return result.map(|s| (s, None));
         }
@@ -756,6 +783,47 @@ async fn capture(mut reader: impl AsyncRead + Unpin) -> Result<String> {
         output.push_str("\n[output truncated]");
     }
     Ok(output)
+}
+
+// Use the same executable resolution, environment, timeout and output limits as
+// normal project commands. The private root can only come from the Rust caller.
+pub(crate) struct ProposalCommand {
+    command: Command,
+    check: String,
+}
+
+pub(crate) fn prepare_proposal(root: &Path, cwd: &str, check: &str) -> Result<ProposalCommand> {
+    let (program, args) = crate::providers::checks::proposal_command(check)?;
+    if Path::new(cwd).is_absolute() {
+        return Err(INVALID);
+    }
+    let req = Run::parse(&json!({"program":program,"args":args,"cwd":cwd}), false)?;
+    let dir = req.directory(root)?;
+    let manifest = match program {
+        "npm" => Some("package.json"),
+        "cargo" => Some("Cargo.toml"),
+        _ => None,
+    };
+    if manifest.is_some_and(|file| !dir.join(file).symlink_metadata().is_ok_and(|m| m.is_file())) {
+        return Err(Failure(
+            "The check needs a manifest in the selected folder.",
+        ));
+    }
+    Ok(ProposalCommand {
+        command: req.command(&dir)?,
+        check: check.to_owned(),
+    })
+}
+
+impl ProposalCommand {
+    pub(crate) async fn run(mut self) -> Result<(bool, i64, String)> {
+        let (text, exit) = timeout(Duration::from_secs(600), execute(&mut self.command))
+            .await
+            .map_err(|_| EXPIRED)??;
+        let code = exit.unwrap_or(-1);
+        let (ok, summary) = crate::providers::checks::proposal_result(&self.check, &text, code);
+        Ok((ok, code, summary))
+    }
 }
 
 async fn execute(command: &mut Command) -> Result<Output> {

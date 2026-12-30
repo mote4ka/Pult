@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fall, scatter, Snowfall } from './Snowfall'
-import { measureDrifts, Snowdrift, type Powder } from './snowdrifts'
+import { measureDrifts, Snowdrift, type Flake } from './snowdrifts'
 import { useThemes } from '../state/themes'
 
 class Outline {
@@ -13,7 +13,7 @@ class Outline {
 function canvasContext() {
   vi.stubGlobal('Path2D', Outline)
   return {
-    setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+    setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fill: vi.fn(),
     save: vi.fn(), restore: vi.fn(), scale: vi.fn(), translate: vi.fn(),
   }
 }
@@ -26,7 +26,7 @@ afterEach(() => {
 
 it('pushes flakes away from both sides of a fast swipe, then lets them drift down again', () => {
   const top = { x: 200, y: 180, vx: 0, vy: 0, depth: .8, phase: 0 }
-  const bottom = { ...top, y: 220 }, distant = { ...top, y: 60 }
+  const bottom = { ...top, y: 220 }, distant = { ...top, y: 150 }
   scatter([top, bottom, distant], { x: 10, y: 200 }, { x: 390, y: 200 })
   expect(top.vy).toBeLessThan(0)
   expect(bottom.vy).toBeGreaterThan(0)
@@ -63,14 +63,25 @@ it('builds a bounded layer on downward impacts, sweeps only the touched stretch 
   const full = profile()
   expect(Math.max(...full)).toBeLessThanOrEqual(5)
   expect(drift.catchFlake(170, 192, 202, 1)).toBe(false)
-  const powder: Powder[] = []
+  const powder: Flake[] = []
   drift.sweep({ x: 110, y: 198 }, { x: 230, y: 201 }, powder)
   const cleared = profile()
   expect(cleared[50]).toBe(0)
+  expect(cleared[25]).toBe(full[25])
   expect(cleared[12]).toBe(full[12])
   expect(cleared[88]).toBe(full[88])
   expect(powder.length).toBeGreaterThan(0)
   expect(powder.every(p => p.vx > 0 && p.vy < 0)).toBe(true)
+  const loose = powder[0]!
+  expect(loose.source).toBe(drift)
+  for (let i=0; i<60; i++) expect(fall(loose, .02, 500, 500, [drift])).toBe(true)
+  expect(loose.y).toBeGreaterThan(200)
+  const below = new Snowdrift(300,5)
+  below.place(20,300,300)
+  Object.assign(loose, {x: 100, y: 298, vy: 150})
+  expect(fall(loose, .04, 500, 500, [drift,below])).toBe(false)
+  loose.y = 510
+  expect(fall(loose, .02, 500, 500, [drift])).toBe(false)
   expect(drift.catchFlake(170, 198, 202, 1)).toBe(true)
   expect(profile()[50]).toBeGreaterThan(0)
 })
@@ -206,6 +217,7 @@ it('keeps the same snow during a resize burst, zero-size minimize and display sc
   }
   paint()
   expect(arc).toHaveBeenCalledTimes(3)
+  expect(ctx.fill).toHaveBeenCalledTimes(3) // Two drift fills, one batch of dots.
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([30, 25])
   expect(arc.mock.calls[0]![2]).toBeCloseTo(.88)
   random.mockReturnValue(.5)
@@ -233,5 +245,22 @@ it('keeps the same snow during a resize burst, zero-size minimize and display sc
   paint()
   expect(arc).toHaveBeenCalledTimes(2)
   expect(arc.mock.calls[0]!.slice(0, 2)).toEqual([22.5, 20])
+  view.unmount()
+})
+it('batches star strokes and caps fast frames and high-density canvas pixels', () => {
+  const ctx = canvasContext()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.spyOn(Math, 'random').mockReturnValue(.95)
+  vi.stubGlobal('devicePixelRatio', 2)
+  vi.stubGlobal('innerWidth', 3840)
+  vi.stubGlobal('innerHeight', 2160)
+  const request = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(81)
+  const view = render(<Snowfall light={false} />)
+  for (const time of [1000,1016,1034]) request.mock.calls.at(-1)![0](time)
+  const canvas = view.container.querySelector('canvas')!
+  expect(canvas.width * canvas.height).toBeLessThan(3_005_000)
+  expect(ctx.clearRect).toHaveBeenCalledTimes(2)
+  expect(ctx.stroke).toHaveBeenCalledTimes(2)
   view.unmount()
 })

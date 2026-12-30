@@ -42,13 +42,16 @@ def check(binary, fixture, root):
               for k in "read write delete outside terminal install build gitRead gitWrite gitPublish githubRead githubWrite network mcp".split()}
     permit = {"scope": "test", "run": "run", "rights": digest(json.dumps(rights, separators=(",", ":")))}
 
-    def submit():
+    def submit(limit=None):
         op = str(uuid.uuid4())
         packet = {"file": str(file), "source": str(root / "legacy.sqlite"), "language": "ru", "remote": permit,
                   "review": None, "request": {"chat": "first", "project": "first", "text": "offline",
                   "generation": {"model": "test", "effort": None}, "revision": db.execute("SELECT revision FROM workspace").fetchone()[0],
                   "fresh": False, "profile": "codex", "identity": identity, "version": "0.1.0", "context": "",
                   "approval": None, "operation": op}}
+        if limit is not None:
+            packet["request"].update(subagents=True, maxSubagents=limit)
+            packet["remote"] = dict(permit, limit=limit)
         subprocess.run([binary, "--pult-agent"], cwd=root, env=env, input=(json.dumps(packet) + "\n").encode(),
                        stdout=subprocess.DEVNULL, check=True, timeout=30)
         return op
@@ -56,15 +59,26 @@ def check(binary, fixture, root):
     first = submit()
     assert db.execute("SELECT state, answer FROM turns").fetchall() == [("done", "offline result")]
     assert tg.execute("SELECT kind,ref FROM events").fetchall() == [("done", first)]
+    # A worker cannot opt into delegation without the matching per-chat approval.
+    submit(3)
+    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 1
+    config["targets"] = {"first": {"project": "first", "profile": "codex", "identity": identity, "limit": 3}}
+    tg.execute("UPDATE bridge SET body=?", (json.dumps(config),))
+    tg.commit()
+    second = submit(3)
+    assert db.execute("SELECT state, answer FROM turns ORDER BY rowid").fetchall() == [
+        ("done", "offline result"), ("done", "offline agents=3 result")]
+    assert tg.execute("SELECT kind,ref FROM events ORDER BY rowid").fetchall() == [("done", first), ("done", second)]
     config["access"]["control"] = False
     tg.execute("UPDATE bridge SET body=?", (json.dumps(config),))
     tg.commit()
     submit()
-    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 1
-    assert tg.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
+    submit(3)
+    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 2
+    assert tg.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
     tg.close()
     db.close()
-    print("Verified detached remote submission, completion event and revoked permission without network access")
+    print("Verified detached remote submission, subagent limit, completion events and revoked permission without network access")
 
 
 if __name__ == "__main__":

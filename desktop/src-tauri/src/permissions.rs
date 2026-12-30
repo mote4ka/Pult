@@ -324,6 +324,7 @@ async fn confirm_programs(target: &str) -> Result<()> {
 
 #[derive(Clone, Serialize)]
 pub struct Prompt {
+    pub proposal: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     conflict: Option<String>,
     id: String,
@@ -472,6 +473,7 @@ pub(crate) struct Grant {
     pub profile: String,
     pub operation: String,
     pub prompts: Arc<Prompts>,
+    pub require_context: bool,
 }
 
 impl Grant {
@@ -479,10 +481,72 @@ impl Grant {
         // A stale folder handle must never fall back to the defaults of a new link.
         if !permitted(db, &self.project, &self.profile, true)?
             || crate::storage::linked_roots(db, &self.project)? != self.roots
+            || self.require_context
+                && db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM context_blocks WHERE project=?1 AND profile=?2)",
+                    [&self.project, &self.profile],
+                    |r| r.get::<_, bool>(0),
+                )?
         {
             return Err(CLOSED);
         }
         effective(db, &self.project)
+    }
+
+    // Code proposed by another account needs a one-time decision, even for
+    // projects that normally allow builds. No permission is saved here.
+    pub(crate) async fn confirm_proposal(
+        &self,
+        detail: String,
+        terminal: bool,
+        stream: &Channel<Event>,
+    ) -> Result<()> {
+        let rights = [
+            Right::Build,
+            Right::Read,
+            Right::Write,
+            Right::GitRead,
+            Right::Terminal,
+        ];
+        let needed = &rights[..if terminal { 5 } else { 4 }];
+        let check = || {
+            let rules = self.check(&self.store.open()?)?;
+            if needed.iter().any(|r| rules[r] == Deny) {
+                return Err(CLOSED);
+            }
+            Ok(rules)
+        };
+        let rules = check()?;
+        let prompt = Prompt {
+            proposal: true,
+            conflict: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            right: Right::Build,
+            detail,
+            host: true,
+            once: needed[1..]
+                .iter()
+                .copied()
+                .filter(|r| rules[r] == Ask)
+                .collect(),
+        };
+        crate::chat::telegram::signal(&self.store, &self.project, "permission", &prompt.id);
+        if self
+            .prompts
+            .ask(&self.operation, &self.project, prompt, stream)
+            .await?
+            != Answer::Once
+        {
+            return Err(CLOSED);
+        }
+        let current = check()?;
+        if needed
+            .iter()
+            .any(|r| rules[r] == Allow && current[r] == Ask)
+        {
+            return Err(CLOSED);
+        }
+        Ok(())
     }
 
     pub(crate) async fn confirm_wait(
@@ -493,6 +557,7 @@ impl Grant {
         stream: &Channel<Event>,
     ) -> Result<()> {
         let prompt = Prompt {
+            proposal: false,
             conflict: Some(other),
             id: uuid::Uuid::new_v4().to_string(),
             right,
@@ -539,6 +604,7 @@ impl Grant {
             .filter(|key| rules[key] == Ask);
         let category = asked.next().ok_or(CLOSED)?;
         let prompt = Prompt {
+            proposal: false,
             conflict: None,
             id: uuid::Uuid::new_v4().to_string(),
             right: category,
@@ -784,6 +850,7 @@ mod tests {
         let prompts = Prompts::default();
         let stream = Channel::new(|_| Ok(()));
         let prompt = Prompt {
+            proposal: false,
             conflict: None,
             id: "one".into(),
             right: Terminal,

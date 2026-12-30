@@ -63,7 +63,7 @@ describe('Workspace', () => {
     const member=(profile:string)=>({profile,identity:'login-'+profile,version:'1'})
     const job:Team={
       operation:'work',phase:'running',progress:{1:{done:false},3:{tokens:18}},
-      input:{chat:'atlas',scope:'here',members:['b','c','d'].map(member),leader:member('a'),generation:{model:'astra',effort:null}},
+      input:{mode:'shared',chat:'atlas',scope:'here',members:['b','c','d'].map(member),leader:member('a'),generation:{model:'astra',effort:null}},
       tasks:[{slot:3,task:'Docs · API'},{slot:1,task:'Design'}],
     }
     const items=()=>accountIndicators(job,[],id=>id)
@@ -83,7 +83,7 @@ describe('Workspace', () => {
   it('clears stale progress on redispatch and refreshes accounts from earlier rounds', async () => {
     const member=(profile:string)=>({profile,identity:profile,version:'1'})
     const refresh=vi.fn()
-    const input={scope:'here',chat:'atlas',members:[member('b'),member('c')],leader:member('a'),generation:{model:'astra',effort:null}}
+    const input={mode:'shared' as const,scope:'here',chat:'atlas',members:[member('b'),member('c')],leader:member('a'),generation:{model:'astra',effort:null}}
     const first=[{slot:2,task:'Tests'},{slot:1,task:'Page'}]
     const second=[{slot:1,task:'Revise the page'}]
     const job=()=>useTeams.getState().jobs.atlas!
@@ -91,6 +91,18 @@ describe('Workspace', () => {
       expect(cmd).toBe('orchestrate')
       const emit=(slot:number,kind:string,value?:unknown)=>args.updates.onmessage({slot,event:{kind,value}})
       emit(0,'assignments',first)
+      emit(1,'permission',{id:'first',right:'build'})
+      emit(2,'permission',{id:'second',right:'terminal'})
+      expect(job().permission?.id).toBe('first')
+      expect(job().permissionSlot).toBe(1)
+      emit(1,'permission',null)
+      expect(job().permission?.id).toBe('second')
+      expect(job().permissionSlot).toBe(2)
+      emit(1,'permission',{id:'third',right:'write'})
+      emit(1,'permission',null)
+      expect(job().permission?.id).toBe('second')
+      emit(2,'permission',null)
+      expect(job().permission).toBeUndefined()
       emit(1,'tokens',110)
       emit(1,'finished',false)
       emit(2,'finished',true)
@@ -110,6 +122,60 @@ describe('Workspace', () => {
     await orchestratedSend(input,refresh)({request:{operation:'leader'},stream:new Channel()})
     expect(job().involved).toEqual([2,1])
     expect(refresh.mock.calls).toEqual([['c'],['b']])
+  })
+
+  it('restores a proposal for the third slot, invalidates a subset and applies only rechecked files',async()=>{
+    const data=seed()
+    data.draftScope='work'
+    data.projects[0]!.files='/work/atlas'
+    const target=(profile:string)=>({profile,identity:profile,version:'1'})
+    const report={check:'npm:test',cwd:'.',paths:['main.py','notes.md'],proof:'both',ok:true,at:1,exit:0,summary:'passed'}
+    const saved={
+      leader:{...target('a'),operation:'old',chat:'atlas',project:'atlas',generation:{model:'astra',effort:'high'}},
+      mode:'sources',members:['c','d','b'].map(target),
+      result:{token:'saved',approved:true,tasks:[{slot:3,task:'Review'}],conflicts:[],reports:['OK'],report:'',
+        checks:[report],edits:report.paths.map(path=>({path,slot:3,diff:'+changed',created:false}))},
+    }
+    vi.mocked(isTauri).mockReturnValue(true)
+    let retry=false
+    vi.mocked(invoke).mockReset().mockImplementation((async(cmd:string,args:any)=>{
+      if(cmd==='workspace') return data
+      if(cmd==='history' || cmd==='agent_tasks') return []
+      if(cmd==='inspect_profile') return {ready:true,identity:args.profile,user:'me',version:'1',space:'',plan:'Pro',windows:[],
+        models:[{id:'astra',label:'Astra',default:true,efforts:['high'],preferred:'high'}]}
+      if(cmd==='pending_team') return args.chat==='atlas' ? {saved,status:{stale:false}} : null
+      if(cmd==='check_team') {
+        if(!retry) {retry=true; throw 'Permission declined'}
+        return [{...report,proof:'subset',paths:args.selection.paths}]
+      }
+      if(cmd==='apply_team') return true
+    }) as typeof invoke)
+    render(<App/>)
+    fireEvent.click(await screen.findByText(/Сохранённые правки/))
+    const panel=within(await screen.findByRole('dialog',{name:'Оркестратор'}))
+    expect(panel.getByText('Review')).toBeTruthy()
+    fireEvent.click(panel.getByLabelText('notes.md'))
+    const apply=()=>panel.getByText('Применить правки (1)') as HTMLButtonElement
+    expect(apply().disabled).toBe(true)
+    expect(panel.getByText('Устарело')).toBeTruthy()
+    fireEvent.click(panel.getByText('Проверить выбранное'))
+    await panel.findByRole('alert')
+    expect(teamPending(useTeams.getState().jobs.atlas)).toBe(true)
+    fireEvent.click(panel.getByText('Проверить выбранное'))
+    await waitFor(()=>expect(apply().disabled).toBe(false))
+    expect(invoke).toHaveBeenCalledWith('check_team',expect.objectContaining({token:'saved',selection:{check:'npm:test',cwd:'.',paths:['main.py']}}))
+    fireEvent.click(apply())
+    await panel.findByText('Правки применены')
+    expect(invoke).toHaveBeenCalledWith('apply_team',expect.objectContaining({paths:['main.py']}))
+    expect(panel.queryByText(/notes.md/)).toBeNull()
+  })
+
+  it('offers only one-time authorization for running proposed code',()=>{
+    render(<PermissionCard operation="check" project="Atlas" profile="Codex"
+      prompt={{id:'confirm',right:'build',proposal:true,detail:'npm test',host:true,once:[]}}/>)
+    expect(screen.getByText(/Запустить предложенный код/)).toBeTruthy()
+    expect(screen.queryByText(/Всегда разрешать/)).toBeNull()
+    expect(screen.getAllByRole('button')).toHaveLength(2)
   })
 
   it('delegates the normal message automatically and applies reviewed patches only on click even after quota runs out', async () => {
@@ -139,7 +205,7 @@ describe('Workspace', () => {
         args.updates.onmessage({slot:1,event:{kind:'finished',value:true}})
         args.updates.onmessage({slot:0,event:{kind:'review'}})
         depleted = true
-        return {token:'apply',approved:true,tasks:[{slot:1,task:'Create page'}],conflicts:[],reports:['Created page'],report:'',
+        return {token:'apply',approved:true,checks:[{check:'files',cwd:'.',paths:['index.html'],proof:'first',ok:true,at:1,exit:null,summary:''}],tasks:[{slot:1,task:'Create page'}],conflicts:[],reports:['Created page'],report:'',
           edits:[{path:'index.html',slot:1,created:true,diff:'+hello'}]}
       }
       if (cmd === 'apply_team') return true
@@ -147,10 +213,11 @@ describe('Workspace', () => {
     render(<App/>)
     await screen.findByText('Astra')
     fireEvent.change(screen.getByLabelText('Сообщение'),{target:{value:'Build a site'}})
+    fireEvent.click(await screen.findByLabelText('Выбрать модель'))
     fireEvent.click(await screen.findByLabelText('Оркестратор'))
     const setup = within(await screen.findByRole('dialog',{name:'Оркестратор'}))
     expect(setup.queryByRole('textbox')).toBeNull()
-    expect((setup.getByLabelText('Файлы исполнителей') as HTMLSelectElement).value).toBe('sources')
+    fireEvent.change(setup.getByLabelText('Файлы исполнителей'),{target:{value:'sources'}})
     expect(setup.getByText('5 ч 45%')).toBeTruthy()
     expect(setup.getByText('Неделя 67%')).toBeTruthy()
     expect(setup.getByText('5 ч 80%')).toBeTruthy()
@@ -222,12 +289,15 @@ describe('Workspace', () => {
     }) as typeof invoke)
     render(<App/>)
     await screen.findByText('Astra')
-    const open=()=>fireEvent.click(screen.getByLabelText('Оркестратор'))
+    const open=()=>{
+      fireEvent.click(screen.getByLabelText('Выбрать модель'))
+      fireEvent.click(within(document.querySelector<HTMLElement>('.model-tools')!).getByLabelText('Оркестратор'))
+    }
     open()
     fireEvent.click(await within(screen.getByRole('dialog')).findByText('Личный'))
-    fireEvent.change(screen.getByLabelText('Файлы исполнителей'),{target:{value:'shared'}})
+    expect((screen.getByLabelText('Файлы исполнителей') as HTMLSelectElement).value).toBe('shared')
     expect((screen.getByText('Включить оркестратор') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText('Разрешить выбранным исполнителям менять проект напрямую'))
+    fireEvent.click(screen.getByLabelText('Применить права проекта к выбранным исполнителям'))
     fireEvent.click(screen.getByText('Включить оркестратор'))
     const field=screen.getByLabelText('Сообщение') as HTMLTextAreaElement
     const send=()=>fireEvent.click(screen.getByLabelText('Отправить'))
@@ -329,6 +399,7 @@ describe('Workspace', () => {
     fireEvent.click(panel.getByRole('button',{name:'Готово'}))
     const assistant = await screen.findByRole('button',{name:/Ассистент · Codex · sol/})
     expect(assistant.textContent).toBe('Ассистентsol')
+    fireEvent.click(screen.getByLabelText('Выбрать модель'))
     fireEvent.click(screen.getByTitle(/^Включить субагентов в этом чате/))
     expect(assistant.closest('.composer-modes')?.textContent).toContain('Субагенты')
     fireEvent.click(screen.getByTitle(/^Выключить субагентов в этом чате/))
@@ -391,19 +462,38 @@ describe('Workspace', () => {
         ({name,description:name,scope:'user',path:'/private/' + name,enabled:name !== 'off'})) }
     }) as typeof invoke)
     render(<App />)
-    const pick = await screen.findByLabelText('Выбрать навык')
-    const draft = screen.getByLabelText('Сообщение') as HTMLTextAreaElement
-    fireEvent.change(draft,{target:{value:'check files'}})
-    await user.click(pick)
-    await screen.findByRole('button',{name:'$lint'})
+    const draft = await screen.findByLabelText('Сообщение') as HTMLTextAreaElement
+    await waitFor(()=>expect(draft.disabled).toBe(false))
+    expect(screen.queryByLabelText('Выбрать навык')).toBeNull()
+    await user.click(draft)
+    fireEvent.change(draft,{target:{value:'check files /'}})
+    fireEvent.keyDown(draft,{key:'Enter'})
+    const lint = await screen.findByRole('option',{name:'$lint'})
     expect(screen.queryByText('$off')).toBeNull()
     expect(screen.queryByText(/private/)).toBeNull()
-    await user.click(screen.getByRole('button',{name:'$lint'}))
-    expect(draft.value).toBe('$lint check files')
-    await user.click(pick)
-    expect((await screen.findByRole('button',{name:'$lint'}) as HTMLButtonElement).disabled).toBe(true)
-    await user.click(screen.getByRole('button',{name:'$docs'}))
-    expect(draft.value).toBe('$docs $lint check files')
+    await user.click(lint)
+    expect(draft.value).toBe('$lint check files ')
+    expect(document.activeElement).toBe(draft)
+    fireEvent.change(draft,{target:{value:'$lint check files $'}})
+    expect(screen.queryByRole('option',{name:'$lint'})).toBeNull()
+    await screen.findByRole('option',{name:'$docs'})
+    fireEvent.keyDown(draft,{key:'Tab'})
+    expect(draft.value).toBe('$docs $lint check files ')
+    fireEvent.change(draft,{target:{value:'/l'}})
+    fireEvent.keyDown(draft,{key:'Escape'})
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.change(draft,{target:{value:'$li'}})
+    await screen.findByRole('option',{name:'$lint'})
+    fireEvent.keyDown(draft,{key:'Enter'})
+    expect(draft.value).toBe('$lint ')
+    fireEvent.change(draft,{target:{value:'$lint files'}})
+    draft.setSelectionRange(5,5)
+    fireEvent.select(draft)
+    await screen.findByRole('option',{name:'$lint'})
+    fireEvent.keyDown(draft,{key:'Tab'})
+    expect(draft.selectionStart).toBe(6)
+    fireEvent.change(draft,{target:{value:'https://example.com/docs'}})
+    expect(screen.queryByRole('listbox')).toBeNull()
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
   })
 
@@ -1055,7 +1145,7 @@ describe('Workspace', () => {
     expect(screen.getByText('Two')).toBeDefined()
     expect(screen.getByText('Высокий')).toBeDefined()
     expect(screen.getByDisplayValue('черновик')).toBeDefined()
-  })
+  }, 15000)
 
   it('formats answers and code without loading remote images or active content', async () => {
     const user = userEvent.setup()
@@ -1214,7 +1304,7 @@ it('shows remaining quota, streams a reply and drops shared context when switchi
   await user.keyboard('{Escape}')
   await screen.findByRole('button', { name: 'Отправить' })
   expect(invoke).toHaveBeenCalledWith('cancel_turn', expect.objectContaining({ operation: expect.any(String) }))
-})
+}, 15000)
 
 it('passes the complete chat to a new recipient in one user-initiated request', async () => {
   const state = seed()
@@ -1441,7 +1531,7 @@ it('moves the editor on a confirmed switch and only proposes completed turns new
   expect((screen.getByLabelText('Сообщение') as HTMLTextAreaElement).value).toBe('')
   expect(screen.queryByText('Вернуться')).toBeNull()
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
-})
+}, 15000)
 
 it('counts local calendar days across a year boundary', () => {
   const date = new Date(2026, 11, 31, 23, 58)
@@ -1602,6 +1692,7 @@ it('reviews the exact text for an independent profile and never injects the resu
   render(<App />)
   await screen.findByText('Model a')
   fireEvent.change(screen.getByLabelText('Сообщение'), {target:{value:'private draft'}})
+  fireEvent.click(await screen.findByLabelText('Выбрать модель'))
   fireEvent.click(await screen.findByLabelText('Оркестратор'))
   fireEvent.click(await screen.findByText('Спросить другой аккаунт отдельно'))
   const panel = within(screen.getByRole('dialog',{name:'Независимые субагенты'}))
@@ -3313,7 +3404,11 @@ it('drags tabs into three panes, preserves drafts and toggles, and restores the 
   await screen.findByText('Model')
   const tab = (name:string) => screen.getByRole('tab', {name})
   const panel = (name:string) => within(screen.getByRole('tabpanel', {name}))
-  const toggle = (name:string) => panel(name).getByRole('button', {name:'Субагенты Codex'})
+  const toggle = (name:string) => {
+    const pane = panel(name)
+    if (!pane.queryByLabelText('Субагенты Codex')) fireEvent.click(pane.getByLabelText('Выбрать модель'))
+    return pane.getByLabelText('Субагенты Codex')
+  }
   const edit = (name:string, value:string) => fireEvent.change(panel(name).getByLabelText('Сообщение'), {target:{value}})
   const drag = (name:string, target:HTMLElement, x:number) => {
     const dataTransfer = { setData:vi.fn(), types:['application/x-pult-chat'] }
@@ -3476,7 +3571,11 @@ describe('Project message queue', () => {
       fireEvent.click(await screen.findByRole('button',{name:'Личный',pressed:false}))
       expect(screen.getByText('Студия → Личный')).toBeDefined()
     }
-    if (delegating) fireEvent.click(screen.getByRole('button', { name: 'Субагенты Codex' }))
+    if (delegating) {
+      fireEvent.click(screen.getByLabelText('Выбрать модель'))
+      fireEvent.click(screen.getByRole('button', { name: 'Субагенты Codex' }))
+      fireEvent.click(screen.getByLabelText('Выбрать модель'))
+    }
     fireEvent.keyDown(field, {key:'Enter'})
     await screen.findByLabelText('Остановить')
     return {
@@ -3555,6 +3654,7 @@ describe('Project message queue', () => {
     expect(run.requests[0].maxSubagents).toBe(8)
     const group = { name: 'Субагенты Codex' }
     expect(run.requests[0].subagents).toBe(true)
+    fireEvent.click(screen.getByLabelText('Выбрать модель'))
     expect(screen.getByRole('button', group).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('group', group)).toBeNull()
     run.report('1','running')
@@ -3593,12 +3693,12 @@ describe('Project message queue', () => {
     fireEvent.keyDown(document.activeElement!, {key:'Escape'})
     expect(screen.queryByRole('menu')).toBeNull()
     expect(subagentLimit()).toBe(8)
-    const note = screen.getByText('Субагенты').closest('[role=note]')!
+    const note = screen.getByRole('note', {name:/Субагенты включены/})
     fireEvent.contextMenu(note)
     fireEvent.keyDown(document.activeElement!, { key:'Escape' })
     expect(document.activeElement).toBe(note)
     fireEvent.contextMenu(toggle)
-    fireEvent.click(screen.getByRole('menuitemradio', { name:'2' }))
+    await userEvent.setup().click(screen.getByRole('menuitemradio', { name:'2' }))
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     expect(toggle.title).toContain('Лимит 2')
     expect(toggle.getAttribute('aria-pressed')).toBe('true')

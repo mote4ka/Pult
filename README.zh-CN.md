@@ -4,11 +4,13 @@
 
 Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。你可以按项目整理聊天，为每个对话单独选择模型，并在切换账号时决定要分享哪些消息。
 
-**桌面版 0.30.5 · 开发版** · [下载 Windows、Apple Silicon 和 Fedora 版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
+**桌面版 0.33.11 · 源码** · [已发布的版本](https://github.com/mote4ka/Pult/releases/latest) · [构建记录](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [桌面版指南（俄语）](desktop/README.md) · [开发路线图（俄语）](docs/ROADMAP.md)
 
-项目聊天会显示连接进度，并在本地保存部分回复。独立 Codex 子代理可以分别选择账号和模型。传递结果或使用其他账号继续中断的任务前，请先预览要共享的文本。
+打开模型选择器中的**编排器**，即可让多个账号分工处理一项任务。对于常用的测试或构建，可以保存为[快捷操作](desktop/VERIFICATION.md#быстрые-действия-проекта)，无需调用模型即可运行。本文介绍当前源码的功能，安装包版本请以发布说明为准。
 
-![Pult 标准主题。左侧是项目和最近的聊天，右侧是对话、账号额度和模型选择菜单](test/previews/pult-standard.png)
+[![Pult 并排显示 Atlas 和 Forma 两个项目的聊天，每个窗格都有独立的账号和剩余额度](test/previews/pult-split.png)](test/previews/pult-split.png)
+
+*截图展示英文界面，项目、对话和账号数据均为示例。点击图片可放大查看。*
 
 ## 在 Windows、macOS 或 Fedora 上安装
 
@@ -17,7 +19,7 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 3. 在 **账号** 页面核对邮箱地址、工作区和剩余额度。第一个配置会使用现有的 Codex CLI 登录状态。
 4. 点击 **新建聊天**。点击发送箭头旁的模型名称，通过滑块调节推理强度。在弹出面板中点击模型名可切换模型。前往 **设置 → 通用** 可恢复经典选择器。
 
-在 **0.26.0** 中，连接工作目录后打开 **工作区**，即可阅读代码、对比 HEAD、提交所选文件，并在确认后将当前分支推送到 origin。使用 **并排聊天** 同时打开同一项目的两个聊天。
+连接工作目录后，打开 **工作区** 即可浏览文件、对比当前内容与 HEAD 的差异并提交所选文件。将当前分支推送到 origin 前，Pult 会要求确认。
 
 在 **设置 → 通用 → 后台代理** 中选择一至四个并行任务并按需开启通知。重新打开 Pult 即可继续查看回复、补充消息或在三分钟内批准权限请求。
 
@@ -25,17 +27,33 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 
 在**账号**页面可以按月份和账号查看每日令牌用量热力图、用量统计、额度历史和预测。需要时可展开模型可用性列表。
 
-将项目聊天标签拖至面板的左侧或右侧边缘可以新建一栏。拖至另一个面板的中央可以将聊天移到该面板。Pult 会为每个项目保存布局。
+在侧边栏中打开不同项目的聊天，即可在同一标签栏中切换。将标签页拖到窗格边缘可并排查看聊天，拖到窗格中央可移入该窗格。Pult 会在启动时恢复共享布局。前往**设置 → 聊天标签页**可自定义外观。单击鼠标中键关闭标签页，按 **Ctrl+Shift+T**（macOS 上为 **⌘+Shift+T**）可重新打开。
+
+| 聊天标签页 | 项目变更 | 账号与令牌用量 |
+| :---: | :---: | :---: |
+| [![标签页预览及宽度、高度、项目名称和图标设置](test/previews/pult-tabs.png)](test/previews/pult-tabs.png) | [![Git 差异视图，三个修改过的文件中勾选了一个准备提交](test/previews/pult-workspace.png)](test/previews/pult-workspace.png) | [![三个账号的剩余额度和每日令牌用量日历](test/previews/pult-accounts.png)](test/previews/pult-accounts.png) |
 
 **语言** 默认跟随操作系统。打开 **设置 → 通用 → 语言**，可手动选择英语、俄语或简体中文，也可恢复 **跟随系统**。系统语言不受支持时使用英语。选择会保存在此设备上，切换语言不会更改当前聊天、草稿或项目名称。
-
-从 0.4.0 升级时，Pult 会将每个项目的对话移入其第一个聊天，并保留会话关联。0.6.0 更改了数据库结构。如需保留回退的可能，请在首次启动新版前退出应用，复制[本地数据库](desktop/README.md#локальные-данные-и-импорт)。
 
 ### 更新 Pult
 
 从 0.11.0 起，打开 **设置 → 更新**。Pult 在启动时及每隔六小时检查一次 GitHub。可关闭自动检查，也可以点击 **立即检查**。点击 **安装** 后才会下载更新。Pult 会验证签名、备份数据并重新启动。安装前请先完成正在运行的任务并保存草稿。更早的版本需要手动安装一次新版。
 
 从 0.9.0 起，选择 **设置 → 备份 → 创建备份**。若版本更早，请退出 Pult 并复制数据库文件夹。卸载应用时请保留本地数据。参阅[恢复说明](desktop/README.md#обновление-и-восстановление)。
+
+## 选择工作模式
+
+| 目标 | 功能 | 工作方式 |
+| --- | --- | --- |
+| 同时查看多处代码 | **Codex 子代理** | 同一账号下最多 8 个子代理可以读取文件并查看 Git。右键点击模型选择器中的“子代理”可调整上限 |
+| 多账号分工 | [编排器](desktop/README.md#оркестратор) | 主模型为选定的 1 至 3 个账号分配任务，也可以要求返工。在聊天右侧查看进度 |
+| 执行常规检查 | [助手与快捷操作](desktop/VERIFICATION.md) | 助手会将首次失败报告给主模型。点击闪电按钮可运行已保存的项目操作 |
+| 本地运行 | [Ollama](desktop/README.md#локальные-модели-в-сборке-из-исходников) | 在独立聊天中使用本机模型或按顺序执行多个步骤。将结果发送给 Codex 前需要确认 |
+| 等待额度重置 | [夜间模式](desktop/README.md#ночной-режим-и-пул-аккаунтов) | 服务可在 12 小时内恢复原会话一次。转交其他账号需预先选择账号池 |
+
+**新团队默认使用共享文件夹。** 启用前请核对成员和项目权限。写入会立即生效，取消任务后修改仍会保留。使用独立副本时，主模型可以请求测试合并后的更改。批准的提案在本机保留 12 小时，重启后仍可使用。选择部分文件时，请重新检查后再应用。主模型始终在原项目中工作。使用编排器时请保持 Pult 运行。此时该聊天无法使用消息队列、后台执行、夜间模式、内置子代理或助手。
+
+设置中还可配置[共享技能](desktop/SKILLS.md)、个人记忆和 [Telegram](desktop/TELEGRAM.md)。请确认允许发送给模型的信息以及机器人可执行的命令。
 
 ## 代理权限
 
@@ -65,16 +83,13 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 - **附件** 可以通过 Ctrl+V 或 ⌘V 粘贴到输入框，也可以直接拖入聊天或点击回形针选择。发送前可预览或移除。每条消息最多添加 6 个文件，支持图片、UTF-8 文本、含文本层的 PDF 和 DOCX。Pult 在本地提取文档文字，并将文字和图片发送给所选账号。添加附件不会授予所在文件夹的访问权限。
 - **长时间回复** 可以超过十分钟。只有当前请求连续十分钟没有活动，Pult 才会停止等待。点击最后一条未完成回复下方的检查按钮，核对接收账号、原问题和部分回复，之后手动发送下一条消息。
 - **补充消息** 可在 Codex 回复时发送。项目聊天支持文件，本地 Codex 聊天支持文本。新的操作会显示在补充消息下方。若未收到确认，请先检查对话再重新发送草稿。
-- **图片查看器** 支持缩放和平移。本地数据库和备份可为每张图片保存最大 512 KiB 的 JPEG 预览。旧附件仍以缩略图打开。
-- **账号** 页面可比较模型、查看过去 24 小时或 7 天的额度使用图表，并选择符合条件的账号。切换前需要确认。
+- **图片查看器** 支持缩放和平移。使用按钮或键盘上的 ← 和 → 浏览代理回复或步骤中的图片。本地数据库和备份可为每张图片保存最大 512 KiB 的 JPEG 预览。旧附件仍以缩略图打开。
+- **账号** 页面可比较模型、查看过去 24 小时或 7 天的额度使用图表，并选择符合条件的账号。请确认所选账号。
 - **工作进度** 实时显示 Codex 的进度说明和操作。展开操作可查看状态、相关文件及耗时（如有）。任务完成后可展开 **步骤**。模型旁会显示耗时以及客户端返回的词元数，统计包含输入上下文。
 
-<details>
-<summary>查看模型选择菜单</summary>
-
-![当前账号的可用模型与推理强度设置](test/previews/pult-models.png)
-
-</details>
+| 推理强度 | 账号可用模型 |
+| :---: | :---: |
+| [![GPT-5.4 的推理强度滑块设为高](test/previews/pult-reasoning.png)](test/previews/pult-reasoning.png) | [![当前账号可用的模型列表](test/previews/pult-models.png)](test/previews/pult-models.png) |
 
 | 操作 | Windows 和 Linux | macOS |
 | --- | --- | --- |
@@ -94,7 +109,7 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 3. 保留需要的消息，或将预览内容替换为最终名单。也可以附上项目笔记。新会话默认选择全部已完成的对话原文，最多 512,000 个 UTF-16 代码单元。
 4. 点击 **携带上下文切换**。聊天中会显示账号切换记录。点击 **已分享的上下文** 可检查或编辑附件。附件会随下一条消息一起发送。
 
-每个账号在每个聊天中都有独立的会话。点击 **返回** 可继续使用上一个账号的会话。随时点击输入框旁的 **+** 即可选择上下文。只有在原聊天中使用相同的配置和登录账号时，才会显示已保存的草稿。
+每个账号在每个聊天中都有独立的会话。点击 **返回** 可继续使用上一个账号的会话。随时点击输入框旁的 **+** 即可选择上下文。确认切换后，当前草稿和附件会转给新账号。新账号原有的草稿文本仍可打开。发送前请核对附件。
 
 若要在本地 Codex 聊天中换用其他账号，请先加载需要的历史消息，然后点击 **在 Pult 中继续**。选择项目和接收账号，在新聊天中检查已加载的文本，再发送下一个问题。原会话及其文件保留在 Codex 中。
 
@@ -122,26 +137,38 @@ Pult 是一款桌面应用，可在同一窗口中使用多个 Codex 账号。�
 
 点击 **创建主题**，自定义颜色、字体、聊天宽度、圆角、透明度、背景和回复动画。可使用图片、GIF 或视频，并[通过 JSON 迁移设置](desktop/README.md#свои-темы)。媒体文件保留在本地。**节能模式** 会暂停动态背景并关闭着色器和文字动画。
 
-| Omarchy | Lucid | 回复特效 |
+保存前可展开预览查看效果。要单独重置某一项设置，请选择 **基础主题** 或 **打开时的值**，然后点击该项旁边的重置箭头。
+
+| 主题选择 | 主题编辑器 |
+| :---: | :---: |
+| [![九款主题和标准主题展开的四种变体](test/previews/pult-themes.png)](test/previews/pult-themes.png) | [![主题实时预览和回复动画设置](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
+
+### 主题预览
+
+所选主题适用于此设备上的所有项目。首次启动时可选择主题，默认选中 Codex。升级会保留已选的主题。可导入的示例有[暮色](desktop/themes/twilight.json)和[纸张](desktop/themes/paper.json)。
+
+| 标准 · 翡翠 | Codex · 深色 | Claude Code · 奶油 |
 | :---: | :---: | :---: |
-| [![新聊天的像素画面](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![半透明聊天面板](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![主题编辑器中的动画选项](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
+| [![薄荷绿色点缀的深色聊天和跨项目标签栏](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![白色点缀的深灰色聊天界面](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![奶油色背景和衬线字体回复](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
+
+| Omarchy · 经典 | Lucid · 橄榄 | Text · 琥珀 |
+| :---: | :---: | :---: |
+| [![带有绿色像素标志的新聊天](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![橄榄色背景上的半透明面板](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![等宽字体与琥珀色提示符](test/previews/pult-text.png)](test/previews/pult-text.png) |
+
+| 石墨 · 钢蓝 | 沙丘 · 沙原 | 港湾 · 海湾 |
+| :---: | :---: | :---: |
+| [![石墨色编织背景与圆角面板](test/previews/pult-graphite.png)](test/previews/pult-graphite.png) | [![浅色聊天界面与山景背景](test/previews/pult-sand.png)](test/previews/pult-sand.png) | [![蓝色聊天面板与山峦剪影](test/previews/pult-harbor.png)](test/previews/pult-harbor.png) |
+
+选择 Claude Code 主题只会改变聊天外观，当前 Codex 模型保持不变。可在助手设置中单独连接 Claude API。
 
 拖动侧边栏右边缘调整宽度，双击可恢复默认宽度。重新启动后将保留设置。
-
-[查看主题选择界面](test/previews/pult-themes.png)。所选主题适用于此设备上的所有项目。首次启动时可选择主题，默认选中 Codex。升级会保留已选的主题。可导入的示例有[暮色](desktop/themes/twilight.json)和[纸张](desktop/themes/paper.json)。
-
-| 标准 | Codex | Claude Code |
-| :---: | :---: | :---: |
-| [![深石墨色和绿色强调色](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![深色 Codex 主题](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![受 Claude Desktop 启发的暖色深色主题](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
-
-所有主题都由 Codex CLI 处理回复。Claude Code 仅提供外观主题。截图为俄语界面，使用示例对话和演示邮箱地址。
 
 ## 账号、额度与数据
 
 - **在池中** 开关可在所有项目中启用或暂停配置。**访问权限** 可限制单个项目可用的配置。重启后仍会保留项目置顶账号。
 - **账号 → 额度记录** 最多显示每个活跃配置最近的 20 条记录。Pult 分别跟踪各个额度周期。CLI 确认所有额度均可用后，才能继续发送消息。
 - Pult 显示 Codex 提供的剩余额度和重置时间。若剩余额度为 100%，且距离重置还有一个完整的周期，Pult 会显示「额度已满」，暂不倒计时。手动填写订阅续订或到期日期，即可查看剩余天数。
-- Pult 使用 ChatGPT 登录。额度用完后会停止发送，不会自动切换到 API 密钥或其他账号。请在服务商处检查超额付费设置。
+- 普通请求在额度耗尽后停止。夜间模式可将任务文本、补充消息、部分回复和可见步骤转给预选账号池中的下一个账号。附件和其他聊天记录不会自动转交。Pult 不会自动切换到 API 计费。
 - 聊天记录、分享的片段和笔记保存在本地未加密的 SQLite 数据库中。发送时 Codex 会收到问题及所选上下文。请勿公开数据库或配置目录。
 - 项目默认只用于整理对话。访问文件需连接工作文件夹。仅连接 Git 进行本地检查不会授予编辑权限。
 
@@ -165,14 +192,19 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-每次推送到 `main`，[GitHub Actions](.github/workflows/desktop.yml) 都会构建并验证 Windows x64 安装程序和免安装版 EXE，随后发布到 [Latest](https://github.com/mote4ka/Pult/releases/latest)。Fedora 44 和 Apple Silicon 用户请使用测试版说明中的跨平台版本链接。
+在 `desktop/` 中运行 `npm run build` 只生成可执行文件。要在 **Windows x64** 上运行测试并生成安装程序，请先安装 Python 3 和桌面版依赖，然后在**仓库根目录**执行以下命令。
 
-要并行构建三个平台的 **Beta Release**，请在推送到 `main` 前，将 `Pult-Release: all` 单独写在最后一次提交说明的末行。也可以在 [Desktop 工作流](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) 中选择 `main` 分支，点击 **Run workflow** 并选择 **Beta Release**，或推送 `vX.Y.Z-beta.N` 标签。稳定版标签 `vX.Y.Z` 将为所有平台生成 **Release** 草稿。参阅[版本、更新渠道和 RPM 安装说明](desktop/README.md#сборки)。
+```sh
+npm run build
+```
+
+[本地构建脚本](desktop/scripts/build-local.mjs)会输出安装程序路径和 SHA-256。安装需要单独启动。[测试与日志](docs/TESTING.md) · [GitHub Actions 构建方式](desktop/README.md#сборки)
 
 ## 文档
 
 以下详细指南均为俄语。
 
+- [文档索引](docs/README.md)
 - [桌面版指南、数据存储与导入](desktop/README.md)
 - [使用场景](docs/PRODUCT.md)和[开发路线图](docs/ROADMAP.md)
 - [架构](docs/ARCHITECTURE.md)和[技术栈](docs/STACK.md)

@@ -45,7 +45,7 @@ pub(crate) struct CopyInfo {
     pub bytes: u64,
 }
 
-fn checksum(path: &Path) -> Result<String> {
+pub(crate) fn checksum(path: &Path) -> Result<String> {
     let mut sha = Sha256::new();
     use std::{fmt::Write, io::Read};
     let mut input = File::open(path).map_err(|_| ACCESS)?;
@@ -208,6 +208,9 @@ impl Store {
             if journal != "delete" {
                 return Err(INVALID);
             }
+            // A proposed source tree is local to this machine and short lived.
+            copy.execute_batch(crate::chat::team::CREATE)?;
+            copy.execute_batch("PRAGMA secure_delete=ON; DELETE FROM team_proposals;")?;
             verify(&copy, "main")?;
             copy.close().map_err(|_| ACCESS)?;
             let hash = checksum(&temp)?;
@@ -300,6 +303,11 @@ impl Store {
             &crate::agent_images::CREATE
                 .replace("EXISTS agent_images", "EXISTS saved.agent_images"),
         )?;
+        db.execute_batch(&crate::chat::team::CREATE.replacen(
+            "EXISTS team_proposals",
+            "EXISTS saved.team_proposals",
+            1,
+        ))?;
         for (lhs, rhs) in [("main", "saved"), ("saved", "main")] {
             if db.prepare(&format!("SELECT type,name,sql FROM {lhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'
                 EXCEPT SELECT type,name,sql FROM {rhs}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))?.exists([])? {
@@ -323,6 +331,7 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?)?;
         // A remote Codex session may contain messages newer than the snapshot.
+        tx.execute("DELETE FROM main.team_proposals", [])?;
         tx.execute("DELETE FROM main.chat_sessions", [])?;
         // Never restore filesystem grants from a backup.
         tx.execute("DELETE FROM main.agent_projects", [])?;
@@ -357,6 +366,35 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+#[test]
+fn pending_edits_are_local_and_never_resurrected_from_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        file: dir.path().join("workspace.sqlite"),
+        source: dir.path().join("unused"),
+    };
+    let db = store.open().unwrap();
+    db.execute_batch("INSERT INTO turns(id,project,profile,identity,text,context,answer,state,error,created,chat)
+        VALUES(1,'first','codex','a','test','','ok','done','',10,'first');
+        INSERT INTO team_proposals VALUES('old','first',1,9999999999,'draft-should-not-leave-workspace');").unwrap();
+    let id = store.backup().unwrap().remove(0).id;
+    let bytes = fs::read(store.copies_dir().unwrap().join(format!("{id}.sqlite"))).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("draft-should-not-leave-workspace"));
+    assert!(db
+        .prepare("SELECT 1 FROM team_proposals")
+        .unwrap()
+        .exists([])
+        .unwrap());
+    store
+        .restore(&id, store.workspace().unwrap().revision)
+        .unwrap();
+    assert!(!db
+        .prepare("SELECT 1 FROM team_proposals")
+        .unwrap()
+        .exists([])
+        .unwrap());
 }
 
 #[test]
@@ -414,7 +452,7 @@ fn restore_previous_copy(previous: i64) {
     };
     let db = store.open().unwrap();
     db.execute_batch(
-        "DROP TABLE agent_images; DROP TABLE profile_proxies; DROP TABLE project_extra_roots; DROP TABLE agent_projects; DROP TABLE agent_defaults;",
+        "DROP TABLE team_proposals; DROP TABLE agent_images; DROP TABLE profile_proxies; DROP TABLE project_extra_roots; DROP TABLE agent_projects; DROP TABLE agent_defaults;",
     )
     .unwrap();
     if previous == 5 {

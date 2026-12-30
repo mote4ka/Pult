@@ -1,5 +1,6 @@
 import Markdown from 'react-markdown'
 import type { Components } from 'react-markdown'
+import { answerUrl } from './AnswerLink'
 import gfm from 'remark-gfm'
 import math from 'remark-math'
 import katex from 'rehype-katex'
@@ -18,7 +19,7 @@ function delimiters(source: string) {
 }
 
 export default function MathMarkdown({ text, components }: { text: string, components: Components }) {
-  return <Markdown skipHtml remarkPlugins={[gfm, math]} rehypePlugins={[[katex, {
+  return <Markdown skipHtml urlTransform={answerUrl} remarkPlugins={[gfm, math]} rehypePlugins={[[katex, {
     trust: false, maxExpand: 500, maxSize: 20, strict: 'ignore', throwOnError: false,
   }]]} components={components}>{delimiters(text)}</Markdown>
 }

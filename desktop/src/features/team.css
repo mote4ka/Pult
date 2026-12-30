@@ -6,7 +6,8 @@
 .team-panel > header,.team-panel > footer,.team-lead,.team-worker > div,.team-content > strong {
   display:flex; align-items:center; gap:9px; flex-wrap:wrap;
 }
-.team-panel > header,.team-panel > footer {padding:14px 20px}
+.team-panel > header,.team-panel > footer {padding:14px 20px; overflow:hidden; scrollbar-gutter:stable}
+.team-panel .team-content {scrollbar-gutter:stable}
 .team-panel > header {border-bottom:1px solid var(--edge)}
 .team-panel > footer {justify-content:flex-end; border-top:1px solid var(--edge)}
 .team-panel > header .icon {margin-left:auto}
@@ -15,7 +16,7 @@
 .team-content label {margin:0}
 .team-mode {display:grid; gap:7px; padding:12px; background:var(--surface); border-radius:12px}
 .team-mode label {display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-weight:550; min-width:0}
-.team-mode select {max-width:100%; min-width:0; flex:1 1 270px; text-overflow:ellipsis}
+.team-mode select {margin:0; max-width:100%; min-width:0; flex:1 1 270px; text-overflow:ellipsis}
 .team-mode .team-confirm {display:grid; grid-template-columns:auto minmax(0,1fr); cursor:pointer}
 .team-confirm input {width:16px; height:16px; accent-color:var(--accent)}
 .team-round[open] summary {margin-bottom:8px}
@@ -53,3 +54,16 @@
 .team-panel .spin {animation:team-spin 1.4s linear infinite}
 @keyframes team-spin {to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.team-panel .spin{animation:none}}
+.team-proposal {display:grid; grid-template-columns:minmax(0,1fr); gap:9px}
+.team-selection,.team-selection label,.team-check-result,.team-check {display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+.team-selection {justify-content:space-between}
+.team-proposal input[type=checkbox] {width:16px; height:16px; accent-color:var(--accent); margin:0; cursor:pointer}
+.team-file {display:grid; grid-template-columns:16px minmax(0,1fr); gap:9px; align-items:start; border-radius:9px; padding:10px; background:var(--surface)}
+.team-file input[type=checkbox] {margin-top:2px}
+.team-check-result details {min-width:0; flex:1 1 190px}
+.team-check-result details[open] {flex-basis:100%}
+.team-proposal > strong {margin-top:5px}
+.team-check select {margin:0; flex:1 1 150px; min-width:0; max-width:100%}
+.team-check input[type=text] {min-width:0; width:110px; flex:1 1 95px}
+.team-panel .warning {color:var(--warning);overflow-wrap:anywhere}
+.team-panel details pre {max-width:100%; min-width:0}

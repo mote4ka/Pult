@@ -877,6 +877,7 @@ async fn run_project(
         )?);
     }
     if let Some(area) = &mut progress.files {
+        area.grant.require_context = team.is_some();
         area.bind(
             &request.operation,
             &request.profile,

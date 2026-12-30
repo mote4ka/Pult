@@ -13,7 +13,7 @@
 .helper-picker :is(input[type=password],select) {width:100%;min-width:0;max-width:100%;padding:8px;border-radius:8px;border:1px solid var(--edge);font-size:14px}
 .helper-picker button {justify-self:start}
 .helper-picker .warning {color:var(--warning)}
-.helper-dialog h2,.helper-main,.verification-link {display:flex;align-items:center;gap:8px}
+.helper-dialog h2,.helper-main {display:flex;align-items:center;gap:8px}
 .helper-main {justify-content:space-between;margin-top:12px;color:var(--dim);font-size:13px;overflow-wrap:anywhere}
 .helper-main strong {color:var(--ink);text-align:right}
 :is(.helper-dialog,.assistant-settings) .actions {margin-top:16px}
@@ -24,9 +24,6 @@
 .assistant-settings select {margin:0}
 .assistant-settings p {margin:8px 0}
 .helper-dialog::backdrop {background:#0005}
-.model-picker .popup .verification-link {display:flex;width:100%;margin-top:6px;border-top:1px solid var(--edge);font-size:12px;gap:7px;min-width:0}
-.verification-link svg {flex:none;width:15px;height:15px}
-.verification-link small {margin-left:auto;color:var(--dim);max-width:48%}
 .compose > .composer-modes, .paired .compose > .composer-modes {
   flex-wrap: nowrap;
   container: modes / inline-size;
@@ -65,4 +62,4 @@
 @container modes (max-width: 280px) {
   .composer-modes > span span { display: none; }
 }
-.model-picker .popup.depth-panel:has(.verification-link) {overflow-y:auto}
+

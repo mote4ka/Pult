@@ -129,9 +129,9 @@ export function Agents({ project, models, review }: Props) {
           <details><summary>Входные данные</summary><p className="local-text">{t.input}</p></details>
         </>}
         {t.error && <p className="warning">{t.error}</p>}
-        {t.state === 'running' && <div className="local-text">{delta || 'Ждём ответ Ollama…'}</div>}
+        {t.state === 'running' && (delta ? <Answer project={project} text={delta} /> : 'Ждём ответ Ollama…')}
         {t.state === 'done' && <>
-          <Answer text={t.answer} />
+          <Answer project={project} text={t.answer} />
           <div className="local-row">
             <button disabled={busy || note !== undefined} onClick={() => {
               write([memory, t.answer].filter(Boolean).join('\n\n'))

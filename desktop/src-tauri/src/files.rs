@@ -257,8 +257,10 @@ impl Store {
                 profile: String::new(),
                 operation: String::new(),
                 prompts: Default::default(),
+                require_context: false,
             },
             writer: None,
+            shared: None,
             seen: HashMap::new(),
             change: None,
         }))
@@ -285,6 +287,7 @@ pub struct FileArea {
     pub(crate) root: std::path::PathBuf,
     pub(crate) grant: Grant,
     pub(crate) writer: Option<crate::writers::Writer>,
+    pub(crate) shared: Option<crate::chat::team::SharedWorker>,
     seen: HashMap<String, String>,
     pub(crate) change: Option<crate::changes::Change>,
 }
@@ -330,7 +333,7 @@ fn public_name(name: &str) -> bool {
 }
 
 impl FileArea {
-    // Team tools only call run() with a relative path. The original grant
+    // Private copies only call run() with a relative path. The original grant
     // remains bound to the user's folder for access and revocation checks.
     pub(crate) fn in_team_copy(mut self, root: &Path) -> Result<Self> {
         self.dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|_| MOVED)?;
@@ -696,7 +699,11 @@ pub(crate) mod tests {
     use crate::providers::{Client, Config, Generation, Progress};
 
     pub(crate) fn fixture() -> (tempfile::TempDir, Store, std::path::PathBuf, String) {
-        let dir = tempfile::tempdir().unwrap();
+        // Absolute paths through hidden directories are intentionally rejected.
+        let dir = tempfile::Builder::new()
+            .prefix("pult-files-")
+            .tempdir()
+            .unwrap();
         let data = dir.path().join("data");
         let project = dir.path().join("project");
         std::fs::create_dir(&data).unwrap();

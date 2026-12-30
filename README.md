@@ -4,11 +4,13 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.30.5 · Development** · [Download for Windows, Apple Silicon and Fedora](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.33.11 · Source** · [Published builds](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
-Project chats show connection progress and save partial replies locally. Independent Codex subagents can use separate accounts and models. Review text before passing a result or resuming an interrupted task with another account.
+Open **Orchestrator** in the model picker to share one task across accounts. For a repeatable test or build, save a [quick action](desktop/VERIFICATION.md#быстрые-действия-проекта) and run it without a model call. This guide describes the source tree. Check the release notes for the version of each download.
 
-![Pult with projects and recent chats on the left, and the active conversation, quota and model picker on the right](test/previews/pult-standard.png)
+[![Atlas and Forma chats side by side in Pult, each with its own account and quota](test/previews/pult-split.png)](test/previews/pult-split.png)
+
+*The screenshots show the English interface with sample projects, chats and account data. Click any image to enlarge it.*
 
 ## Install on Windows, macOS or Fedora
 
@@ -17,7 +19,7 @@ Project chats show connection progress and save partial replies locally. Indepen
 3. Check the email address, workspace and available quota in **Accounts**. The first profile uses your existing Codex CLI sign-in.
 4. Click **New chat**. Click the model beside the send arrow to adjust reasoning with the slider. Click the model name in the popover to switch models. **Settings → General** lets you restore the classic selector.
 
-In **0.26.0**, connect a working folder and open **Workspace** to browse source files, compare changes against HEAD, commit selected files and push the current branch to origin with confirmation. Use **Split view** to open two chats in one project.
+Connect a working folder and open **Workspace** to browse files, compare changes against HEAD and commit selected files. Pult asks for confirmation before pushing the current branch to origin.
 
 **Settings → General → Background agents** lets you run one to four project tasks at a time. Reopen Pult to follow the live reply, send a follow-up or respond to a permission request within three minutes. Enable completion notifications separately.
 
@@ -25,17 +27,33 @@ In **0.26.0**, connect a working folder and open **Workspace** to browse source 
 
 In **Accounts**, explore monthly token usage by day and account, then review usage statistics, quota history and forecasts. Expand model availability when needed.
 
-Drag a project chat tab to either side of a pane to open another column. Drop it into the center to move it to that pane. Pult remembers the layout per project.
+Open chats from different projects in the sidebar to keep their tabs together. Drag a tab to the edge of a pane to work side by side, or drop it in the center to join that pane. Pult restores the shared layout on startup. Customize the tab bar in **Settings → Chat tabs**. Middle-click a tab to close it and press **Ctrl+Shift+T** (**⌘+Shift+T** on macOS) to reopen it.
+
+| Chat tabs | Workspace changes | Accounts and usage |
+| :---: | :---: | :---: |
+| [![Tab preview with controls for width, height, project labels and icons](test/previews/pult-tabs.png)](test/previews/pult-tabs.png) | [![Git diff with one of three changed files selected for commit](test/previews/pult-workspace.png)](test/previews/pult-workspace.png) | [![Three accounts with quota bars and a calendar of daily token usage](test/previews/pult-accounts.png)](test/previews/pult-accounts.png) |
 
 **Language** follows your operating system by default. In **Settings → General → Language**, choose English, Russian or Simplified Chinese, or restore **System default**. Unsupported system languages use English. The setting is saved on this device. Changing it keeps your chat, drafts and project names intact.
-
-When upgrading from 0.4.0, Pult moves each project's conversation into its first chat and keeps the session links. Version 0.6.0 changes the database schema. Before opening the new version, quit Pult and copy the [local database](desktop/README.md#локальные-данные-и-импорт) if you might need to roll back.
 
 ### Update Pult
 
 Since 0.11.0, open **Settings → Updates**. Pult checks GitHub at startup and every six hours. You can turn off background checks or select **Check now**. Click **Install** to download the update. Pult verifies the signature, backs up your data and restarts. Finish running tasks and save your drafts first. For older versions, install a recent build manually once.
 
 Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, quit Pult and copy the database folder. Keep your local data if you uninstall the app. [Recovery instructions](desktop/README.md#обновление-и-восстановление).
+
+## Choose how to run a task
+
+| Goal | Use | What to expect |
+| --- | --- | --- |
+| Explore several parts of a project | **Codex subagents** | Up to eight helpers on one account can read project files and inspect Git. Right-click Subagents in the model picker to set the limit |
+| Split development across accounts | [Orchestrator](desktop/README.md#оркестратор) | The leader assigns and revises tasks for one to three selected accounts. Follow their progress on the right |
+| Run routine checks | [Assistant and quick actions](desktop/VERIFICATION.md) | The assistant reports the first failure to the main model. The lightning button runs saved project actions |
+| Work locally | [Ollama](desktop/README.md#локальные-модели-в-сборке-из-исходников) | Use an installed model in a separate chat or sequence of steps. Review the result before sending it to Codex |
+| Wait for a quota reset | [Night mode](desktop/README.md#ночной-режим-и-пул-аккаунтов) | The service can resume the same session once within 12 hours. Handoff requires a pool selected in advance |
+
+**New teams default to a shared folder.** Check membership and project permissions before enabling it. Writes take effect immediately and survive cancellation. In private copies the leader can request tests of the combined edits. Approved proposals remain available locally for 12 hours across restarts. Select files and recheck a smaller set before applying it. The leader uses the original folder in both modes. Keep Pult open for orchestration. The chat queue, background execution for this chat, night mode, built-in subagents and the assistant are unavailable during orchestration.
+
+Under **Settings**, you can configure [shared skills](desktop/SKILLS.md), personal memory and [Telegram](desktop/TELEGRAM.md). Review which information goes to models and which commands the bot can run.
 
 ## Agent permissions
 
@@ -65,16 +83,13 @@ While a reply is in progress, you can switch projects, open Accounts, send a que
 - **Attachments** can be pasted into the message field with Ctrl+V or ⌘V, dropped onto the chat or selected with the paperclip. Preview or remove files before sending. Each message accepts up to six images, UTF-8 files, PDFs with selectable text or DOCX documents. Pult extracts document text locally and sends it and the images to the selected account. Attaching a file gives no access to its folder.
 - **Long replies** can run past ten minutes. Pult stops waiting after ten minutes without activity on the current turn. Click **Review interrupted request** below the last incomplete reply. Check the recipient, question and partial answer, then send your next message manually.
 - **Follow-ups** go to the running turn. Project chats support files and local Codex chats accept text. New actions appear below your follow-up in the live feed. If Codex does not confirm delivery, check the chat before resending the draft.
-- **Image viewer** supports zoom and pan. The local database and backups can contain a JPEG preview up to 512 KiB per image. Earlier attachments open at thumbnail resolution.
-- **Accounts** shows model availability, quota charts for 24 hours or seven days, and eligible alternatives. You confirm each account switch.
+- **Image viewer** supports zoom and pan. Use the buttons or ← and → to browse images in an agent reply or its steps. The local database and backups can contain a JPEG preview up to 512 KiB per image. Earlier attachments open at thumbnail resolution.
+- **Accounts** shows model availability, quota charts for 24 hours or seven days, and eligible alternatives. Confirm the selected recipient.
 - **Progress** shows live Codex updates. Expand an operation to check its status, files and timing when available. Expand **Steps** after completion. The duration and token count, when available, appear beside the model. The total includes input context.
 
-<details>
-<summary>View the model picker</summary>
-
-![Available models and reasoning effort for the selected account](test/previews/pult-models.png)
-
-</details>
+| Reasoning effort | Account models |
+| :---: | :---: |
+| [![Reasoning slider set to High for GPT-5.4](test/previews/pult-reasoning.png)](test/previews/pult-reasoning.png) | [![Models available for the selected account](test/previews/pult-models.png)](test/previews/pult-models.png) |
 
 | Action | Windows and Linux | macOS |
 | --- | --- | --- |
@@ -94,7 +109,7 @@ Suppose you've discussed a range of names and want the second account to see onl
 3. Keep the relevant messages or replace the preview with your shortlist. Optionally add the project note. A new session defaults to the full text of all completed exchanges, up to 512,000 UTF-16 units.
 4. Choose **Switch with context**. The conversation shows the account change. Click **Shared context** to review or edit the attachment. It goes to the recipient with your next message.
 
-Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Pult shows a saved draft only in its original chat with the same profile and sign-in.
+Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Confirming a switch moves your active draft and attachments to the new recipient. If they already had a draft, you can still open that text. Check the attachments before sending.
 
 To switch accounts in a local Codex chat, load the earlier messages you need and choose **Continue in Pult**. Pick a project and recipient. Review the text in a new chat before sending your next question. The original thread and its files stay in Codex.
 
@@ -122,26 +137,38 @@ Turn on **Winter mode** for falling snow. Move the pointer through the flakes to
 
 Select **Create theme** to change colors, fonts, chat width, corner radii, opacity, backgrounds and reply animations. Use an image, GIF or video and [transfer settings as JSON](desktop/README.md#свои-темы). Your media stays on this device. **Power saver** pauses background motion and disables the shader and letter effects.
 
-| Omarchy | Lucid | Reply effects |
+Expand the preview to see how changes will look before saving. To reset a single setting, choose **Base theme** or **As opened** and click the reset arrow beside that setting.
+
+| Theme picker | Theme editor |
+| :---: | :---: |
+| [![Nine themes with four variants expanded for Standard](test/previews/pult-themes.png)](test/previews/pult-themes.png) | [![Live preview of the Lagoon variant and controls for reply animations](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
+
+### Built-in themes
+
+The selected theme applies to every project on this device. On first launch, choose a theme. Codex is preselected. Existing theme choices are preserved. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
+
+| Standard · Jade | Codex · Dark | Claude Code · Cream |
 | :---: | :---: | :---: |
-| [![Pixel art in a new chat](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![Translucent chat panels](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![Animation controls in the theme editor](test/previews/pult-letters.png)](test/previews/pult-letters.png) |
+| [![Dark chat with mint accents and shared project tabs](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Dark gray chat with a white accent](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Cream background with serif replies](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
+
+| Omarchy · Classic | Lucid · Olive | Text · Amber |
+| :---: | :---: | :---: |
+| [![New chat with a green pixel art logo](test/previews/pult-omarchy.png)](test/previews/pult-omarchy.png) | [![Translucent panels on an olive background](test/previews/pult-lucid.png)](test/previews/pult-lucid.png) | [![Monospaced chat with an amber prompt](test/previews/pult-text.png)](test/previews/pult-text.png) |
+
+| Graphite · Steel | Sand · Dune | Harbor · Bay |
+| :---: | :---: | :---: |
+| [![Rounded panels over a woven graphite pattern](test/previews/pult-graphite.png)](test/previews/pult-graphite.png) | [![Light chat with a mountain backdrop](test/previews/pult-sand.png)](test/previews/pult-sand.png) | [![Blue chat panels over mountain silhouettes](test/previews/pult-harbor.png)](test/previews/pult-harbor.png) |
+
+Codex CLI handles replies in every theme. Choosing the Claude Code theme leaves the model unchanged. Claude API is available separately in the verification assistant.
 
 Drag the sidebar's right edge to resize it. Double-click to reset. Pult remembers the width after restart.
-
-[Preview the theme picker](test/previews/pult-themes.png). The selection applies to every project on this device. On first launch, choose a theme. Codex is preselected. Existing theme choices are preserved. Import examples include [Twilight](desktop/themes/twilight.json) and [Paper](desktop/themes/paper.json).
-
-| Standard | Codex | Claude Code |
-| :---: | :---: | :---: |
-| [![Graphite with a green accent](test/previews/pult-standard.png)](test/previews/pult-standard.png) | [![Dark Codex theme](test/previews/pult-codex.png)](test/previews/pult-codex.png) | [![Warm dark theme inspired by Claude Desktop](test/previews/pult-claude.png)](test/previews/pult-claude.png) |
-
-Codex CLI handles replies in every theme. Claude Code is a visual theme only. Screenshots show the Russian interface with sample conversations and a demo address.
 
 ## Accounts, limits and data
 
 - **In pool** enables or pauses a profile across projects. **Access** limits which profiles can use one project. A pinned account stays pinned after restart.
 - **Accounts → Quota history** lists up to 20 recent events for each active profile. Pult tracks each window separately. Sending resumes once the CLI confirms all limits allow it.
 - Pult shows the remaining quota and reset times reported by Codex. When 100% is available and the reset is a full window away, **Full quota** replaces the provisional countdown. Enter the subscription renewal or end date manually to see the days remaining.
-- Pult uses ChatGPT sign-in. At the limit, sending stops. Pult never switches automatically to an API key or another account. Check paid overage settings with your provider.
+- A regular request stops at the quota limit. An optional night pool can pass the task text, follow-ups, partial replies and visible steps to the next selected account. Attachments and other chat history stay behind. Pult does not switch automatically to API billing.
 - Chat history, shared excerpts and notes are stored locally in unencrypted SQLite. Codex receives your message and selected context when you send. Keep the database and profile folders private.
 - Projects organize chats. File access requires a working folder. Connecting Git for local checks alone grants no editing permissions.
 
@@ -165,14 +192,19 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-Each push to `main` runs [GitHub Actions](.github/workflows/desktop.yml) to build, verify and publish the Windows x64 installer and portable EXE to [Latest](https://github.com/mote4ka/Pult/releases/latest). For Fedora 44 and Apple Silicon, follow the link to the latest cross-platform release in the beta notes.
+In `desktop/`, `npm run build` produces an executable without an installer. On **Windows x64**, install Python 3 and the desktop dependencies first. Run the following command **at the repository root** to test the app and build the installer.
 
-For a three-platform **Beta Release**, put `Pult-Release: all` on its own line at the end of the last commit message before pushing to `main`. You can also select **Desktop → Run workflow → Beta Release** on [main](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml) or push a `vX.Y.Z-beta.N` tag. A stable `vX.Y.Z` tag prepares a draft **Release** for all platforms. [Versions, update channels and RPM installation](desktop/README.md#сборки).
+```sh
+npm run build
+```
+
+The [local build script](desktop/scripts/build-local.mjs) prints the installer path and SHA-256. Installation is a separate step. [Checks and logs](docs/TESTING.md) · [GitHub Actions build modes](desktop/README.md#сборки)
 
 ## Documentation
 
 The detailed guides are in Russian.
 
+- [Documentation index](docs/README.md)
 - [Desktop guide, storage and import](desktop/README.md)
 - [Use cases](docs/PRODUCT.md) and [roadmap](docs/ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md) and [technology stack](docs/STACK.md)

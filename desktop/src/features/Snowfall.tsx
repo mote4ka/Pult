@@ -1,8 +1,7 @@
 import { memo, useEffect, useRef } from 'react'
-import { measureDrifts } from './snowdrifts'
-import type { Point, Powder, Snowdrift } from './snowdrifts'
+import { measureDrifts, snowSurfaces } from './snowdrifts'
+import type { Point, Flake, Snowdrift } from './snowdrifts'
 
-type Flake = Point & { vx: number, vy: number, depth: number, phase: number }
 const turn = Math.PI * 2
 
 // Measure distance to the whole stroke so a quick swipe cannot skip over flakes.
@@ -10,13 +9,17 @@ export function scatter(flakes: Flake[], from: Point, to: Point) {
   const dx = to.x - from.x, dy = to.y - from.y
   const length = Math.hypot(dx, dy)
   if (!length) return
-  const radius = 105
+  const radius = 44
+  const left = Math.min(from.x,to.x) - radius, right = Math.max(from.x,to.x) + radius
+  const top = Math.min(from.y,to.y) - radius, bottom = Math.max(from.y,to.y) + radius
   for (const f of flakes) {
+    if (f.x < left || f.x > right || f.y < top || f.y > bottom) continue
     const along = ((f.x - from.x) * dx + (f.y - from.y) * dy) / (length * length)
     const t = Math.max(0, Math.min(1, along))
     const x = f.x - from.x - dx * t, y = f.y - from.y - dy * t
-    const distance = Math.hypot(x, y)
-    if (distance >= radius) continue
+    const square = x*x + y*y
+    if (square >= radius*radius) continue
+    const distance = Math.sqrt(square)
     const push = Math.min(290, length * 5) * (1 - distance / radius) * (.65 + f.depth * .5)
     f.vx += push * (x / Math.max(distance, 1) + dx / length * .56)
     f.vy += push * (y / Math.max(distance, 1) + dy / length * .56)
@@ -26,30 +29,54 @@ export function scatter(flakes: Flake[], from: Point, to: Point) {
   }
 }
 
-export function fall(f: Flake, dt: number, width: number, height: number, drifts?: Snowdrift[]) {
+export function fall(f: Flake, dt: number, width: number, height: number, drifts: Snowdrift[] = [], drag = Math.exp(-3.3 * dt)) {
   const before = f.y
-  const drag = Math.exp(-3.3 * dt)
   f.vx *= drag
   f.vy *= drag
   f.phase += dt * (.55 + f.depth)
   f.x += (f.vx + 5 + Math.sin(f.phase) * (7 + 11 * f.depth)) * dt
   f.y += (f.vy + 22 + 48 * f.depth) * dt
-  if (f.y > height + 8 || drifts?.some(drift => drift.catchFlake(f.x, before, f.y, f.depth))) {
+  let landed = f.y > height + 8
+  if (!landed && before < f.y) {
+    for (const drift of drifts) {
+      if (drift !== f.source && drift.catchFlake(f.x, before, f.y, f.depth)) {
+        landed = true
+        break
+      }
+    }
+  }
+  if (landed) {
+    if (f.source) return false
     f.y = -8
     f.x = Math.random() * width
     f.vx = f.vy = 0
   }
   if (f.x < -8) f.x = width + 8
   if (f.x > width + 8) f.x = -8
+  return true
 }
 
-function draw(ctx: CanvasRenderingContext2D, f: Flake) {
-  ctx.globalAlpha = .26 + f.depth * .55
-  ctx.beginPath()
-  if (f.depth < .91) {
-    ctx.arc(f.x, f.y, .55 + f.depth * 1.32, 0, turn)
+// Most flakes are dots. Batch them by opacity instead of issuing hundreds
+// of separate fills. Only the larger six-point flakes need stroke paths.
+function draw(ctx: CanvasRenderingContext2D, layers: Flake[][]) {
+  for (let i = 0; i < 6; i++) {
+    const layer = layers[i]!
+    if (!layer.length) continue
+    ctx.globalAlpha = .26 + (i + .5) * .55 * .91 / 6
+    ctx.beginPath()
+    for (const f of layer) {
+      const radius = .55 + f.depth * 1.32
+      ctx.moveTo(f.x + radius, f.y)
+      ctx.arc(f.x, f.y, radius, 0, turn)
+    }
     ctx.fill()
-  } else {
+    layer.length = 0
+  }
+  const stars = layers[6]!
+  if (!stars.length) return
+  ctx.globalAlpha = .8
+  ctx.beginPath()
+  for (const f of stars) {
     const radius = 2.8 + (f.depth - .91) * 22
     for (let i = 0; i < 6; i++) {
       const angle = f.phase * .45 + turn * i / 6
@@ -60,26 +87,9 @@ function draw(ctx: CanvasRenderingContext2D, f: Flake) {
       ctx.lineTo(f.x + .52 * x, f.y + .52 * y)
       ctx.lineTo(f.x + .76 * x + .24 * y, f.y + .76 * y - .24 * x)
     }
-    ctx.stroke()
   }
-}
-
-function drawPowder(ctx: CanvasRenderingContext2D, powder: Powder[], dt: number) {
-  for (let i = powder.length - 1; i >= 0; i--) {
-    const p = powder[i]!
-    p.life -= dt
-    if (p.life <= 0) {
-      powder.splice(i, 1)
-      continue
-    }
-    p.vy += 360 * dt
-    p.x += p.vx * dt
-    p.y += p.vy * dt
-    ctx.globalAlpha = Math.min(.9, p.life * 2)
-    ctx.beginPath()
-    ctx.arc(p.x, p.y, .45 + p.life, 0, turn)
-    ctx.fill()
-  }
+  ctx.stroke()
+  stars.length = 0
 }
 
 export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
@@ -91,11 +101,17 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
     let width = 0, height = 0, frame = 0, last = 0
     let ratio = 0
     const flakes: Flake[] = []
-    const powder: Powder[] = []
+    const loose: Flake[] = []
+    const layers = Array.from({length:7}, () => [] as Flake[])
+    const queue = (f: Flake) => layers[f.depth >= .91 ? 6 : Math.floor(f.depth * 6 / .91)]!.push(f)
+    let nodes: ReturnType<typeof snowSurfaces> | undefined
     const cache = new WeakMap<Element, Snowdrift>()
     let drifts: Snowdrift[] = []
     let dirty = true
-    const invalidate = () => { dirty = true }
+    const invalidate = (records?: MutationRecord[]) => {
+      if (records?.some(r => r.type === 'childList' || r.attributeName === 'class' || r.attributeName === 'aria-pressed')) nodes = undefined
+      dirty = true
+    }
     let previous: PointerEvent | undefined
     const scroll = () => {
       previous = undefined
@@ -113,7 +129,7 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
         if (flakes.length > count) flakes.length = count
         // Preserve the relative positions, motion and rotation of existing snow.
         if (width && height) {
-          for (const f of flakes) {
+          for (const f of [...flakes, ...loose]) {
             f.x *= w / width
             f.y *= h / height
           }
@@ -145,21 +161,29 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       const start = previous && previous.pointerId === event.pointerId && event.timeStamp - previous.timeStamp < 150
         ? previous : event
       scatter(flakes, start, event)
-      if (!dirty) for (const drift of drifts) drift.sweep(start, event, powder)
+      scatter(loose, start, event)
+      if (!dirty) for (const drift of drifts) drift.sweep(start, event, loose)
       previous = event
     }
     const animate = (now: number) => {
+      const w = window.innerWidth, h = window.innerHeight
+      // Cap the transparent backing store on high-DPI and 4K displays.
+      const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(3_000_000 / (w*h)))
+      if (now > last && now - last < 32 && w === width && h === height && scale === ratio) {
+        frame = requestAnimationFrame(animate)
+        return
+      }
       const dt = Math.max(0, Math.min(.05, (now - last) / 1000))
       last = now
-      const w = window.innerWidth, h = window.innerHeight
       if (w <= 0 || h <= 0) {
         previous = undefined
         frame = requestAnimationFrame(animate)
         return
       }
-      resize(w, h, Math.min(window.devicePixelRatio || 1, 2))
+      resize(w, h, scale)
       if (dirty) {
-        const next = measureDrifts(canvas, cache, width, height)
+        nodes ??= snowSurfaces(canvas)
+        const next = measureDrifts(canvas, cache, width, height, nodes)
         const visible = new Set(next)
         for (const drift of drifts) if (!visible.has(drift)) drift.detach()
         drifts = next
@@ -167,11 +191,23 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       }
       ctx.clearRect(0, 0, width, height)
       for (const drift of drifts) drift.paint(ctx, light)
+      // Only our synchronous paint/detach writes are pending here. Don't let
+      // --snow-shape or --snow-inset trigger a new layout pass.
+      changes.takeRecords()
+      const drag = Math.exp(-3.3 * dt)
       for (const f of flakes) {
-        fall(f, dt, width, height, drifts)
-        draw(ctx, f)
+        fall(f, dt, width, height, drifts, drag)
+        queue(f)
       }
-      drawPowder(ctx, powder, dt)
+      let kept = 0
+      for (const f of loose) {
+        if (fall(f, dt, width, height, drifts, drag)) {
+          loose[kept++] = f
+          queue(f)
+        }
+      }
+      loose.length = kept
+      draw(ctx, layers)
       frame = requestAnimationFrame(animate)
     }
     // Batch layout reads into a single frame when the workspace changes.
@@ -183,6 +219,7 @@ export const Snowfall = memo(function Snowfall({ light }: { light: boolean }) {
       changes.disconnect()
       for (const drift of drifts) drift.detach()
       drifts = []
+      nodes = undefined
       previous = undefined
     }
     const visibility = () => {

@@ -1,5 +1,5 @@
 import { locale, statusText, tr, useLanguage } from '../i18n'
-import { Fragment, lazy, memo, Suspense, useState } from 'react'
+import { Fragment, lazy, memo, Suspense, useMemo, useState } from 'react'
 import { splitTimeline } from '../state/timeline'
 import { Check, Copy } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
@@ -9,7 +9,8 @@ import { effortName } from './ModelPicker'
 import type { Turn } from '../ipc/workspace'
 
 import { copyItem, useMenu } from './ContextMenu'
-import { SentImages } from './AgentImages'
+import { AnswerLink, answerUrl } from './AnswerLink'
+import { ImageBrowser, SentImages } from './AgentImages'
 import { Files } from './Attachments'
 import { TurnDetails } from './TokenDetails'
 import { duration, FileChanges, Steps, tokenCount } from './Activity'
@@ -27,12 +28,11 @@ function CopyText({ value, label }: { value: string, label: string }) {
   }}>{status === tr("Copied") ? <Check /> : <Copy />}</button>
 }
 
-export function Answer({ text, animate = false }: { text: string, animate?: boolean }) {
-  const components: Components = {
+export function Answer({ text, project, animate = false }: { text: string, project?: string, animate?: boolean }) {
+  const components = useMemo<Components>(() => ({
     ...(animate && letterBlocks),
     img: ({ alt }) => <span>{alt}</span>,
-    a: ({ href, children }) => href && /^https?:\/\//i.test(href)
-      ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+    a: ({ href, children }) => <AnswerLink key={href} href={href} project={project}>{children}</AnswerLink>,
     table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
     pre: ({ node, children }) => {
       const code = node?.children[0]
@@ -41,15 +41,15 @@ export function Answer({ text, animate = false }: { text: string, animate?: bool
       return <div className="code-block"><div><span>{lang || tr("Code")}</span>
         <CopyText value={raw} label={tr("Copy code")} /></div><pre>{children}</pre></div>
     },
-  }
-  const plain = <Markdown skipHtml remarkPlugins={[gfm]} components={components}>{text}</Markdown>
+  }), [animate, project])
+  const plain = <Markdown skipHtml urlTransform={answerUrl} remarkPlugins={[gfm]} components={components}>{text}</Markdown>
   const formulas = /\$[^$]+\$|\\[([]|```math/.test(text)
   return <div className="prose"><Lettering end={animate ? text.length : 0}>
     {formulas ? <Suspense fallback={plain}><MathMarkdown text={text} components={components} /></Suspense> : plain}
   </Lettering></div>
 }
 
-export const Message = memo(function Message({ turn: t, name, running }: { turn: Turn, name: string, running?: boolean }) {
+export const Message = memo(function Message({ turn: t, name, running, project }: { turn: Turn, project?: string, name: string, running?: boolean }) {
   useLanguage()
   const menu = useMenu()
   const timeline = splitTimeline(t)
@@ -62,17 +62,19 @@ export const Message = memo(function Message({ turn: t, name, running }: { turn:
     {question && <div className="question" title={new Date(t.created).toLocaleString(locale)}>{question}</div>}
     {t.context && <details><summary>{tr("Shared context")}</summary><p>{t.context}</p></details>}
     <div className="answer">
-      {timeline?.replies.map((reply, index, list) => <Fragment key={index}>
-        <Steps steps={t.steps?.slice(list[index - 1]?.after ?? 0, reply.after)} />
-        <div className="follow-up">
-          <Files items={reply.attachments} turn={t.id} />
-          {reply.text && <div className="question">{reply.text}</div>}
-        </div>
-      </Fragment>)}
-      <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
+      <ImageBrowser steps={t.steps}>
+        {timeline?.replies.map((reply, index, list) => <Fragment key={index}>
+          <Steps steps={t.steps?.slice(list[index - 1]?.after ?? 0, reply.after)} />
+          <div className="follow-up">
+            <Files items={reply.attachments} turn={t.id} />
+            {reply.text && <div className="question">{reply.text}</div>}
+          </div>
+        </Fragment>)}
+        <Steps steps={timeline ? t.steps?.slice(timeline.replies.at(-1)?.after) : t.steps} />
+      </ImageBrowser>
       <FileChanges steps={t.steps} />
       <SentImages steps={t.steps} deliveries={t.deliveries} />
-      {t.answer && <Answer text={t.answer} />}
+      {t.answer && <Answer project={project} text={t.answer} />}
       {!running && t.state !== 'done' && <p className="warning">{statusText(t.error) || tr("Incomplete reply")}</p>}
       <div className="answer-meta">
         {t.answer && <CopyText value={t.answer} label={tr("Copy reply")} />}

@@ -1,10 +1,10 @@
 // Optional Windows regression test. Run after the local build with Node 22.13+.
 // Exercise the packaged Tauri IPC path on a disposable WebView and offline CLI.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join, toNamespacedPath } from 'node:path'
+import { dirname, join, toNamespacedPath } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -20,8 +20,12 @@ const folder = join(home, 'project')
 mkdirSync(work, {recursive:true})
 mkdirSync(folder)
 writeFileSync(join(folder,'new.py'),'seed')
+writeFileSync(join(folder,'package.json'),JSON.stringify({name:'review',private:true,scripts:{test:'node --test check.cjs'}}))
+writeFileSync(join(folder,'check.cjs'),`require('node:test')('review',()=>require('node:assert/strict').equal(require('node:fs').readFileSync('new.py','utf8'),'revised'))`)
+assert.equal(spawnSync(process.execPath,['--test','check.cjs'],{cwd:folder,windowsHide:true}).status,1)
 for (const name of ['finish','night-test','orchestrator-test']) writeFileSync(join(work, name), '')
 copyFileSync(join(rust,'target/debug/examples/agent_fixture.exe'), join(home,'codex.exe'))
+copyFileSync(join(home,'codex.exe'),join(home,'pult-probe.exe'))
 writeFileSync(join(data, 'desktop.sound'), '"off"')
 
 const db = new DatabaseSync(join(data, 'desktop.sqlite'))
@@ -39,14 +43,16 @@ db.prepare("INSERT INTO project_files VALUES('first',?,?)").run(folder, fingerpr
 
 const env = {
   SystemRoot:process.env.SystemRoot, WINDIR:process.env.WINDIR,
-  PATH:home, HOME:home, USERPROFILE:home, APPDATA:home, LOCALAPPDATA:home, TEMP:home, TMP:home,
+  ComSpec:process.env.ComSpec, PATHEXT:process.env.PATHEXT,
+  PATH:[home,dirname(process.execPath),join(process.env.SystemRoot,'System32')].join(';'), HOME:home, USERPROFILE:home, APPDATA:home, LOCALAPPDATA:home, TEMP:home, TMP:home,
   PULT_DESKTOP_DATA_DIR:data, PULT_DATA_DIR:join(home,'legacy'), CODEX_HOME:join(home,'.codex'),
   WEBVIEW2_USER_DATA_FOLDER:web,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0 --disable-background-networking --host-resolver-rules="MAP * ~NOTFOUND"',
 }
-const app = spawn(join(rust, 'target/release/pult-desktop.exe'), [], {cwd:home, env, windowsHide:true, stdio:'ignore'})
+const launch = () => spawn(join(rust, 'target/release/pult-desktop.exe'), [], {cwd:home, env, windowsHide:true, stdio:'ignore'})
+let app=launch()
 async function waitFor(probe) {
-  for (let i=0; i<150; i++) {
+  for (let i=0; i<450; i++) {
     if (app.exitCode!==null) throw Error('Pult exited with 0x'+(app.exitCode>>>0).toString(16))
     const result = await probe()
     if (result) return result
@@ -56,7 +62,7 @@ async function waitFor(probe) {
 }
 
 // This function runs only in the newly created test WebView.
-async function send(ids) {
+async function send(ids,resume) {
   const {invoke,transformCallback} = window.__TAURI_INTERNALS__
   const roster = []
   for (const profile of ['codex',...ids]) {
@@ -65,28 +71,60 @@ async function send(ids) {
     roster.push({profile,version:status.version,identity:status.identity})
   }
   const results = []
-  for (const text of ['hello','orchestrator-fixture','solo-fixture','shared-fixture']) {
+  const approvals = []
+  const observations = []
+  if(resume){
+    const proposal=await invoke('pending_team',{chat:'first'})
+    const {token,checks}=proposal.saved.result
+    if(!checks[0].ok || checks[0].check!=='npm:test' || proposal.status.stale) throw Error('Review missing on restart')
+    const paths=['new.py']
+    const apply=()=>invoke('apply_team',{token,paths,operation:crypto.randomUUID(),stream:'__CHANNEL__:'+transformCallback(()=>{})})
+    if(await apply().then(()=>true,()=>false)) throw Error('Subset applied without recheck')
+    const operation=crypto.randomUUID()
+    const stream='__CHANNEL__:'+transformCallback(async message=>{
+      const event=message.message?.event
+      if(event?.kind==='permission' && event.value){
+        const {id,proposal,detail}=event.value
+        const safe=proposal && detail.startsWith('npm test') && detail.endsWith('new.py') && !detail.includes('optional.md')
+        await invoke('answer_permission',{operation,id,decision:safe?'once':'deny'})
+      }
+    })
+    const fresh=await invoke('check_team',{token,selection:{paths,cwd:'.',check:'npm:test'},operation,stream})
+    if(!fresh[0].ok || fresh[0].proof===checks[0].proof || !await apply()) throw Error('Selective review or apply failed')
+    if(await invoke('pending_team',{chat:'first'})) throw Error('Applied proposal was offered again')
+  }
+  for (const text of resume ? ['solo-fixture','shared-fixture'] : ['hello','orchestrator-fixture']) {
     const {revision} = await invoke('workspace')
     const request = {chat:'first',project:'first',text,generation:{model:'test',effort:null},
       fresh:false,context:'',revision,operation:crypto.randomUUID(),...roster[0]}
-    const channel = ()=>'__CHANNEL__:'+transformCallback(()=>{})
+    const channel = ()=>'__CHANNEL__:'+transformCallback(async message=>{
+      const event = message.message?.event ?? message.message
+      if (event?.kind==='checks') observations.push(event.value)
+      if (event?.kind !== 'permission' || !event.value) return
+      const {id,right,detail,proposal} = event.value
+      if(proposal && right==='build' && detail.startsWith('npm test') && detail.includes('new.py')){
+        approvals.push('check')
+        await invoke('answer_permission',{operation:request.operation,id,decision:'once'})
+        return
+      }
+      const probe = right==='terminal' && detail.includes('pult-probe') && detail.includes('--version')
+      if (probe) approvals.push(message.message.slot ?? 0)
+      await invoke('answer_permission',{operation:request.operation,id,decision:probe ? 'once' : 'deny'})
+    })
     if (text==='solo-fixture') {
       await invoke('send_message',{request,stream:channel()})
       continue
     }
-    const mode = text==='shared-fixture' ? 'shared' : 'sources'
+    const mode = text==='shared-fixture' ? null : 'sources'
     const result = await invoke('orchestrate',{request,members:roster.slice(1),mode,stream:channel(),updates:channel()})
+      .catch(error=>{throw Error(JSON.stringify({error,observations}).slice(-2800))})
     results.push(result)
-    if (result?.token) {
-      // Only this disposable project is used to verify manual application.
-      if (!await invoke('apply_team',{token:result.token,operation:crypto.randomUUID(),stream:channel()})) throw Error('Apply failed')
-    }
   }
-  return results
+  return [...results, approvals]
 }
 
 let socket
-try {
+async function connect(web,resume) {
   const portFile = join(web, 'EBWebView','DevToolsActivePort')
   const port = await waitFor(()=>existsSync(portFile) && Number(readFileSync(portFile,'utf8').split('\n')[0]))
   const target = await waitFor(async()=>{
@@ -106,19 +144,49 @@ try {
     }
     socket.send(JSON.stringify({id:++id,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}))
     await waitFor(()=>reply)
-    if (reply.result?.exceptionDetails) throw Error(reply.result.exceptionDetails.exception?.description ?? 'WebView exception')
+    if (reply.result?.exceptionDetails) throw Error(reply.result.exceptionDetails.exception?.description ?? reply.result.exceptionDetails.exception?.value ?? 'WebView exception')
     return reply.result.result.value
   }
   await waitFor(()=>evaluate('!!window.__TAURI_INTERNALS__?.invoke'))
-  const [direct, team, shared] = await evaluate('('+send.toString()+')('+JSON.stringify(ids)+')')
+  if(resume){
+    // A user edit during downtime must be reported without overwriting it.
+    const conflict=await evaluate("window.__TAURI_INTERNALS__.invoke('pending_team',{chat:'first'}).then(p=>p.status)")
+    assert.equal(conflict.stale,true)
+    assert.deepEqual(conflict.changed,['new.py'])
+    assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'local edit')
+    writeFileSync(join(folder,'new.py'),'seed')
+  }
+  return await evaluate('('+send.toString()+')('+JSON.stringify(ids)+','+resume+')')
+}
+try {
+  const [direct,team,checks]=await connect(web,false)
+  assert.deepEqual(checks,['check','check'])
+  assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'seed')
+  assert.equal(team.checks[0].ok,true)
+  const steps=JSON.parse(db.prepare('SELECT steps FROM turn_details WHERE turn=2').get().steps)
+  assert.equal(steps.find(s=>s.id==='project:208')?.status,'failed')
+  assert.equal(steps.find(s=>s.id==='project:209')?.status,'done')
+  socket.close()
+  app.kill()
+  await new Promise(resolve=>app.once('exit',resolve))
+  writeFileSync(join(folder,'new.py'),'local edit')
+  env.WEBVIEW2_USER_DATA_FOLDER=join(home,'restart')
+  app=launch()
+  const [shared,approvals]=await connect(env.WEBVIEW2_USER_DATA_FOLDER,true)
+  assert.equal(existsSync(join(folder,'optional.md')),false)
+  assert.deepEqual(approvals,[0,2])
   assert.equal(direct,null)
   assert.deepEqual(team.previous[0].tasks.map(t=>t.slot), [3,1,2])
   assert.deepEqual(team.tasks.map(t=>t.slot), [1])
-  assert.equal(team.edits.length,1)
-  assert.match(team.edits[0].diff,/\+revised/)
+  assert.equal(team.edits.length,2)
+  assert.match(team.edits.find(e=>e.path==='new.py').diff,/\+revised/)
   assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'revised')
   assert.equal(readFileSync(join(folder,'leader.txt'),'utf8'),'leader')
   assert.equal(readFileSync(join(folder,'worker.txt'),'utf8'),'shared')
+  assert.equal(shared.report, '')
+  assert.equal(shared.approved, true)
+  assert.deepEqual(shared.conflicts, [])
+  assert.deepEqual(shared.tasks.map(t=>t.slot), [2])
   assert.deepEqual(shared.written,['worker.txt'])
   assert.equal(shared.token,null)
   assert.equal(readFileSync(join(folder,'solo.txt'),'utf8'),'ordinary turn')
@@ -138,7 +206,7 @@ try {
     assert.ok(text.includes(JSON.stringify(['ui','api','docs'][index])))
     assert.ok(!text.includes('Leader: 5h'))
   }
-  console.log('Verified three parallel workers, revision of untracked code, single patch application, shared writes and a normal writable turn on the same thread')
+  console.log('Verified failed check, worker fix, passing check before apply, restart, external edit conflict, subset recheck, selective apply, three parallel workers, revision of untracked code, single patch application, shared writes, leader and worker command approvals and a normal writable turn on the same thread')
 } finally {
   socket?.close()
   if (app.exitCode===null) app.kill()

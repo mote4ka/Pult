@@ -1,6 +1,6 @@
-import { orchestratedSend, resetTeam, sameWorker, teamBusy, teamPending, useOrchestrator, useTeams, stopTeam } from '../state/team'
+import { useRestoreTeam, orchestratedSend, resetTeam, sameWorker, teamBusy, teamPending, useOrchestrator, useTeams, stopTeam } from '../state/team'
 import { TeamPanel, teamLabel } from './TeamPanel'
-import { SkillPicker } from './Skills'
+import { useSkillCompletion } from './SkillCompletion'
 import { HelperPicker } from './HelperPicker'
 import { helperName, useAssistant } from '../state/helpers'
 import { eligiblePool, PoolPicker, usePool } from './AccountPool'
@@ -8,7 +8,7 @@ import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Bot, Network, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, WandSparkles, Workflow, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, Bot, Network, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, Workflow, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastDelivered, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
@@ -62,6 +62,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
   const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
   const detached = service && !job
+  const restoringTeam=useRestoreTeam(chat.id,project.id,data?.draftScope,draftKey)
   const teamJob = useTeams(s => s.jobs[chat.id])
   const teaming = teamBusy(teamJob)
   const active = !!job || !!service || teaming
@@ -107,11 +108,6 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   useEffect(() => { if (!target || target.id !== profile?.id) setExtra(undefined) }, [target,profile])
   const delegation = useDelegation(consultScope)
   const subagents = !orchestrating && delegation.selected
-  const [skillPanel, showSkills] = useState('')
-  function closeSkills() {
-    showSkills('')
-    requestAnimationFrame(() => input.current?.focus())
-  }
   const [helperPanel, showHelper] = useState('')
   const assistant = useAssistant(consultScope,models)
   const linked = !!project.files && !project.blocked.includes(current.id)
@@ -164,12 +160,14 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const hasInput = !!text.trim() || !!files.length
   const shortcut = actions && !files.length && !preparing && !sending && !busy
     ? /^\/(actions|build|test)$/i.exec(text.trim())?.[1]?.toLowerCase() : undefined
+  const skills = useSkillCompletion(input, attachEnabled && !sending && !shortcut ? current.id : undefined,
+    consultScope, text, next => updateDraft({text: next}))
   const queues = routing.book.queues
   const queue = queues.chats.get(chat.id)
   const route = { chat: chat.id, project: project.id, profile: current.id, identity: current.identity }
   const same = !!profile && !changed && !!account?.identity && account.identity === current.identity &&
     (!queue || sameRecipient(queue, route))
-  const canQueue = !orchestrating && !teamPending(teamJob) && !overnight && !shortcut && !queues.loadingFailed && !preparing && hasInput && same && !detached && !fresh && !attachment &&
+  const canQueue = !restoringTeam && !orchestrating && !teamPending(teamJob) && !overnight && !shortcut && !queues.loadingFailed && !preparing && hasInput && same && !detached && !fresh && !attachment &&
     (!job || (!job.ending && !job.steering && job.profile === current.id && job.identity === current.identity)) &&
     !(hasImages && selection.model?.images === false)
   const loading = chat.turns !== rows.length && !error
@@ -177,14 +175,14 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const teamAccountsMatch = team && [team.input.leader,...(team.involved ?? team.tasks.map(t=>t.slot)).map(slot=>team.input.members[slot-1]!)].every(m =>
     choices.some(p=>p.id===m.profile) && !project.blocked.includes(m.profile) &&
     accounts[m.profile]?.identity===m.identity && accounts[m.profile]?.version===m.version)
-  const canPlan = teamIdle && !!account?.ready && !!selection.allowed && !changed
+  const canPlan = !restoringTeam && teamIdle && !!account?.ready && !!selection.allowed && !changed
   const poolChanged = orchestrating && (!linked || settings.members.some(m=>!pool.options.some(o=>sameWorker(m,o))))
   const teamInput = {
     scope:consultScope, chat:chat.id, members:settings.members, mode:settings.mode,
     leader:{profile:current.id,identity:current.identity,version:account?.version ?? ''},
     generation:{model:selection.model?.id ?? '',effort:selection.effort,serviceTier:speed.tier},
   }
-  const canSend = !awaitingPatch && (!teaming || (job && team?.phase!=='running' && !team?.permission && !team?.stopping)) &&
+  const canSend = !restoringTeam && !awaitingPatch && (!teaming || (job && team?.phase!=='running' && !team?.permission && !team?.stopping)) &&
     (!!shortcut || (!overnight || pool.ready) && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
       ? canSteer(job, profile?.id, account?.identity)
       : selection.allowed && account?.ready && chat.turns === rows.length && (!orchestrating || canPlan && !poolChanged)))
@@ -411,7 +409,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
         {rows.map((t, i) => <Fragment key={t.id}>
           {i > 0 && rows[i - 1]!.profile !== t.profile &&
             <AccountChange from={accountName(rows[i - 1]!.profile)} to={accountName(t.profile)} />}
-          <Message turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
+          <Message project={project.id} turn={t} name={accountName(t.profile)} running={service?.turn === t.id} />
         </Fragment>)}
         {interrupted && !active && !attachment &&
           <div className="resume-request">
@@ -443,7 +441,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           {job.text && <div className="question">{job.text}</div>}
           {job.profile !== profile?.id && <small>{tr("Replying")} {profiles.find(p => p.id === job.profile)?.name}</small>}<div className="answer streaming">
             <Activity job={job} />
-            {answer && <Answer text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
+            {answer && <Answer project={project.id} text={answer} animate={effect !== 'classic' && effect !== 'none'} />}
           </div>
         </article>}
       </div>
@@ -456,6 +454,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
         open={type=>type==='team' ? showTeam(consultScope) : showPanel(consultScope)}/>}
     </div>
     <div className="dock">
+      {!team && teamJob?.error && teamPending(teamJob) && <small className="warning">{teamJob.error}</small>}
       {teamJob && !team && !teaming && teamPending(teamJob) &&
         <button type="button" className="plain team-status" onClick={()=>resetTeam(teamJob)}>
           <Workflow/>{tr('Discard the previous account’s team plan and patches')}
@@ -467,7 +466,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           {awaitingPatch && ' · '+tr('Review changes')}
         </span>
       </button>}
-      {team && teamPermission && teamPanel!==consultScope && <PermissionCard prompt={teamPermission} operation={team.operation}
+      {team && teamPermission && teamPanel!==consultScope && <PermissionCard local={team.phase==='checking'} prompt={teamPermission} operation={team.operation}
         key={teamPermission.id} profile={accountName(team.input.members[(team.permissionSlot ?? 0)-1]?.profile ?? current.id)} project={project.name}/>}
       {poolChanged && !active && !awaitingPatch && <button className="plain warning" onClick={()=>showTeam(consultScope)}>
         {tr('The pool changed. Review the accounts before sending.')}
@@ -499,7 +498,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           {incompatible && <small className="warning" role="alert">{tr('This model does not accept images.')}</small>}
         </>}
         {(orchestrating || helperLabel || overnight || subagents) && <div className="composer-modes">
-          {orchestrating && <button type="button" className="plain assistant-mode" onClick={()=>showTeam(consultScope)}
+          {orchestrating && <button type="button" className="plain assistant-mode" aria-label={tr('Orchestrator')} aria-pressed onClick={()=>showTeam(consultScope)}
             title={settings.members.map(m=>accountName(m.profile)).join(', ')}>
             <Workflow aria-hidden/><strong>{tr('Orchestrator')} · {settings.members.length}{settings.mode==='shared' && ' · '+tr('Shared folder')}</strong>
           </button>}
@@ -517,16 +516,17 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
         </div>}
         {overnight && <PoolPicker pool={pool} first={accountName(current.id)} blocked={sourceBlocked}/>}
         {waiting && <PendingNight entry={waiting}/>}
-        <textarea ref={input} data-file-paste={composerId}
+        {skills.list}
+        <textarea ref={input} {...skills.props} data-file-paste={composerId}
           onPaste={e => {
             if (!e.clipboardData.files?.length) return
             e.preventDefault()
             void addFiles(Array.from(e.clipboardData.files))
           }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
           placeholder={detached || job?.queued || team?.phase==='running' || awaitingPatch ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
-          disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
+          disabled={!profile || !!changed || !account?.identity} onChange={e => { updateDraft({ text: e.target.value }); skills.inspect(e.currentTarget) }}
           onKeyDown={e => {
-            if (e.nativeEvent.isComposing || e.repeat) return
+            if (e.nativeEvent.isComposing || skills.keyDown(e) || e.repeat) return
             if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
               e.preventDefault()
               stop()
@@ -541,22 +541,21 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
           <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing || sending} />
-          {attachEnabled && <button type="button" className="icon" aria-label={tr('Choose a skill')}
-            title={tr('Choose a skill')} disabled={sending} onClick={() => showSkills(consultScope)}><WandSparkles /></button>}
+
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
             aria-label={tr("New session")} aria-pressed={fresh} disabled={active}
             onClick={() => setBundle({ ...noBundle, scope, fresh: !fresh })}><RotateCcw /></button>}
           {!changed && !fresh && lastReply && <WindowMeter usage={lastReply.contextInfo?.window} />}
           {attachEnabled && <DraftIndicator book={routing.book} draftKey={key} draft={draft} open={manageDrafts} />}
           <ModelPicker speed={speed} chat={chat} models={models} disabled={!!changed || teaming} nextRequest={active}
-            verifier={{name:helperLabel, open:()=>showHelper(consultScope)}} />
+            verifier={{name:helperLabel, open:()=>showHelper(consultScope)}}
+            delegation={!orchestrating && <SubagentToggle {...delegation} disabled={!attachEnabled} />}
+            orchestrator={attachEnabled ? { active:orchestrating, count:settings.members.length,
+              pending:consultations, open:()=>showTeam(consultScope) } : undefined} />
           {nightReady && !orchestrating && !awaitingPatch && !active && !waiting && <button className="icon subagent-toggle" type="button"
             disabled={!attachEnabled} aria-pressed={overnight} title={tr('Night mode for the next request')}
             aria-label={tr('Night mode for the next request')} onClick={()=>arm(overnight ? '' : consultScope)}><Moon /></button>}
-          {!orchestrating && <SubagentToggle {...delegation} disabled={!attachEnabled} />}
-          {attachEnabled && <button type="button" className="icon subagent-toggle consult-open" aria-pressed={orchestrating}
-            aria-label={tr('Orchestrator')} title={tr('Orchestrator')} onClick={()=>showTeam(consultScope)}>
-            <Workflow/>{consultations>0 && <span>{consultations}</span>}</button>}
+
           <AfterTasks key={'after:' + key} chat={chat.id} project={project.id} disabled={!canQueue} enqueue={enqueue} />
           {job && !orchestrating && <button type="button" className="plain enqueue" disabled={!canQueue} onClick={() => enqueue()}
             title={tr('Send after this reply · Ctrl+Enter')} aria-keyshortcuts="Control+Enter Meta+Enter">
@@ -569,17 +568,12 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
       </div>
       {!chat.turns && !pending && openImport && <button className="plain import-inline" onClick={openImport}><ArrowDownToLine />{tr("Import history")}</button>}
     </div>
-    {skillPanel === consultScope && profile && attachEnabled && !sending && <SkillPicker key={consultScope}
-      profile={profile} text={text} close={closeSkills} insert={next => {
-        updateDraft({ text: next })
-        closeSkills()
-      }} />}
     {helperPanel === consultScope && profile && !changed && <HelperPicker key={consultScope}
       scope={consultScope} models={models} main={selection.model?.label ?? chat.model ?? ''}
       linked={linked} close={()=>showHelper('')} />}
     {teamPanel === consultScope && profile && account && data && !changed && <TeamPanel key={consultScope}
       accounts={accounts} input={teamInput} permission={teamPermission} options={pool.options} team={team} name={accountName} project={project.name} close={()=>showTeam('')}
-      settings={settings} linked={linked} consultations={consultations} consult={()=>{showTeam('');showPanel(consultScope)}}
+      policy={data.permissions} projectId={project.id} settings={settings} linked={linked} consultations={consultations} consult={()=>{showTeam('');showPanel(consultScope)}}
       ready={canPlan} canApply={teamIdle && !!teamAccountsMatch}/>}
     {panel === consultScope && profile && data && !changed && <Consultations key={consultScope}
       chat={chat.id} scope={consultScope} project={project} revision={data.revision} profiles={choices} accounts={accounts}

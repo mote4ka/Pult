@@ -174,9 +174,9 @@ main.chat-page { --chat-inset: 20px; display: flex; flex-direction: column; padd
   .grid-row { grid-template-columns: minmax(130px,1fr) 142px 117px 54px; gap: 8px; }
   .columns .limits { display: none; }
   .account .limits { grid-row: 2; grid-column: 1 / -1; }
-  .limits .usage { display: flex; column-gap: 16px; row-gap: 5px; flex-wrap: wrap; align-items: center; }
-  .limits .quota { width: 250px; margin: 0; }
-  .limits .timestamp { margin-top: 0; }
+  .limits .usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,max(240px, 45%)),1fr)); gap: 5px 16px; align-items: center; }
+  .limits .usage > :not(.quota) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+  .limits .quota { min-width: 0; margin: 0; }
   .limits details[open] { width: 100%; }
 }
 .handoff { width: min(570px, 94vw); padding: clamp(12px, 4vw, 24px); overflow-wrap: anywhere; }
@@ -247,7 +247,6 @@ aside :is(button, input):focus-visible { outline-offset: -2px; }
 .nav-row .reveal.second { right: 32px; }
 .nav-row:hover .reveal, .nav-row:focus-within .reveal { opacity: 1; }
 .nested button.entry { padding-left: calc(var(--nav-inset) + var(--nav-step)); }
-.nested .thread .entry svg { display: none; }
 .chat-folder .thread button.entry { padding-left: calc(var(--nav-inset) + 2 * var(--nav-step)); }
 .chat-folder .entry small { font-size: 11px; color: var(--quiet); }
 .folder-group:has(.nested:not(:empty)) { margin-bottom: 5px; }
@@ -317,7 +316,19 @@ main.chat-page:has(> .paired) { --chat-inset: 12px; }
 .prose ol { list-style-type: decimal; }
 .prose li { margin: .32em 0; }
 .prose li::marker { color: var(--dim); }
-.prose a { color: var(--link); text-underline-offset: 3px; text-decoration: underline; }
+.prose button.local-link {
+  position: relative; display: inline-block; max-width: 100%;
+  padding: 0; padding-inline-start: 1.25em; background: none; border: 0; border-radius: 3px;
+  font: inherit; white-space: normal; text-align: inherit; overflow-wrap: anywhere;
+}
+.prose a, .prose button.local-link { color: var(--link); text-underline-offset: 3px; text-decoration: underline; }
+.prose button.local-link:enabled:hover { background: color-mix(in srgb, var(--link), transparent 88%); }
+/* Keep the icon beside the first line even when a long filename wraps. */
+.prose .local-link > svg {
+  position: absolute; inset-inline-start: 0; top: .3em; top: calc(.5lh - .5em);
+  width: 1em; height: 1em;
+}
+.prose .link-notice { margin-inline-start: .45em; color: var(--dim); }
 .prose blockquote { border-left: 3px solid var(--quiet); padding-left: 14px; color: var(--dim); }
 .prose code { font: .9em/1.6 Consolas, Menlo, monospace; }
 .prose :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--bubble); }
@@ -532,6 +543,13 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
 }
 
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@container (min-width: 651px) {
+  .account-actions { justify-content: flex-end; }
+}
+@container (max-width: 500px) {
+  .grid-row { grid-template-columns: minmax(0,1.3fr) minmax(0,1.12fr) minmax(0,1fr) 54px; overflow-wrap: anywhere; }
+  .grid-row .limits .quota { max-width: 100%; }
+}
 @container (max-width: 650px) {
   .summary, .setup-bar, .setup-command { align-items: flex-start; flex-direction: column; }
   .setup-card li:not(:last-child)::after { margin: 0 6px; }

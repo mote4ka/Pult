@@ -1,8 +1,8 @@
 export type Point = { x: number, y: number }
-export type Powder = Point & { vx: number, vy: number, life: number }
+export type Flake = Point & { vx: number, vy: number, depth: number, phase: number, source?: Snowdrift }
 
 const spacing = 3
-const brush = 23
+const brush = 11
 
 // Heights are in CSS pixels. A ledge keeps its profile as it moves or resizes.
 export class Snowdrift {
@@ -76,12 +76,13 @@ export class Snowdrift {
     return true
   }
 
-  sweep(from: Point, to: Point, powder: Powder[]) {
+  sweep(from: Point, to: Point, loose: Flake[]) {
     if (Math.min(from.y, to.y) > this.top + brush || Math.max(from.y, to.y) < this.top - this.depth - brush) return
     const dx = to.x - from.x, dy = to.y - from.y
     const lengthSq = dx * dx + dy * dy
     const start = Math.max(0, Math.ceil((Math.min(from.x, to.x) - brush - this.left) / this.step))
     const end = Math.min(this.heights.length - 1, Math.floor((Math.max(from.x, to.x) + brush - this.left) / this.step))
+    let lastReleased = -Infinity
     for (let i = start; i <= end; i++) {
       const amount = this.heights[i]!
       if (!amount) continue
@@ -89,13 +90,15 @@ export class Snowdrift {
       const t = lengthSq ? Math.max(0, Math.min(1, ((x - from.x) * dx + (y - from.y) * dy) / lengthSq)) : 0
       const distance = Math.hypot(x - from.x - dx * t, y - from.y - dy * t)
       if (distance >= brush) continue
-      const removed = amount * Math.min(1, (brush - distance) / 9)
+      const removed = amount * Math.min(1, (brush - distance) / 4)
       this.heights[i] = amount - removed
       this.outline = undefined
-      if (removed > .35 && powder.length < 120 && Math.random() < .65) {
-        powder.push({ x, y, life: .38 + Math.random() * .32,
+      if (removed > .35 && x - lastReleased >= 10) {
+        lastReleased = x
+        if (loose.length >= 100) loose.shift()
+        loose.push({ x, y, source: this, depth: .35 + Math.random() * .65, phase: Math.random() * 2 * Math.PI,
           vx: Math.max(-120, Math.min(120, dx * 6)) + (Math.random() - .5) * 85,
-          vy: -48 - Math.random() * 85 })
+          vy: -90 - Math.random() * 50 })
       }
     }
   }
@@ -142,7 +145,13 @@ const surfaces = [
   '.account-suggestion', '.account-actions button', '.quota-settings', '.note p', '.setup-command',
 ].join(',')
 
-export function measureDrifts(canvas: HTMLCanvasElement, cache: WeakMap<Element, Snowdrift>, width: number, height: number) {
+export function snowSurfaces(canvas: HTMLCanvasElement) {
+  return canvas.parentElement!.querySelectorAll<HTMLElement>(surfaces)
+}
+
+export function measureDrifts(canvas: HTMLCanvasElement, cache: WeakMap<Element, Snowdrift>, width: number, height: number,
+  nodes = snowSurfaces(canvas)) {
+  const clips = new Map<Element, DOMRect>()
   const drifts: Snowdrift[] = []
   function place(node: HTMLElement, x: number, y: number, length: number, depth: number, inset?: number) {
     let drift = cache.get(node)
@@ -154,12 +163,16 @@ export function measureDrifts(canvas: HTMLCanvasElement, cache: WeakMap<Element,
     drifts.push(drift)
   }
 
-  for (const node of canvas.parentElement!.querySelectorAll<HTMLElement>(surfaces)) {
+  for (const node of nodes) {
     const rect = node.getBoundingClientRect()
     if (rect.top < 3 || rect.top >= height || rect.width < 28 || !rect.height) continue
     const clip = node.closest('.archive, .tree')
     if (clip) {
-      const bounds = clip.getBoundingClientRect()
+      let bounds = clips.get(clip)
+      if (!bounds) {
+        bounds = clip.getBoundingClientRect()
+        clips.set(clip, bounds)
+      }
       if (rect.top < bounds.top || rect.top >= bounds.bottom) continue
     }
     const radius = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0

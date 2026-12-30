@@ -1,5 +1,6 @@
 mod analytics;
 mod agent_images;
+mod answer_links;
 mod attachments;
 mod changes;
 mod chat;
@@ -212,7 +213,6 @@ pub fn run() {
         .manage(Runtime::default())
         .manage(Approvals::default())
         .manage(chat::consultation::Consent::default())
-        .manage(chat::team::Board::default())
         .setup(|app| {
             let dir = data_dir("PULT_DESKTOP_DATA_DIR", || app.path().app_local_data_dir())?;
             let legacy = data_dir("PULT_DATA_DIR", || {
@@ -244,6 +244,7 @@ pub fn run() {
             ollama::ollama_chat,
             proxy::test_proxy,
             proxy::proxy_login,
+            answer_links::open_local_link,
             workbench::browse_project,
             workbench::git_overview,
             workbench::git_patch,
@@ -311,6 +312,8 @@ pub fn run() {
             chat::consultation::approve_consultation,
             chat::consultation::consult,
             chat::team::orchestrate,
+            chat::team::pending_team,
+            chat::team::check_team,
             chat::team::apply_team,
             chat::team::discard_team,
             cancel_turn

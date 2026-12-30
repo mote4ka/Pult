@@ -33,7 +33,7 @@ impl Language {
             .unwrap_or_default()
     }
 
-    pub fn home(self) -> [[&'static str; 3]; 3] {
+    pub fn home(self) -> [[&'static str; 3]; 4] {
         [
             [
                 self.t("📁 Проекты", "📁 Projects", "📁 项目"),
@@ -49,6 +49,11 @@ impl Language {
                 self.t("⚙️ Настройки", "⚙️ Settings", "⚙️ 设置"),
                 self.t("🌐 Язык", "🌐 Language", "🌐 语言"),
                 self.t("❓ Помощь", "❓ Help", "❓ 帮助"),
+            ],
+            [
+                self.t("👤 Аккаунт", "👤 Account", "👤 账号"),
+                self.t("🧠 Модель", "🧠 Model", "🧠 模型"),
+                self.t("👥 Субагенты", "👥 Subagents", "👥 子代理"),
             ],
         ]
     }
@@ -67,7 +72,7 @@ impl Language {
 // Older Telegram keyboards can remain visible after changing the language.
 // Match only complete button captions so ordinary prompts are never rewritten.
 pub(super) fn shortcut(text: &str) -> &str {
-    const COMMANDS: [&str; 9] = [
+    const COMMANDS: [&str; 12] = [
         "/projects",
         "/chats",
         "/history",
@@ -77,6 +82,9 @@ pub(super) fn shortcut(text: &str) -> &str {
         "/settings",
         "/language",
         "/help",
+        "/account",
+        "/model",
+        "/subagents",
     ];
     for (lang, _, _) in LANGUAGES {
         if let Some(i) = lang.home().iter().flatten().position(|v| *v == text) {

@@ -197,3 +197,9 @@
   [data-motion=on] .depth-model strong, [data-motion=on] .depth-stops,
   [data-motion=on] .model-picker .pick strong { transition: color 180ms, background-color 180ms, box-shadow 180ms, scale 180ms, opacity 120ms; }
 }
+.model-picker .popup.depth-panel:has(.model-tools) { overflow-y: auto; }
+.model-tools { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--edge); }
+.model-tools button.plain { height: 33px; gap: 8px; padding-inline: 8px; font-size: 13px; }
+.model-tools svg { width: 16px; height: 16px; flex: none; color: var(--dim); }
+.model-tools small { margin-left: auto; max-width: 46%; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-tools [aria-pressed=true] :is(svg,small) { color: var(--mint); }

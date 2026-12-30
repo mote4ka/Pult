@@ -8,7 +8,7 @@
 
 ## Запуск чата этапа 0
 
-Нужны Node.js 22.13+ с `node:sqlite`, [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/setup). Для работы с двумя сервисами установите оба. Дополнительных npm-зависимостей у прототипа нет.
+Для запуска нужен Node.js 22.13+ с `node:sqlite`. Для локального диалога подойдёт [Ollama](#первый-диалог-без-api-ключа). Для облачного чата установите [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/setup). Для работы с обоими облачными сервисами установите оба клиента. Дополнительных npm-зависимостей у прототипа нет.
 
 - На Windows откройте `Pult.cmd`. На macOS из папки проекта запустите `sh Pult.command`. Универсальная команда — `npm start`.
 - Адрес — [http://127.0.0.1:43177/](http://127.0.0.1:43177/). Для запуска без открытия браузера используйте `node src/server.mjs`. Переменная `PULT_PORT` позволяет выбрать другой свободный порт.

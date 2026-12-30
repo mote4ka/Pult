@@ -188,17 +188,18 @@ export function PermissionCard({ prompt, operation, project, profile, local }: {
     <header><Shield size={18} /><strong>{prompt.conflict ? tr('File in use by another task') : tr(permissionLabels[prompt.right])}</strong></header>
     <small>{project} · {profile} · {tr('Expires in 3 minutes')}</small>
     <pre dir="ltr" tabIndex={0}>{prompt.detail}</pre>
+    {prompt.proposal && <p className="warning">{tr('Run proposed code in a temporary copy? This approval applies only to this check.')}</p>}
     {prompt.host && <p className="warning">{local ? tr('This program can access files outside the project and the network. Output stays in Pult.') : tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
     {prompt.conflict ? <p className="warning">{tr('Writing now: {0}', taskName(prompt.conflict))}<br />
       {tr('Waiting: {0}', taskName(operation))}<br />{tr('Wait up to a minute. Changed files must be read again.')}</p>
-      : <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}
+      : !prompt.proposal && <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}
     {prompt.once.length > 0 && <div className="permission-extra">
       {tr('Additional permissions for this run only')} · {prompt.once.map(key => tr(permissionLabels[key])).join(' · ')}
     </div>}
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="permission-buttons">
       <button disabled={working} onClick={() => answer('deny')}>{tr('Decline')}</button>
-      {!prompt.conflict && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>}
+      {!prompt.conflict && !prompt.proposal && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>}
       <button className="primary" disabled={working} onClick={() => answer('once')}>{prompt.conflict ? tr('Wait for file') : tr('Allow once')}</button>
     </div>
   </section>

@@ -4,7 +4,7 @@ import { thinkingMessages } from '../messages'
 import { useEffect, useMemo, useState } from 'react'
 import { Network, Asterisk, ChevronRight, FilePenLine, FileSearch, FolderOpen, Globe, Images, ListChecks, LoaderCircle, Minimize2, Paperclip, Terminal, Wrench, XCircle } from 'lucide-react'
 import type { Step, ToolAction } from '../ipc/workspace'
-import { Gallery, hasImage, SentImages } from './AgentImages'
+import { Gallery, hasImage, ImageBrowser } from './AgentImages'
 import { Files } from './Attachments'
 import type { Running } from '../state/streams'
 
@@ -90,10 +90,10 @@ export function Steps({ steps = [], live = false, additions, preview, offset = 0
     </div>)
   }
   const list = <div className="step-list">{rows}</div>
-  return live ? list : <details className="work-steps">
+  return <ImageBrowser steps={steps}>{live ? list : <details className="work-steps">
     <summary><ChevronRight />{tr("Steps")} · {steps.length}</summary>
     {list}
-  </details>
+  </details>}</ImageBrowser>
 }
 
 type Change = NonNullable<ToolAction['change']>
@@ -199,8 +199,10 @@ export function Activity({ job }: { job: Running }) {
       ].filter(Boolean).join(' · ')}</span><ChevronRight className="tool-caret" /></summary>
       <Files items={job.attachments} />
     </details> : null}
-    <SentImages steps={job.earlierImages} />
-    <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
+    <ImageBrowser steps={job.earlierImages ? [...job.earlierImages, ...job.steps] : job.steps}>
+      <Steps steps={job.earlierImages} live />
+      <Steps steps={job.steps} live additions={job.additions} offset={job.stepOffset} preview={job.preview} />
+    </ImageBrowser>
     <FileChanges steps={job.steps} />
     {job.checkpointFailed && <small className="warning" role="alert">{tr('Could not save progress. Retrying locally.')}</small>}
     <WorkLine job={job} />

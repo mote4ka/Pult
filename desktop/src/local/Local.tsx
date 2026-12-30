@@ -79,7 +79,7 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
       {problem && !error && <p className="warning" role="alert">{problem}</p>}
     </div>
     {pending && <div className="local-card"><strong>Ollama · {pending.model.name}</strong>
-      <div className="local-text">{pending.answer || 'Модель готовит ответ…'}</div></div>}
+      {pending.answer ? <Answer project={project} text={pending.answer} /> : 'Модель готовит ответ…'}</div>}
     {!!rows.length && <div className="local-row">
       <h2>История проекта</h2><small>Последние 24 ответа</small>
       {clear ? <>
@@ -90,7 +90,7 @@ function LocalChat({ project, models }: { project: string, models: LocalModel[] 
     {rows.slice().reverse().map((turn, i) => <article key={rows.length - i} className="local-card">
       <p className="local-text">{turn.text}</p>
       <small>Ollama · {turn.model.name} · {turn.model.digest.slice(0, 10)}</small>
-      <Answer text={turn.answer} />
+      <Answer project={project} text={turn.answer} />
     </article>)}
   </>
 }

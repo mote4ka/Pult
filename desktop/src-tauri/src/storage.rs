@@ -418,7 +418,7 @@ impl Store {
     pub(crate) fn open(&self) -> Result<Connection> {
         let mut db = Connection::open(&self.file)?;
         db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000;",
+            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA secure_delete=ON;",
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
@@ -466,6 +466,7 @@ impl Store {
         tx.execute_batch(crate::local_data::CREATE_DOCUMENTS)?;
         tx.execute_batch(crate::memory::CREATE)?;
         tx.execute_batch(crate::agent_images::CREATE)?;
+        tx.execute_batch(crate::chat::team::CREATE)?;
         tx.commit()?;
         Ok(db)
     }

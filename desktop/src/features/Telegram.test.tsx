@@ -63,6 +63,19 @@ it('saves selected projects, asks again for control, and keeps Telegram alerts s
   expect(localStorage.getItem('daily-settings')).toBe(local)
 })
 
+it('drops deleted project IDs without granting access to a replacement until it is selected', async () => {
+  const access = { ...paired.access, projects: ['one'] }
+  vi.mocked(invoke).mockResolvedValueOnce({ ...paired, access: { ...paired.access, projects: ['removed'] } })
+    .mockResolvedValueOnce({ ...paired, access })
+  render(<Telegram />)
+  const project = await screen.findByLabelText<HTMLInputElement>('Atlas')
+  expect(project.checked).toBe(false)
+  expect(screen.getByText('0 / 1')).toBeDefined()
+  fireEvent.click(project)
+  await waitFor(() => expect(project.checked).toBe(true))
+  expect(invoke).toHaveBeenLastCalledWith('telegram', { action: { type: 'configure', scope: 'device', access, notices: ['done'] } })
+})
+
 it('keeps reset and recovery separately selectable and explains coalesced alerts', async()=>{
   const access={...paired.access,limits:true}
   vi.mocked(invoke).mockResolvedValueOnce({...paired,access,notices:['reset','recovery']})

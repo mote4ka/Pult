@@ -59,7 +59,9 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
   const dates = data.profiles.filter(p => p.enabled && p.eventDate && daysLeft(p.eventDate, now) >= 0)
     .sort((a, b) => a.eventDate!.localeCompare(b.eventDate!)).slice(0, 2)
   const term = query.trim().toLocaleLowerCase()
-  const matching = !searching ? [] : active.filter(c => [titleOf(c), data.projects.find(p => p.id === c.project)?.name, data.projects.find(p => p.id === c.project)?.groups?.find(g => g.id === c.group)?.name].join(' ').toLocaleLowerCase().includes(term))
+  const awaitingPermission = new Set(waiting.split(' '))
+  const projectsById = new Map(data.projects.map(p => [p.id, p]))
+  const matching = !searching ? [] : active.filter(c => [titleOf(c), projectsById.get(c.project)?.name, projectsById.get(c.project)?.groups?.find(g => g.id === c.group)?.name].join(' ').toLocaleLowerCase().includes(term))
   const candidates = searching && chat && status[chat.id] !== 'running' ? data.profiles.filter(p =>
     available(project,p) && accounts[p.id]?.ready && p.name.toLocaleLowerCase().includes(term)) : []
   function navigate(e: React.KeyboardEvent) {
@@ -108,15 +110,15 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
     const queued = q && accounts[q.profile]?.identity === q.identity ? q.items.length - Number(!!q.sending) : 0
     const queueLabel = tr('Message queue ({0})', queued) + (q?.paused ? ' · ' + tr('Queue paused') : '')
     const name = titleOf(c)
-    const group = data.projects.find(p => p.id === c.project)?.name ?? ''
+    const group = projectsById.get(c.project)?.name ?? ''
     return <div key={c.id} onContextMenu={e => chatMenu(e, c)} className={`nav-row thread${isCurrent ? ' current' : ''}`}>
       <button className="plain entry" aria-current={isCurrent ? 'page' : undefined}
         onClick={() => go(c)} title={group + ' / ' + name}>
-        {c.pinned && <MessageSquare />}<span className="truncate">{name}</span>
+        {!nested && <MessageSquare />}<span className="truncate">{name}</span>
         {queued > 0 && <span className="thread-queue" data-paused={!!q?.paused}
           aria-label={queueLabel} title={queueLabel}>{q?.paused && 'Ⅱ '}{queued}</span>}
         {draftIds.has(c.id) && <DraftMark />}
-        {(teams[c.id]?.permission || waiting.split(' ').includes(c.id))
+        {(teams[c.id]?.permission || awaitingPermission.has(c.id))
           ? <span className="thread-permission" title={tr('Permission requested')}><ShieldAlert size={15} aria-label={tr('Permission requested')} /></span>
           : state && <span className={'thread-dot ' + state} aria-label={hint} title={hint} />}
       </button>

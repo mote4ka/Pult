@@ -8,7 +8,8 @@ import { draftKey } from '../state/routing'
 import { recordAction } from '../state/streams'
 import { tr } from '../i18n'
 import { SentImages } from './AgentImages'
-import { Steps } from './Activity'
+import { Message } from './Message'
+import { Activity, Steps } from './Activity'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
 
@@ -34,6 +35,7 @@ it('loads a large preview on demand, fits it and lets the user zoom and close', 
   expect(invoke).not.toHaveBeenCalled()
   fireEvent.click(screen.getByTitle('shot.png'))
   expect(invoke).toHaveBeenCalledWith('preview_image', { turn: 23, key: 'preview-key' })
+  expect(screen.queryByLabelText(tr('Previous image'))).toBeNull()
   const photo = screen.getByAltText('shot.png')
   await waitFor(() => expect(photo.getAttribute('src')).toBe(large))
   Object.defineProperties(photo, { naturalWidth: { value: 1600 }, naturalHeight: { value: 800 } })
@@ -89,6 +91,150 @@ it('groups nine views, respects intervening follow-ups and opens the stored imag
   expect(container.querySelectorAll('.agent-views')).toHaveLength(3)
   expect(container.querySelectorAll('.tool-failed')).toHaveLength(1)
   expect(screen.getByText('old.png')).toBeDefined()
+})
+
+const shot = (image: string, kind: 'view' | 'image' = 'view') =>
+  ({ id: image, kind, status: 'done' as const, image, detail: image + '.png' })
+
+it('navigates deliveries in order, wraps both ways and keeps the dialog focused when zoom resets', async () => {
+  mockViewer()
+  vi.mocked(invoke).mockImplementation(async (_, args) => {
+    const { id, large } = args as { id: string, large: boolean }
+    return (large ? 'large-' : 'thumb-') + id
+  })
+  render(<SentImages deliveries={[['a', 'same.jpg'], ['b', 'same.jpg'], ['c', 'third.jpg']]} />)
+  const buttons = await screen.findAllByRole('img')
+  expect(invoke).toHaveBeenCalledTimes(3)
+  fireEvent.click(buttons[1]!)
+  const dialog = screen.getByRole('dialog')
+  const photo = () => dialog.querySelector('img')!
+  await waitFor(() => expect(photo().getAttribute('src')).toBe('large-b'))
+  expect(screen.getByText('2 / 3')).toBeDefined()
+  fireEvent.click(screen.getByLabelText(tr('Zoom in')))
+  const fit = screen.getByLabelText(tr('Fit to window'))
+  expect(fit.getAttribute('aria-pressed')).toBe('false')
+  const next = screen.getByLabelText(tr('Next image'))
+  next.focus()
+  fireEvent.click(next)
+  expect(screen.getByRole('dialog')).toBe(dialog)
+  expect(document.activeElement).toBe(next)
+  expect(fit.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('3 / 3')).toBeDefined()
+  expect(dialog.getAttribute('aria-label')).toBe('third.jpg')
+  expect(fireEvent.keyDown(next, { key: 'ArrowRight', altKey: true })).toBe(true)
+  expect(screen.getByText('3 / 3')).toBeDefined()
+  expect(fireEvent.keyDown(next, { key: 'ArrowRight' })).toBe(false)
+  expect(screen.getByText('1 / 3')).toBeDefined()
+  await waitFor(() => expect(photo().getAttribute('src')).toBe('large-a'))
+  fireEvent.keyDown(next, { key: 'ArrowLeft' })
+  expect(screen.getByText('3 / 3')).toBeDefined()
+  fireEvent.click(screen.getByLabelText(tr('Previous image')))
+  await waitFor(() => expect(photo().getAttribute('src')).toBe('large-b'))
+  fireEvent.click(screen.getByLabelText(tr('Close')))
+  const calls = vi.mocked(invoke).mock.calls.length
+  fireEvent.keyDown(document, { key: 'ArrowRight' })
+  expect(invoke).toHaveBeenCalledTimes(calls)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('steps through viewed images across follow-ups, without mixing errors, deliveries or other turns', async () => {
+  mockViewer()
+  vi.mocked(invoke).mockResolvedValue('preview')
+  const turn = { id: 1, cursor: null, profile: 'p', model: 'm', effort: null, state: 'done' as const,
+    created: 1, context: '', error: '', text: 'Task\n\nMore', answer: '',
+    timeline: { stepOffset: 0, followUps: [{ after: 1, files: 0, length: 4 }] },
+    steps: [shot('one'), 'note', { ...shot('broken'), status: 'failed' as const }, shot('sent', 'image'), shot('two')] }
+  const {container} = render(<><Message name="Agent" turn={turn} /><SentImages deliveries={[['outside', 'outside.png']]} /></>)
+  expect(container.querySelectorAll('.work-steps')).toHaveLength(2)
+  await waitFor(() => expect(container.querySelectorAll('.agent-thumbnail img')).toHaveLength(4))
+  fireEvent.click(screen.getByTitle('one.png'))
+  expect(screen.getByText('1 / 2')).toBeDefined()
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowRight' })
+  expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('two.png')
+  expect(invoke).toHaveBeenLastCalledWith('agent_image', {id: 'two', large: true})
+  fireEvent.click(screen.getByLabelText(tr('Close')))
+  fireEvent.click(screen.getByRole('button', { name: 'sent.png' }))
+  expect(screen.queryByLabelText(tr('Next image'))).toBeNull()
+  expect(fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowLeft' })).toBe(true)
+  await act(async () => screen.getByRole('dialog').dispatchEvent(new Event('cancel')))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps the selected live delivery when the steps roll and new images arrive', async () => {
+  mockViewer()
+  vi.mocked(invoke).mockResolvedValue('preview')
+  const a = shot('a', 'image'), b = shot('b', 'image'), c = shot('c', 'image')
+  const job = { operation:'op', profile:'p', identity:'i', rows:[], started:Date.now(), text:'', answer:'',
+    earlierImages:[a], steps:[shot('view'), b] }
+  const {rerender} = render(<Activity job={job} />)
+  await screen.findByAltText('b.png')
+  fireEvent.click(screen.getByTitle('b.png'))
+  const dialog = screen.getByRole('dialog')
+  expect(screen.getByText('2 / 2')).toBeDefined()
+  rerender(<Activity job={{...job, earlierImages:[a,b], steps:[c]}} />)
+  expect(screen.getByRole('dialog')).toBe(dialog)
+  expect(screen.getByText('2 / 3')).toBeDefined()
+  fireEvent.keyDown(dialog, { key:'ArrowRight' })
+  expect(dialog.getAttribute('aria-label')).toBe('c.png')
+  await waitFor(() => expect(dialog.querySelector('img')?.getAttribute('src')).toBe('preview'))
+})
+
+it('ignores a stale large image and keeps the next thumbnail if its preview fails', async () => {
+  mockViewer()
+  let resolveFirst!: (url: string) => void
+  vi.mocked(invoke).mockImplementation(async (_, args) => {
+    const { id, large } = args as { id: string, large: boolean }
+    if (!large) return 'thumb-' + id
+    if (id === 'first') return new Promise<string>(resolve => { resolveFirst = resolve })
+    throw Error('missing large image')
+  })
+  render(<Steps live steps={[shot('first'), shot('second')]} />)
+  await screen.findByAltText('second.png')
+  fireEvent.click(screen.getByTitle('first.png'))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.keyDown(dialog, { key:'ArrowRight' })
+  await act(async () => resolveFirst('out-of-order'))
+  expect(dialog.querySelector('img')?.getAttribute('src')).toBe('thumb-second')
+  fireEvent.error(dialog.querySelector('img')!)
+  expect(screen.getByText(tr('Image preview unavailable.'))).toBeDefined()
+  fireEvent.keyDown(dialog, { key:'ArrowLeft' })
+  expect(dialog.querySelector('img')?.getAttribute('src')).toBe('thumb-first')
+})
+
+it('fetches a missing thumbnail only for a selected offscreen image and recovers from decode errors', async () => {
+  mockViewer()
+  const visible: Array<() => void> = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback:(items:{isIntersecting:boolean}[])=>void) {
+      visible.push(() => callback([{isIntersecting:true}]))
+    }
+    observe() {}
+    disconnect() {}
+  })
+  try {
+    vi.mocked(invoke).mockImplementation(async (_, args) => {
+      const { id, large } = args as { id:string, large:boolean }
+      if (large && id === 'missing') throw Error('unavailable')
+      return (large ? 'large-' : 'thumb-') + id
+    })
+    render(<Steps live steps={[shot('first'), shot('missing'), shot('bad')]} />)
+    await act(async () => visible[0]!())
+    expect(invoke).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTitle('first.png'))
+    const dialog = screen.getByRole('dialog')
+    const src = () => dialog.querySelector('img')?.getAttribute('src')
+    fireEvent.keyDown(dialog, { key:'ArrowRight' })
+    await waitFor(() => expect(src()).toBe('thumb-missing'))
+    expect(invoke).toHaveBeenCalledTimes(4)
+    fireEvent.keyDown(dialog, { key:'ArrowRight' })
+    await waitFor(() => expect(src()).toBe('large-bad'))
+    fireEvent.error(dialog.querySelector('img')!)
+    await waitFor(() => expect(src()).toBe('thumb-bad'))
+    fireEvent.error(dialog.querySelector('img')!)
+    expect(screen.getByText(tr('Image preview unavailable.'))).toBeDefined()
+    fireEvent.click(screen.getByLabelText(tr('Next image')))
+    await waitFor(() => expect(src()).toBe('large-first'))
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('defers invisible previews and keeps a missing snapshot out of the viewer', async () => {

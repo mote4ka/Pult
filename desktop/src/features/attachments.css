@@ -45,11 +45,20 @@ dialog.image-viewer[open] {
 .image-viewer::backdrop { background: rgb(0 0 0 / 84%); backdrop-filter: blur(3px); }
 .image-toolbar { display: flex; align-items: center; gap: 5px; padding: 0 14px; min-width: 0; }
 .image-toolbar span { margin-right: auto; font-size: 13px; font-weight: 500; }
-.image-toolbar button {
+.image-toolbar button, .image-navigation button {
   background: #ffffff21; border: 0; border-radius: 18px; height: 34px; min-width: 34px;
   padding: 0 9px; color: white; font-size: 13px; font-variant-numeric: tabular-nums; flex: none;
 }
-.image-toolbar button:enabled:hover, .image-toolbar button[aria-pressed=true] { background: #ffffff40; }
+.image-toolbar button:enabled:hover, .image-toolbar button[aria-pressed=true],
+.image-navigation button:hover { background: #ffffff40; }
+.image-navigation {
+  display: flex; align-items: center; justify-self: center; gap: 8px;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.image-navigation button { width: 38px; height: 38px; border-radius: 50%; }
+.image-navigation button:active { background: #ffffff59; }
+.image-navigation > span { min-width: 7ch; text-align: center; }
+.image-stage > [role=status] { margin: auto; font-size: 14px; }
 .image-stage {
   display: flex; min-width: 0; min-height: 0; margin: 0 2vw; overflow: auto;
   overscroll-behavior: contain; scrollbar-width: none;

@@ -89,7 +89,7 @@ fn jpeg(image: &DynamicImage, side: u32, quality: u8) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+fn render(bytes: &[u8], delivery: bool) -> Result<(Vec<u8>, Vec<u8>)> {
     if bytes.len() > MAX_BYTES {
         return Err(INVALID);
     }
@@ -115,6 +115,11 @@ fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|_| INVALID)?;
     img.apply_orientation(orientation);
+    // Deliveries stay local. Keep the validated source at its original resolution,
+    // with its color profile and transparency. Only the thumbnail is flattened.
+    if delivery && img.width().max(img.height()) > 480 {
+        img = img.thumbnail(480, 480);
+    }
     if img.color().has_alpha() {
         let mut pixels = img.into_rgba8();
         for p in pixels.pixels_mut() {
@@ -125,6 +130,9 @@ fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         }
         img = DynamicImage::ImageRgba8(pixels);
     }
+    if delivery {
+        return Ok((jpeg(&img, 480, 90)?, bytes.to_vec()));
+    }
     let thumb = jpeg(&img, 240, 82)?;
     let mut preview = jpeg(&img, 2048, 90)?;
     if preview.len() > 2 * 1024 * 1024 {
@@ -133,8 +141,14 @@ fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((thumb, preview))
 }
 
-fn data_url(jpeg: &[u8]) -> String {
-    format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg))
+fn data_url(bytes: &[u8]) -> Result<String> {
+    let mime = match image::guess_format(bytes) {
+        Ok(ImageFormat::Jpeg) => "image/jpeg",
+        Ok(ImageFormat::Png) => "image/png",
+        Ok(ImageFormat::WebP) => "image/webp",
+        _ => return Err(UNAVAILABLE),
+    };
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
 pub(crate) async fn save(
@@ -149,7 +163,7 @@ pub(crate) async fn save(
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let (db, operation) = target;
-        let (thumb, preview) = render(&bytes)?;
+        let (thumb, preview) = render(&bytes, delivery.is_some() && !to_model)?;
         let key = uuid::Uuid::new_v4().to_string();
         let written = db.open()?.execute(
             "INSERT INTO agent_images(id,turn,thumbnail,preview,delivery)
@@ -161,7 +175,7 @@ pub(crate) async fn save(
         if written != 1 {
             return Err(UNAVAILABLE);
         }
-        Ok((key, to_model.then(|| data_url(&preview))))
+        Ok((key, to_model.then(|| data_url(&preview)).transpose()?))
     })
     .await
     .map_err(|_| UNAVAILABLE)?
@@ -179,7 +193,7 @@ fn lookup(db: &Store, id: &str, large: bool) -> Result<String> {
         "SELECT thumbnail FROM agent_images WHERE id=?1"
     };
     let bytes: Vec<u8> = conn.query_row(sql, [id], |r| r.get(0))?;
-    Ok(data_url(&bytes))
+    data_url(&bytes)
 }
 
 #[tauri::command]
@@ -203,7 +217,7 @@ mod tests {
         let path = dir.join("test.png");
         DynamicImage::new_rgba8(4, 4).save(&path).unwrap();
         let bytes = saved(tmp.path(), &thread, path.to_str().unwrap()).unwrap();
-        let (_, preview) = render(&bytes).unwrap();
+        let (_, preview) = render(&bytes, false).unwrap();
         assert!(
             image::load_from_memory(&preview)
                 .unwrap()
@@ -221,13 +235,38 @@ mod tests {
     }
 
     #[test]
+    fn deliveries_keep_the_original_bytes_but_model_views_stay_bounded() {
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+            let mut source = Cursor::new(Vec::new());
+            let image = if format == ImageFormat::Jpeg {
+                DynamicImage::new_rgb8(2400, 40)
+            } else {
+                DynamicImage::new_rgba8(2400, 40)
+            };
+            image.write_to(&mut source, format).unwrap();
+            let bytes = source.into_inner();
+            let (thumb, full) = render(&bytes, true).unwrap();
+            assert_eq!(bytes, full);
+            assert_eq!(image::load_from_memory(&thumb).unwrap().width(), 480);
+            assert!(data_url(&full)
+                .unwrap()
+                .starts_with(&format!("data:{};base64,", format.to_mime_type())));
+            let (_, view) = render(&bytes, false).unwrap();
+            assert_eq!(image::load_from_memory(&view).unwrap().width(), 2048);
+            assert!(data_url(&view)
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,"));
+        }
+    }
+
+    #[test]
     fn rejects_markup_malformed_and_oversized_images() {
         assert!(generated("file:///tmp/x.png").is_err());
-        assert!(render(b"<svg></svg>").is_err());
-        assert!(render(b"\x89PNG\r\n\x1a\n").is_err());
-        assert!(render(&vec![0; MAX_BYTES + 1]).is_err());
+        assert!(render(b"<svg></svg>", true).is_err());
+        assert!(render(b"\x89PNG\r\n\x1a\n", true).is_err());
+        assert!(render(&vec![0; MAX_BYTES + 1], true).is_err());
         let img = DynamicImage::new_rgb8(300, 150);
-        let (small, big) = render(&jpeg(&img, 300, 80).unwrap()).unwrap();
+        let (small, big) = render(&jpeg(&img, 300, 80).unwrap(), false).unwrap();
         assert_eq!(image::load_from_memory(&small).unwrap().width(), 240);
         assert_eq!(image::load_from_memory(&big).unwrap().width(), 300);
     }

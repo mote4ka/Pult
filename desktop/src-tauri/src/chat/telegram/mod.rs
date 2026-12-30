@@ -85,6 +85,15 @@ const NOTICES: &[(&str, [&str; 3])] = &[
     ),
 ];
 
+// Telegram has its own per-chat choices, independent of desktop drafts.
+#[derive(Serialize, Deserialize, Clone)]
+struct ChatTarget {
+    project: String,
+    profile: String,
+    identity: String,
+    limit: Option<u8>,
+}
+
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Config {
@@ -107,6 +116,7 @@ struct Config {
     chat: String,
     profile: String,
     identity: String,
+    targets: std::collections::BTreeMap<String, ChatTarget>,
     heartbeat: i64,
     health: String,
 }
@@ -116,6 +126,33 @@ impl Config {
         self.expires = now() + 300;
         self.candidate = None;
     }
+    fn target(&self, project: &str, chat: &str) -> Option<&ChatTarget> {
+        self.targets.get(chat).filter(|v| v.project == project)
+    }
+
+    fn limit(&self, project: &str, chat: &str, profile: &str, identity: &str) -> Option<u8> {
+        self.target(project, chat)
+            .filter(|t| t.profile == profile && t.identity == identity)
+            .and_then(|t| t.limit)
+            .filter(|n| (1..=8).contains(n))
+    }
+
+    fn current_limit(&self) -> Option<u8> {
+        self.limit(&self.project, &self.chat, &self.profile, &self.identity)
+    }
+
+    fn remember_target(&mut self, limit: Option<u8>) {
+        self.targets.insert(
+            self.chat.clone(),
+            ChatTarget {
+                project: self.project.clone(),
+                profile: self.profile.clone(),
+                identity: self.identity.clone(),
+                limit,
+            },
+        );
+    }
+
     fn reset_target(&mut self) {
         self.project.clear();
         self.chat.clear();
@@ -257,6 +294,7 @@ pub(crate) fn before_restore(store: &Store) -> Result<()> {
     }
     update(store, |c, db| {
         c.access = Access::default();
+        c.targets.clear();
         c.scope = id();
         c.reset_target();
         clear(db)
@@ -281,6 +319,7 @@ fn apply(store: &Store, action: Action) -> Result<()> {
                     && c.expires > now()
                     && c.candidate.is_some_and(|v| v.to_string() == candidate) =>
             {
+                c.targets.clear();
                 c.owner = c.candidate.take();
                 c.code.clear();
                 c.expires = 0;
@@ -319,6 +358,8 @@ fn apply(store: &Store, action: Action) -> Result<()> {
                 }
                 if access != c.access {
                     c.reset_target();
+                    c.targets
+                        .retain(|_, t| access.control && access.projects.contains(&t.project));
                     c.scope = id();
                     c.since = now();
                     clear(db)?;
@@ -330,6 +371,7 @@ fn apply(store: &Store, action: Action) -> Result<()> {
                 c.active = false;
                 c.rotate();
                 c.health = "stopped".into();
+                c.targets.clear();
                 c.code.clear();
                 c.expires = 0;
                 c.candidate = None;

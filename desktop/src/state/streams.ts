@@ -154,8 +154,11 @@ function stepUpdate(job: Running, value: Step) {
   const steps = typeof value === 'string'
     ? [...job.steps, value.slice(0, 4000)] : recordAction(job.steps, value)
   const first = steps[0]
+  // Keep the IDs for both galleries when their original rows roll out.
+  const picture = first && typeof first !== 'string' && first.status === 'done'
+    && (first.kind === 'image' || first.kind === 'view') && first.image
   return {
-    ...(steps.length > 100 && first && typeof first !== 'string' && first.kind === 'image' && first.image
+    ...(steps.length > 100 && picture
       ? { earlierImages:[...(job.earlierImages ?? []), first] } : {}),
     steps: steps.slice(-100),
     stepOffset: (job.stepOffset ?? 0) + Math.max(0, steps.length - 100),

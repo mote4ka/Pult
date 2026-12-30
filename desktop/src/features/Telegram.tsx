@@ -17,7 +17,7 @@ const accessLabels = {
   limits: 'Account names, quotas and subscription dates',
   history: 'Read chat titles and messages with /history',
   answers: 'Include answer text in completion alerts',
-  control: 'Send requests, choose account and model, stop tasks',
+  control: 'Send requests, choose an account and model, manage subagents and stop tasks',
 } as const
 const noticeGroups = [
   { title: 'Task alerts', items: {
@@ -87,7 +87,10 @@ export function Telegram() {
 
   if (!view) return error ? <><p role="alert">{tr(error)}</p><button onClick={() => void act({ type: 'status' })}>{tr('Retry')}</button></> :
     <RefreshCw aria-label="Telegram" className="animate-spin" />
-  const v = view
+  // A deleted project may still be listed in the bridge. Only keep IDs
+  // that still exist. A new project with the same name needs its own grant.
+  const v = projects ? { ...view, access: { ...view.access,
+    projects: view.access.projects.filter(id => projects.some(p => p.id === id)) } } : view
   const configure = (access: Access, flags = v.notices) => void act({ type: 'configure', scope: v.scope, access, notices: flags })
   const status = !v.active ? 'Bot stopped' : !v.running && v.health !== 'starting' ? 'Background process is not responding' :
     health[v.health] ?? 'Starting bot…'

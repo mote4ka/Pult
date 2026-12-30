@@ -6,6 +6,14 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.33.11', "Find subagents and Orchestrator in the model picker. Type / or $ for skills. New image replies retain their original resolution."],
+  ['0.33.10', "Choose an account for each chat in Telegram and set a limit of 1–8 subagents or turn them off."],
+  ['0.33.9', "Browse agent images and images in steps using the buttons or the left and right arrow keys."],
+  ['0.33.8', "Local file icons now line up with their labels, even when long names wrap."],
+  ['0.33.7', "Open local video links in your player and review the full path before launching a Windows program from chat."],
+  ['0.33.6', "Reopen approved proposals after restart, select files and recheck the exact selection before applying."],
+  ['0.33.5', "Test combined proposals in a temporary copy and send failures back to the leader for another round."],
+  ['0.33.4', "New teams share the project by default. The leader and workers use the same Agent Permissions for files, commands and tests."],
   ['0.33.3', "Delegate follow-up work, include untracked sources or choose a shared folder. The leader can edit and test under project permissions."],
   ['0.33.2', "Track other accounts on the right of the chat. Open a circle to see the assignment, current activity and token usage."],
   ['0.33.1', "Fixed an Orchestrator crash on send. The leader now sees each quota window and reset time. Earlier transfers keep their labels after interruptions."],

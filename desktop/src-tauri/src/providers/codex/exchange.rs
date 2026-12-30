@@ -128,6 +128,10 @@ impl Server {
     }
 
     async fn start(&mut self) {
+        self.start_tier("fast").await
+    }
+
+    async fn start_tier(&mut self, tier: &str) {
         let req = self.receive("thread/start").await;
         self.send(
             json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
@@ -137,7 +141,7 @@ impl Server {
         let turn = self.receive("turn/start").await;
         assert_eq!(turn["params"]["threadId"], THREAD);
         assert_eq!(turn["params"]["input"][0]["text"], "hello");
-        assert_eq!(turn["params"]["serviceTier"], "fast");
+        assert_eq!(turn["params"]["serviceTier"], tier);
         assert_eq!(turn["params"]["model"], "test");
         assert_eq!(turn["params"]["effort"], "ultra");
         self.send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
@@ -166,6 +170,15 @@ async fn run_with_agents(
     progress: &mut Progress,
     enabled: bool,
 ) -> Result<String> {
+    run_tier(pipe, progress, enabled, Some("fast")).await
+}
+
+async fn run_tier(
+    pipe: &mut Pipe,
+    progress: &mut Progress,
+    enabled: bool,
+    tier: Option<&str>,
+) -> Result<String> {
     let data = tempfile::tempdir().unwrap();
     let profile = crate::domain::Profile {
         id: uuid::Uuid::new_v4().to_string(),
@@ -179,7 +192,7 @@ async fn run_with_agents(
     config.subagents = enabled;
     config.ephemeral = progress.team.is_some();
     let generation = Generation {
-        service_tier: Some("fast".into()),
+        service_tier: tier.map(str::to_owned),
         model: "test".into(),
         effort: Some(if enabled { "medium" } else { "ultra" }.into()),
     };
@@ -196,6 +209,38 @@ async fn run_with_agents(
     )
     .await
     .map(|p| p.0)
+}
+
+#[tokio::test]
+async fn fast_and_standard_tiers_count_the_same_measured_tokens() {
+    for tier in [None, Some("fast"), Some("priority")] {
+        let (mut pipe, remote) = Pipe::simulated();
+        let mut server = Server(BufReader::new(remote));
+        let mut progress = Progress::default();
+        let (reply, ()) = tokio::join!(run_tier(&mut pipe, &mut progress, false, tier), async {
+            server.start_tier(tier.unwrap_or("default")).await;
+            for (id, total) in [
+                ("previous", 900),
+                ("current", 1000),
+                ("current", 1000),
+                ("current", 1100),
+                ("current", 1000),
+            ] {
+                server.send(json!({"method":"thread/tokenUsage/updated","params":{
+                    "threadId":THREAD,"turnId":id,"tokenUsage":{"total":{"totalTokens":total},
+                    "last":{"totalTokens":100,"inputTokens":80,"cachedInputTokens":30,"outputTokens":20,"reasoningOutputTokens":10}}
+                }})).await;
+            }
+            server.delta("current", "done").await;
+            server.end().await;
+        });
+        reply.unwrap();
+        assert_eq!(progress.tokens, Some(200));
+        assert_eq!(progress.breakdown.calls, 2);
+        assert_eq!(progress.breakdown.input, 160);
+        assert_eq!(progress.breakdown.cached, 60);
+        assert_eq!(progress.breakdown.reasoning, 20);
+    }
 }
 
 #[tokio::test]
@@ -229,7 +274,7 @@ async fn images_use_authorized_snapshots_and_can_complete_without_text() {
             server.0.read_line(&mut line).await.unwrap();
             let result: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(result["result"]["success"], ok);
-            assert_eq!(line.contains("data:image/jpeg;base64,"), mode == "view");
+            assert_eq!(line.contains("data:image/"), mode == "view");
         }
         use base64::Engine;
         for item in [

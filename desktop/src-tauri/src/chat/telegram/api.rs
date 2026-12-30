@@ -203,7 +203,13 @@ impl Api {
         });
         if c.owner == Some(owner) {
             params["reply_markup"] = if message.rows.is_empty() {
-                json!({"keyboard":c.language.home(),"resize_keyboard":true})
+                let rows = c.language.home();
+                let count = if c.access.control {
+                    rows.len()
+                } else {
+                    rows.len() - 1
+                };
+                json!({"keyboard": &rows[..count],"resize_keyboard":true})
             } else {
                 inline_buttons(c, &message)
             };
@@ -280,6 +286,7 @@ fn callback<'a>(c: &Config, query: &'a Value) -> Option<&'a str> {
             | "/read"
             | "/history"
             | "/account"
+            | "/subagents"
             | "/model"
             | "/alert"
             | "/settings"

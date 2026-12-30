@@ -35,6 +35,11 @@ fn main() {
         std::path::Path::new("night-test").is_file() && uuid::Uuid::parse_str(profile).is_ok();
     let user = if pool { profile } else { "fixture" };
     let team = std::path::Path::new("orchestrator-test").is_file();
+    let delegation = std::env::args().any(|a| a == "features.multi_agent_v2_dynamic_tools=true");
+    let agent_limit = std::env::args().find_map(|s| {
+        s.strip_prefix("agents.max_concurrent_threads_per_session=")
+            .map(str::to_owned)
+    });
     let mut instructions = String::new();
     let mut thread = uuid::Uuid::new_v4().to_string();
     for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -43,19 +48,50 @@ fn main() {
         if team && method.is_empty() {
             let id = data["id"].as_i64().unwrap();
             let reply = &data["result"];
-            assert_eq!(reply["success"], id != 206, "{reply}");
+            assert_eq!(reply["success"], !matches!(id, 206 | 208), "{reply}");
             match id {
-                201 => {
+                201 | 202 => {
+                    assign(
+                        &thread,
+                        if id == 201 { 208 } else { 209 },
+                        json!(["verify", ".", "npm:test"]),
+                    );
+                    continue;
+                }
+                208 => {
+                    assert!(reply["contentItems"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Check failed."));
                     assign(&thread, 202, json!(["1", "revise"]));
                     continue;
                 }
-                202 => {
+                209 => {
+                    assert!(reply["contentItems"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Check passed"));
                     assign(&thread, 203, json!(["approve"]));
                     continue;
                 }
-                204 => {
-                    assign(&thread, 205, json!(["2", "shared write"]));
+                204 | 214 => {
+                    tool(
+                        &thread,
+                        id as i32 + 20,
+                        "project_exec",
+                        json!({"program":"pult-probe","args":["--version"],"cwd":"."}),
+                    );
                     continue;
+                }
+                224 | 234 => {
+                    assert!(reply["contentItems"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("codex 0.1.0"));
+                    if id == 224 {
+                        assign(&thread, 205, json!(["2", "shared write"]));
+                        continue;
+                    }
                 }
                 206 => {
                     assert!(reply["contentItems"][0]["text"]
@@ -82,7 +118,16 @@ fn main() {
                     );
                     continue;
                 }
-                203 | 205 | 207 | 211 | 213 | 214 => (),
+                211 => {
+                    tool(
+                        &thread,
+                        215,
+                        "project_write",
+                        json!({"path":"optional.md","content":"unselected"}),
+                    );
+                    continue;
+                }
+                203 | 205 | 207 | 215 | 213 => (),
                 _ => panic!("unexpected tool id {id}"),
             }
             emit(
@@ -95,8 +140,12 @@ fn main() {
             "initialize" => json!({"codexHome":std::env::var("CODEX_HOME").unwrap()}),
             "initialized" => continue,
             "config/read" => json!({"config":{"model_provider":"openai","features":{
-                "shell_tool":false,"unified_exec":false,"hooks":false,"apps":false,"plugins":false
+                "shell_tool":false,"unified_exec":false,"hooks":false,"apps":false,"plugins":false,
+                "multi_agent_v2_dynamic_tools":delegation
             }}}),
+            "experimentalFeature/list" => {
+                json!({"data":[{"name":"multi_agent_v2","enabled":delegation}]})
+            }
             "account/read" => {
                 json!({"userId":user,"account":{"type":"chatgpt","planType":"plus"}})
             }
@@ -130,6 +179,25 @@ fn main() {
                         .as_str()
                         .unwrap()
                         .to_string();
+                    if pool && instructions.contains("same live project") {
+                        assert_eq!(data["params"]["ephemeral"], true);
+                        for name in [
+                            "project_exec",
+                            "project_delete",
+                            "project_git",
+                            "project_write",
+                            "project_fetch",
+                        ] {
+                            assert!(
+                                data["params"]["dynamicTools"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .any(|tool| tool["name"] == name),
+                                "{name}"
+                            );
+                        }
+                    }
                 }
                 if method == "thread/resume" {
                     thread = data["params"]["threadId"].as_str().unwrap().to_string();
@@ -144,7 +212,11 @@ fn main() {
         };
         emit(json!({"id":data["id"],"result":result}));
         if method == "turn/start" {
-            let delta = if user.ends_with("000000000002") {
+            let delegated;
+            let delta = if delegation {
+                delegated = format!("offline agents={} ", agent_limit.as_deref().unwrap());
+                delegated.as_str()
+            } else if user.ends_with("000000000002") {
                 "offline second-progress "
             } else {
                 "offline "
@@ -181,6 +253,11 @@ fn main() {
                         continue;
                     }
                     if !pool && prompt.starts_with("shared-fixture") {
+                        assert!(
+                            prompt.contains("Shared project.")
+                                && prompt.contains("\"terminal\":\"ask\"")
+                        );
+                        assert!(!prompt.contains("Workers have file tools only"));
                         tool(
                             &thread,
                             204,
@@ -202,6 +279,10 @@ fn main() {
                         continue;
                     }
                     if pool && prompt.ends_with("\"shared write\"") {
+                        assert!(
+                            instructions.contains("same live project")
+                                && instructions.contains("\"terminal\":\"ask\"")
+                        );
                         tool(
                             &thread,
                             214,

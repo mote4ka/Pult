@@ -288,6 +288,36 @@ pub(crate) const LOCAL: &[&str] = &[
 ];
 
 // A button may only reference the local subset. Never persist a remote run or command line.
+pub(crate) fn proposal_command(name: &str) -> Result<(&'static str, &'static [&'static str])> {
+    if !matches!(
+        name,
+        "npm:check"
+            | "npm:lint"
+            | "npm:test"
+            | "cargo:check"
+            | "cargo:test"
+            | "cargo:clippy"
+            | "pytest"
+    ) {
+        return Err(INVALID);
+    }
+    match Check::parse(name)? {
+        Check::Local(_, program, args) => Ok((program, args)),
+        _ => Err(INVALID),
+    }
+}
+
+pub(crate) fn proposal_result(name: &str, text: &str, exit: i64) -> (bool, String) {
+    let totals = Totals::read(name, text);
+    let valid = exit == 0
+        && !text.contains("[output truncated]")
+        && match totals {
+            Some(n) => n.passed > 0 && n.failed == 0,
+            None => !matches!(name, "npm:test" | "cargo:test" | "pytest"),
+        };
+    (valid, evidence(text))
+}
+
 pub(crate) fn local_commands() -> Vec<(&'static str, String)> {
     LOCAL
         .iter()
