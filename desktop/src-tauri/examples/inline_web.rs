@@ -3,6 +3,48 @@ use pult_desktop::codex_web::{pause_web_chat, web_action, web_chat, Action, Boun
 use std::time::Duration;
 use tauri::Manager;
 
+// The main webview in this probe is an isolated about:blank, never a user's site.
+// Exercise the production expression and WKWebView result serialization locally.
+#[cfg(target_os = "macos")]
+async fn check_selection(app: &tauri::AppHandle) -> Result<(), &'static str> {
+    let view = app.get_webview("main").ok_or("Missing test page")?;
+    if view.url().map_err(|_| "Missing URL")?.as_str() != "about:blank" {
+        return Err("Expected a disposable page");
+    }
+    let script = concat!(
+        r#"(() => {
+          const location = {origin:'https://chatgpt.com', pathname:'/codex/cloud'}
+          const answer = document.createElement('p')
+          answer.textContent = 'before result after'
+          document.body.append(answer)
+          const range = document.createRange()
+          range.setStart(answer.firstChild, 7)
+          range.setEnd(answer.firstChild, 13)
+          const selection = window.getSelection()
+          selection.removeAllRanges()
+          selection.addRange(range)
+          return ("#,
+        include_str!("../src/codex_web/selection.js"),
+        ")})()"
+    );
+    let (tx, mut reply) = tokio::sync::mpsc::channel(1);
+    view.eval_with_callback(script, move |value| {
+        let _ = tx.try_send(value);
+    })
+    .map_err(|_| "Cannot check Web selection")?;
+    let value = tokio::time::timeout(Duration::from_secs(5), reply.recv())
+        .await
+        .map_err(|_| "Web selection timed out")?
+        .ok_or("Missing Web selection")?;
+    let result: serde_json::Value =
+        serde_json::from_str(&value).map_err(|_| "Invalid Web selection")?;
+    if result != serde_json::json!({"kind":"text","text":"result"}) {
+        return Err("Expected just the selected text");
+    }
+    println!("Verified selected text in a disposable WKWebView");
+    Ok(())
+}
+
 async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
     let mut expected = 2;
     for (slot, width, action) in [
@@ -88,6 +130,7 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
             return Err("Expected only the main workspace after closing the site");
         }
         println!("Verified Web 1 → 2 → 1 → 3 → 1, panel bounds, eviction and return to chat");
+        check_selection(&app).await?;
     }
     Ok(())
 }

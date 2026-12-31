@@ -1,4 +1,7 @@
 //! Independent website sessions, isolated from local chat commands.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod selection;
+
 use crate::domain::{Failure, Result};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU8, Ordering};
