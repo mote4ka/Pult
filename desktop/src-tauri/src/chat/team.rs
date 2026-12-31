@@ -553,9 +553,9 @@ impl Runner {
                     edits: &self.output.edits,
                     prior: &self.output.checks,
                 };
-                let _ = self
-                    .stream
-                    .send(json!({"slot":0,"event":{"kind":"proposalPreview","value":self.output.edits}}));
+                let _ = self.stream.send(
+                    json!({"slot":0,"event":{"kind":"proposalPreview","value":self.output.edits}}),
+                );
                 let report = Box::pin(review.run(source, check.clone(), cwd.clone())).await?;
                 let message = if report.ok {
                     "Check passed for this proposal only."
