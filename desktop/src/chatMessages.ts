@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Review a fresh project brief when switching Web accounts and requeue interrupted Ollama steps.": ["При смене Web-аккаунта можно проверить свежую сводку проекта. Прерванные шаги Ollama можно вернуть в очередь одной кнопкой.", "切换网页账号时可检查最新项目摘要。可一键将中断的 Ollama 步骤重新排队。"],
   "Requeue interrupted Ollama steps ({0})": ["Вернуть прерванные шаги Ollama в очередь ({0})", "将中断的 Ollama 步骤重新排队（{0}）"],
   "Review the queue before starting. Codex steps stay paused.": ["Проверьте очередь перед запуском. Шаги Codex останутся на паузе.", "请在启动前检查队列。Codex 步骤仍将暂停。"],
   "Project brief": ["Сводка проекта", "项目摘要"],
