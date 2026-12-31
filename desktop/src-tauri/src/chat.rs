@@ -553,7 +553,7 @@ impl Store {
         // Check again inside select_verified's write transaction, before a
         // stale handoff can replace the project's pinned account.
         if let Some(memory) = &choice.memory {
-            memory.verify(db, &choice.project, None)?;
+            memory.verify_handoff(db, &choice.project, None)?;
             if db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM context_blocks WHERE project=?1 AND profile=?2)",
                 params![choice.project, choice.profile],

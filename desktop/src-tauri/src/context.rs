@@ -37,8 +37,12 @@ pub struct Review {
 
 impl Review {
     pub fn check(&self, db: &Connection) -> Result<()> {
+        self.check_review(db, None)
+    }
+
+    fn check_review(&self, db: &Connection, text: Option<&str>) -> Result<()> {
         if let Some(memory) = &self.memory {
-            memory.verify(db, &self.project, None)?;
+            memory.verify_handoff(db, &self.project, text)?;
         }
         let allowed = permitted(db, &self.project, &self.profile, true)?;
         let current = db.query_row(
@@ -71,10 +75,7 @@ impl Approvals {
             return Err(REVIEW);
         }
         let connection = db.open()?;
-        review.check(&connection)?;
-        if let Some(memory) = &review.memory {
-            memory.verify(&connection, &review.project, Some(&review.context))?;
-        }
+        review.check_review(&connection, Some(&review.context))?;
         // Bind the receipt to this one-time approval. Source IDs describe
         // reviewed text only and never fetch additional content for the model.
         if !review.shared.is_empty() {

@@ -6,6 +6,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub(crate) struct Source {
+    revision: String,
     name: String,
     note: String,
     entries: Vec<String>,
@@ -31,13 +32,17 @@ fn read(db: &Connection, project: &str, chat: Option<&str>) -> Result<Source> {
         .optional()?
         .ok_or(STALE)?;
     let mut entries = Vec::new();
+    let mut versions = Vec::<(String, String)>::new();
     if chat.is_none() {
         entries = db
             .prepare(
-                "SELECT decision FROM project_memory WHERE project=?1 AND visibility='project'
+                "SELECT decision,id,version FROM project_memory WHERE project=?1 AND visibility='project'
              ORDER BY updated DESC, rowid DESC LIMIT 3",
             )?
-            .query_map([project], |row| row.get(0))?
+            .query_map([project], |row| {
+                versions.push((row.get(1)?, row.get(2)?));
+                row.get(0)
+            })?
             .collect::<rusqlite::Result<_>>()?;
     }
     let mut candidates = db.prepare(
@@ -49,11 +54,13 @@ fn read(db: &Connection, project: &str, chat: Option<&str>) -> Result<Source> {
     )?;
     let mut answers = db.prepare(
         "SELECT CASE WHEN length(answer)>16000 THEN substr(answer,1,12000)||char(10)||'…'||char(10)||substr(answer,-4000)
-                ELSE answer END FROM turns
+                ELSE answer END,id FROM turns
          WHERE chat=?1 AND project=?2 AND state='done' AND trim(answer)<>''
          ORDER BY id DESC LIMIT ?3",
     )?;
     let mut chats = Vec::new();
+    let mut chat_ids = Vec::new();
+    let mut turn_ids = Vec::<i64>::new();
     let mut rows = candidates.query(params![project, chat])?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
@@ -64,19 +71,40 @@ fn read(db: &Connection, project: &str, chat: Option<&str>) -> Result<Source> {
             decisions: row.get(3)?,
             next: row.get(4)?,
             answers: answers
-                .query_map(params![id, project, limit], |r| r.get(0))?
+                .query_map(params![id, project, limit], |r| {
+                    turn_ids.push(r.get(1)?);
+                    r.get(0)
+                })?
                 .collect::<rusqlite::Result<_>>()?,
         });
+        chat_ids.push(id);
     }
     if chat.is_some() && chats.is_empty() {
         return Err(STALE);
     }
+    // Bind the preview to the exact inputs, including a replacement with the
+    // same text. Unrelated workspace changes must not invalidate a draft.
+    let snapshot = serde_json::to_string(&(
+        project, chat, versions, chat_ids, turn_ids, &name, &note, &entries, &chats,
+    ))
+    .map_err(|_| STALE)?;
     Ok(Source {
+        revision: crate::providers::digest(&snapshot),
         name,
         note,
         entries,
         chats,
     })
+}
+
+pub(super) fn project_revision(db: &Connection, project: &str) -> Result<String> {
+    if !db.is_autocommit() {
+        return Ok(read(db, project, None)?.revision);
+    }
+    let tx = db.unchecked_transaction()?;
+    let revision = read(&tx, project, None)?.revision;
+    tx.commit()?;
+    Ok(revision)
 }
 
 #[tauri::command]
@@ -142,5 +170,25 @@ mod tests {
         assert!(read(&db, "first", Some("hidden")).is_err());
         assert!(read(&db, "first", Some("away")).is_err());
         assert!(read(&db, "missing", None).is_err());
+        assert_ne!(single.revision, all.revision);
+        db.execute_batch(
+            "UPDATE projects SET note='elsewhere' WHERE id='other';
+                          UPDATE turns SET answer='skip' WHERE state='failed' OR chat='hidden'",
+        )
+        .unwrap();
+        assert_eq!(all.revision, project_revision(&db, "first").unwrap());
+        let mut previous = all.revision;
+        for update in [
+            "UPDATE project_memory SET version='v2' WHERE project='first'",
+            "UPDATE projects SET note='changed' WHERE id='first'",
+            "UPDATE chats SET next_step='done' WHERE id='first'",
+            "UPDATE turns SET answer='changed' WHERE state='done' AND chat='first'",
+            "UPDATE chats SET archived=1 WHERE id='first'",
+        ] {
+            db.execute(update, []).unwrap();
+            let current = project_revision(&db, "first").unwrap();
+            assert_ne!(previous, current);
+            previous = current;
+        }
     }
 }

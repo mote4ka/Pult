@@ -52,6 +52,8 @@ pub struct Selection {
     records: Vec<Reference>,
     #[serde(default)]
     all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    brief: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -88,8 +90,26 @@ impl Entry {
 }
 
 impl Selection {
+    // Project briefs can be edited in the preview. The one-use approval binds
+    // the final text, recipient and model. Recheck the inputs independently.
+    pub fn verify_handoff(&self, db: &Connection, project: &str, text: Option<&str>) -> Result<()> {
+        let Some(revision) = &self.brief else {
+            return self.verify(db, project, text);
+        };
+        if self.project != project
+            || self.model.is_empty()
+            || self.all
+            || !self.records.is_empty()
+            || text.is_some_and(|body| body.trim().is_empty() || body.encode_utf16().count() > 8000)
+            || source::project_revision(db, project)? != *revision
+        {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+
     pub fn verify_project(&self, project: &str) -> Result<()> {
-        if self.project != project {
+        if self.project != project || self.brief.is_some() {
             return Err(STALE);
         }
         Ok(())
@@ -309,6 +329,33 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_brief_expires_inside_the_handoff_transaction_and_cannot_run_as_agent_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = store(&dir).open().unwrap();
+        let mut brief = Selection {
+            project: "first".into(),
+            model: "test".into(),
+            records: vec![],
+            all: false,
+            brief: Some(source::project_revision(&db, "first").unwrap()),
+        };
+        brief.verify_handoff(&db, "first", Some("edited")).unwrap();
+        assert!(brief.verify_handoff(&db, "other", None).is_err());
+        assert!(brief
+            .verify_handoff(&db, "first", Some(&"😀".repeat(4001)))
+            .is_err());
+        assert!(brief.verify(&db, "first", None).is_err());
+        brief.all = true;
+        assert!(brief.verify_handoff(&db, "first", None).is_err());
+        brief.all = false;
+        let tx = db.transaction().unwrap();
+        brief.verify_handoff(&tx, "first", None).unwrap();
+        tx.execute("UPDATE projects SET note='updated' WHERE id='first'", [])
+            .unwrap();
+        assert!(brief.verify_handoff(&tx, "first", None).is_err());
+    }
+
+    #[test]
     fn shared_snapshot_requires_every_current_entry_in_reviewed_order() {
         let dir = tempfile::tempdir().unwrap();
         let db = store(&dir);
@@ -318,6 +365,7 @@ mod tests {
             model: "local".into(),
             records: vec![],
             all: true,
+            brief: None,
         };
         shared.verify(&conn, "first", Some("task")).unwrap();
         for index in 0..13 {
@@ -378,6 +426,7 @@ mod tests {
             model: "local".into(),
             records: vec![reference(&first)],
             all: false,
+            brief: None,
         };
         let connection = db.open().unwrap();
         selection
@@ -451,6 +500,7 @@ mod tests {
             model: "agent".into(),
             records: vec![reference(summary)],
             all: false,
+            brief: None,
         };
         let prompt = format!("Review\n\n[Итог работы · Web 1]\n{body}");
         selected
