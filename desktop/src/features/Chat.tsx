@@ -311,7 +311,8 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
     }
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
-    const records=memory && model ? {project:memory.project,model,records:memory.records} : undefined
+    const records=memory && model ? {project:memory.project,model,records:memory.records,
+      ...(memory.brief && {brief:memory.brief})} : undefined
     if (switching && !await routing.choose(project, chat, target, pin, 'switch', records)) return
     if (switching && profile && target.id !== profile.id) {
       follow.current = true

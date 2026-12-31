@@ -2539,7 +2539,7 @@ describe('Account setup', () => {
     } finally { bounds.mockRestore(); vi.unstubAllGlobals() }
   },15000)
 
-  it.each(['send','unlink','blocked','stale'])('reviews Web memory in a linked chat with explicit account and model checks · %s',async mode=>{
+  it.each(['send','unlink','blocked','stale','brief'])('reviews Web memory in a linked chat with explicit account and model checks · %s',async mode=>{
     const state=seed()
     state.draftScope='db'
     state.chats[0]!.turns=1
@@ -2550,6 +2550,7 @@ describe('Account setup', () => {
       if(cmd==='inspect_profile') return account(args.profile)
       if(cmd==='history') return [{id:1,profile:'a',text:'Private question',answer:'Private reply',state:'done',cursor:'a'}]
       if(cmd==='project_memory') return [note,{...note,id:'two',decision:'Private note'}]
+      if(cmd==='memory_source') return {name:'Atlas',note:'Selected summary',entries:[],chats:[],revision:'snapshot'}
       if(cmd==='choose_profile') return [state,account(args.choice.profile)]
       if(cmd==='approve_context') {
         if (mode==='stale') throw 'Записи изменились. Обновите память проекта и проверьте выбор.'
@@ -2566,7 +2567,11 @@ describe('Account setup', () => {
       fireEvent.click(await screen.findByLabelText('Открыть Web 1 в этом окне'))
       fireEvent.click(await screen.findByText('С памятью'))
       fireEvent.click(screen.getByLabelText('Открыть Web 2 в этом окне'))
-      const text=(await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement).value
+      if(mode==='brief') fireEvent.click(await screen.findByText('Сводка проекта'))
+      const fieldLabel=mode==='brief' ? 'Сводка проекта' : 'Предпросмотр памяти'
+      const draft=await screen.findByLabelText(fieldLabel) as HTMLTextAreaElement
+      if(mode==='brief') fireEvent.change(draft,{target:{value:draft.value+' (edited)'}})
+      const text=draft.value
       expect(text).toContain('Selected summary')
       expect(text).not.toContain('Private')
       const action='Проверить в чате Pult · Личный'
@@ -2586,12 +2591,14 @@ describe('Account setup', () => {
         expect(invoke).not.toHaveBeenCalledWith('approve_context',expect.anything())
         return
       }
+      const memory=mode==='brief' ? {model:'m',project:'atlas',records:[],brief:'snapshot'} :
+        {model:'m',project:'atlas',records:[{id:'one',version:'v1'}]}
       await waitFor(()=>expect(invoke).toHaveBeenCalledWith('choose_profile',{choice:expect.objectContaining({
-        profile:'b',identity:'b',memory:{model:'m',project:'atlas',records:[{id:'one',version:'v1'}]}
+        profile:'b',identity:'b',memory
       })}))
       await waitFor(()=>expect(invoke).toHaveBeenCalledWith('approve_context',{review:expect.objectContaining({
         chat:'atlas',project:'atlas',profile:'b',identity:'b',version:'1',shared:[],context:text,
-        memory:{model:'m',project:'atlas',records:[{id:'one',version:'v1'}]}
+        memory
       })}))
       expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_'))).toBe(false)
       if(mode==='stale') {

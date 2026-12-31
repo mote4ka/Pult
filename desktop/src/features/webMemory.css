@@ -36,6 +36,11 @@ dialog.web-memory {
 .web-memory .web-review .web-to-chat { color:var(--mint); max-width:100%; white-space:normal; }
 .web-memory .web-review .local-row .plain { font-size:13px; }
 .web-memory .web-review .local-row .primary { margin-left:auto; }
+.web-memory .local-row { flex-wrap:wrap; }
+.web-memory .local-row .brief-open { color:var(--mint); margin-left:0; }
+.web-memory .web-review .brief-auto { font-size:13px; gap:8px; }
+.web-memory .brief-auto input { flex:none; margin:0; }
+.web-memory .web-review strong + button.plain { margin-left:auto; }
 .web-memory .web-review label { display:flex; align-items:center; gap:12px; }
 .web-memory .web-review select { width:auto; margin:0; padding:6px; }
 .web-memory .web-review textarea { height:clamp(120px,28vh,360px); font-size:13px; line-height:1.6; user-select:text; }

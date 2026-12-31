@@ -5,7 +5,7 @@ import type { Accounts, Status } from './Usage'
 import { readLinks, type WebLink } from './webLinks'
 
 export type WebTransfer = WebLink & {
-  project:string, slot:number, version:string, text:string, records:Selection['records']
+  project:string, slot:number, version:string, text:string, records:Selection['records'], brief?:string
 }
 export type ChatDestination = {
   profiles:Profile[], accounts:Accounts, open:(transfer:WebTransfer)=>void
