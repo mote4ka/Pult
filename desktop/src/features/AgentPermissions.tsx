@@ -185,20 +185,20 @@ export function PermissionCard({ prompt, operation, project, profile, local }: {
     }
   }
   return <section className="permission-card" aria-label={tr('Permission requested')}>
-    <header><Shield size={18} /><strong>{prompt.conflict ? tr('File in use by another task') : tr(permissionLabels[prompt.right])}</strong></header>
+    <header><Shield size={18} /><strong>{prompt.onceOnly ? tr('Approve local model consultation') : prompt.conflict ? tr('File in use by another task') : tr(permissionLabels[prompt.right])}</strong></header>
     <small>{project} · {profile} · {tr('Expires in 3 minutes')}</small>
     <pre dir="ltr" tabIndex={0}>{prompt.detail}</pre>
     {prompt.host && <p className="warning">{local ? tr('This program can access files outside the project and the network. Output stays in Pult.') : tr('This program can access files outside the project and the network. Its output goes to Codex.')}</p>}
     {prompt.conflict ? <p className="warning">{tr('Writing now: {0}', taskName(prompt.conflict))}<br />
       {tr('Waiting: {0}', taskName(operation))}<br />{tr('Wait up to a minute. Changed files must be read again.')}</p>
-      : <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}
+      : prompt.onceOnly ? <small>{tr('Only the text shown above is sent to local Ollama. This approval cannot be reused.')}</small> : <small>{tr('Always allow saves this category for all profiles in this project.')}</small>}
     {prompt.once.length > 0 && <div className="permission-extra">
       {tr('Additional permissions for this run only')} · {prompt.once.map(key => tr(permissionLabels[key])).join(' · ')}
     </div>}
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="permission-buttons">
       <button disabled={working} onClick={() => answer('deny')}>{tr('Decline')}</button>
-      {!prompt.conflict && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>}
+      {!prompt.conflict && !prompt.onceOnly && <button className="plain" disabled={working} onClick={() => answer('always')}>{tr('Always allow')}</button>}
       <button className="primary" disabled={working} onClick={() => answer('once')}>{prompt.conflict ? tr('Wait for file') : tr('Allow once')}</button>
     </div>
   </section>

@@ -30,6 +30,7 @@ export interface AgentPermissions {
 }
 export interface Prompt {
   conflict?: string
+  onceOnly?: boolean
   id: string
   right: Right
   detail: string

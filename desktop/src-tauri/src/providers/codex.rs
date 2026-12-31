@@ -739,6 +739,11 @@ pub(super) async fn chat(
     if progress.checks.is_some() && progress.files.is_some() {
         let rules = params["developerInstructions"].as_str().unwrap_or_default();
         params["developerInstructions"] = json!(format!("{rules} {}", super::checks::RULES));
+        if progress.checks.as_ref().is_some_and(|d| d.can_consult()) {
+            let rules = params["developerInstructions"].as_str().unwrap_or_default();
+            params["developerInstructions"] =
+                json!(format!("{rules} {}", super::checks::CONSULT_RULES));
+        }
     }
     if progress.orchestrator.is_some() {
         if config.ephemeral

@@ -6,7 +6,7 @@ import { messages } from '../messages'
 import { describe } from '../ipc/workspace'
 import { effortName } from './ModelPicker'
 import type { Model } from './Usage'
-import type { LocalModel } from '../local/routing'
+import { route, type LocalModel } from '../local/routing'
 import { useHelpers, useAssistant, helperName, inheritHelper, saveDefaultHelper, supportsAssistant, connectAssistant, selectHelper, services, type Helper, type Api } from '../state/helpers'
 import './helpers.css'
 
@@ -107,12 +107,23 @@ export function HelperPicker({scope, models, main, linked, close}:PickerProps) {
       {provider === 'ollama' && <>
         <label>{tr('Assistant model')}<select disabled={busy} value={local ? local.name : ''} onChange={e=>{
           const model = list.find(m=>m.name===e.currentTarget.value)
-          if (model) change({provider,model})
+          if (model) change({provider,model,...(value?.provider==='ollama' && value.consult ? {consult:true} : {})})
         }}>
           <option value="" disabled>{tr('Choose a model')}</option>
           {list.map(m=><option key={m.name}>{m.name}</option>)}
         </select></label>
         <button type="button" className="plain" disabled={busy} onClick={()=>void refresh()}>{tr('Refresh local models')}</button>
+        <button type="button" className="plain" disabled={busy || !list.length} onClick={()=>{
+          const preferred = list.filter(m=>/qwen|deepseek/i.test(m.name))
+          const model = route(preferred.length ? preferred : list, '', 'code review').model
+          if (model) change({provider,model,...(value?.provider==='ollama' && value.consult ? {consult:true} : {})})
+        }}>{tr('Auto-select installed model')}</button>
+        {local && value?.provider==='ollama' && <label className="helper-check">
+          <input type="checkbox" checked={value.consult === true} onChange={e=>
+            change({...value,consult:e.currentTarget.checked})}/>
+          {tr('Let Codex delegate text tasks to this local model')}
+        </label>}
+        <small>{tr('Each consultation shows exactly what will be shared and requires your approval. No API key, cloud fallback, automatic downloads or file access.')}</small>
       </>}
       {api && <>
         <small>{tr('Separate API billing. Keys stay in memory. Disconnecting affects future requests in all chats.')}</small>
@@ -132,7 +143,7 @@ export function HelperPicker({scope, models, main, linked, close}:PickerProps) {
       {busy && <small role="status">{tr('Loading models…')}</small>}
       {error && <small className="warning" role="alert">{error}</small>}
     </div>
-    {provider!=='direct' && <p>{tr('The assistant orders checks and may review skipped tests once per batch. Only check names and test counts are shared.')}</p>}
+    {provider!=='direct' && <p>{value?.provider==='ollama' && value.consult ? tr('Checks share only their names and test counts. Text consultations are separately approved.') : tr('The assistant orders checks and may review skipped tests once per batch. Only check names and test counts are shared.')}</p>}
     <p>{tr('Pult runs delegated tests, builds and public GitHub Actions checks. On failure it stops and returns the error to the main model.')}</p>
     {linked === false && <p className="warning">{tr('Link a project folder to delegate checks.')}</p>}
     {scope !== undefined && <small>{tr('Applies to new messages in this chat until you quit Pult.')}</small>}

@@ -272,6 +272,25 @@ pub(crate) async fn plan(
     .await
 }
 
+/// Stateless, text-only worker. Deliberately bypasses chat memory, skills,
+/// attachments, tools and remote providers: only the reviewed text is sent.
+pub(crate) async fn consult(model: Model, text: &str, tokens: &mut Option<i64>) -> Result<String> {
+    generate(
+        model,
+        true,
+        false,
+        vec![Message {
+            role: "user".into(),
+            content: text.into(),
+        }],
+        None,
+        None,
+        tokens,
+        |_| Ok(()),
+    )
+    .await
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn ollama_chat(
@@ -390,6 +409,24 @@ mod tests {
         assert_eq!(out, "Привет");
         assert_eq!(tokens, Some(26));
     }
+    #[tokio::test]
+    #[ignore = "requires installed local Qwen and DeepSeek models"]
+    async fn local_consultation_reaches_both_model_families() {
+        let models = ollama_models().await.unwrap();
+        for family in ["qwen", "deepseek"] {
+            let model = models
+                .iter()
+                .find(|m| m.name.to_lowercase().contains(family))
+                .unwrap();
+            let mut tokens = None;
+            let result = consult(model.clone(), "Answer only: what is 2 + 2?", &mut tokens)
+                .await
+                .unwrap();
+            assert!(result.contains('4'));
+            assert!(tokens.is_some_and(|n| n > 0));
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires local qwen2.5:1.5b"]
     async fn live_ollama() {

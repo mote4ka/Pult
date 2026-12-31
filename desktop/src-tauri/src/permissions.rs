@@ -326,6 +326,8 @@ async fn confirm_programs(target: &str) -> Result<()> {
 pub struct Prompt {
     #[serde(skip_serializing_if = "Option::is_none")]
     conflict: Option<String>,
+    #[serde(rename = "onceOnly")]
+    once_only: bool,
     id: String,
     right: Right,
     detail: String,
@@ -346,6 +348,7 @@ struct Pending {
     project: String,
     right: Right,
     sender: oneshot::Sender<Answer>,
+    once_only: bool,
 }
 
 #[derive(Default)]
@@ -385,7 +388,7 @@ impl Prompts {
     fn answer(&self, id: &str, operation: &str, decision: Answer) -> Result<()> {
         let mut active = self.0.lock().map_err(|_| CLOSED)?;
         let request = active.get(id).ok_or(CLOSED)?;
-        if request.operation != operation {
+        if request.operation != operation || (request.once_only && decision == Answer::Always) {
             return Err(CLOSED);
         }
         active
@@ -416,6 +419,7 @@ impl Prompts {
                 project: project.to_owned(),
                 right: prompt.right,
                 sender,
+                once_only: prompt.once_only,
             },
         );
         stream
@@ -494,6 +498,7 @@ impl Grant {
     ) -> Result<()> {
         let prompt = Prompt {
             conflict: Some(other),
+            once_only: false,
             id: uuid::Uuid::new_v4().to_string(),
             right,
             detail,
@@ -509,6 +514,37 @@ impl Grant {
             Answer::Once => Ok(()),
             _ => Err(CLOSED),
         }
+    }
+
+    /// Exact, single-use consent for a model-generated local consultation.
+    /// A broad network grant is not consent to send this specific text.
+    pub(crate) async fn authorize_local_text(
+        &self,
+        detail: &str,
+        stream: &Channel<Event>,
+    ) -> Result<()> {
+        if self.check(&self.store.open()?)?[&Network] == Deny {
+            return Err(CLOSED);
+        }
+        let prompt = Prompt {
+            conflict: None,
+            once_only: true,
+            id: uuid::Uuid::new_v4().to_string(),
+            right: Network,
+            detail: detail.to_owned(),
+            host: false,
+            once: vec![],
+        };
+        if self
+            .prompts
+            .ask(&self.operation, &self.project, prompt, stream)
+            .await?
+            != Answer::Once
+            || self.check(&self.store.open()?)?[&Network] == Deny
+        {
+            return Err(CLOSED);
+        }
+        Ok(())
     }
 
     pub(crate) async fn authorize(
@@ -540,6 +576,7 @@ impl Grant {
         let category = asked.next().ok_or(CLOSED)?;
         let prompt = Prompt {
             conflict: None,
+            once_only: false,
             id: uuid::Uuid::new_v4().to_string(),
             right: category,
             detail: detail.to_owned(),
@@ -780,11 +817,56 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn local_text_consent_cannot_be_saved_or_reused() {
+        let prompts = Prompts::default();
+        let stream = Channel::new(|_| Ok(()));
+        let prompt = Prompt {
+            conflict: None,
+            once_only: true,
+            id: "local".into(),
+            right: Network,
+            detail: "only the reviewed text".into(),
+            host: false,
+            once: vec![],
+        };
+        let (choice, ()) = tokio::join!(prompts.ask("op", "first", prompt, &stream), async {
+            tokio::task::yield_now().await;
+            assert!(prompts.answer("local", "op", Answer::Always).is_err());
+            assert!(prompts.answer("local", "another-op", Answer::Once).is_err());
+            prompts.answer("local", "op", Answer::Once).unwrap();
+            assert!(prompts.answer("local", "op", Answer::Once).is_err());
+        });
+        assert_eq!(choice.unwrap(), Answer::Once);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_local_consent_cannot_be_approved_late() {
+        let prompts = Prompts::default();
+        let stream = Channel::new(|_| Ok(()));
+        let prompt = Prompt {
+            conflict: None,
+            once_only: true,
+            id: "cancel".into(),
+            right: Network,
+            detail: "local task".into(),
+            host: false,
+            once: vec![],
+        };
+        let (choice, ()) = tokio::join!(prompts.ask("op", "first", prompt, &stream), async {
+            tokio::task::yield_now().await;
+            prompts.disconnect("op");
+            assert!(prompts.answer("cancel", "op", Answer::Once).is_err());
+        });
+        assert!(choice.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn approvals_are_single_use_bound_and_expire() {
         let prompts = Prompts::default();
         let stream = Channel::new(|_| Ok(()));
         let prompt = Prompt {
             conflict: None,
+            once_only: false,
             id: "one".into(),
             right: Terminal,
             detail: "test".into(),

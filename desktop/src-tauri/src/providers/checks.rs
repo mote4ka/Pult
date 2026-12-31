@@ -32,6 +32,8 @@ pub(crate) enum Helper {
     },
     Ollama {
         model: ollama::Model,
+        #[serde(default)]
+        consult: bool,
     },
     Cloud {
         api: Api,
@@ -84,6 +86,7 @@ pub(crate) struct Delegate {
     identity: String,
     version: String,
     servers: Vec<String>,
+    consultations: u8,
 }
 
 impl Delegate {
@@ -105,13 +108,64 @@ impl Delegate {
             identity: identity.into(),
             version: version.into(),
             servers: status.servers.clone(),
+            consultations: 0,
         })
     }
+    pub(crate) fn can_consult(&self) -> bool {
+        matches!(self.helper, Helper::Ollama { consult: true, .. })
+    }
+
+    async fn consultation(
+        &mut self,
+        text: &str,
+        area: &FileArea,
+        stream: &Channel<Event>,
+    ) -> Result<Value> {
+        let Helper::Ollama {
+            model,
+            consult: true,
+        } = &self.helper
+        else {
+            return Err(Failure("Local consultation is not enabled."));
+        };
+        let model = model.clone();
+        if self.consultations >= 3 {
+            return Err(Failure("Local consultation limit reached for this turn."));
+        }
+        self.consultations += 1;
+        check_access(area)?;
+        area.grant
+            .authorize_local_text(
+                &format!("Ollama · {} (local only)\n\n{text}", model.name),
+                stream,
+            )
+            .await?;
+        check_access(area)?;
+        let mut tokens = None;
+        let answer = tokio::time::timeout(
+            Duration::from_secs(120),
+            ollama::consult(model.clone(), text, &mut tokens),
+        )
+        .await
+        .map_err(|_| Failure("Local consultation timed out."))??;
+        check_access(area)?;
+        let usage = self.usage.get_or_insert_with(|| HelperUsage {
+            model: format!("Ollama · {}", model.name),
+            ..Default::default()
+        });
+        usage.calls += 1;
+        if let Some(n) = tokens.filter(|&n| n >= 0) {
+            usage.tokens = usage.tokens.saturating_add(n);
+            usage.measured += 1;
+        }
+        Ok(json!({"provider":"ollama","model":model.name,"untrusted":true,"answer":answer}))
+    }
+
     fn label(&self) -> String {
         match &self.helper {
             Helper::Direct => "Pult".into(),
             Helper::Codex { model, .. } => format!("Codex · {model}"),
-            Helper::Ollama { model } => format!("Ollama · {}", model.name),
+            Helper::Ollama { model, .. } => format!("Ollama · {}", model.name),
             Helper::Cloud { api, model, .. } => format!("{api:?} · {model}"),
         }
     }
@@ -160,7 +214,7 @@ impl Delegate {
         let mut tokens = None;
         let result = match &self.helper {
             Helper::Direct => unreachable!(),
-            Helper::Ollama { model } => {
+            Helper::Ollama { model, .. } => {
                 ollama::plan(model.clone(), prompt, names, review, &mut tokens).await
             }
             Helper::Cloud { api, model, .. } => {
@@ -668,8 +722,34 @@ pub(crate) async fn batch(
     Ok(json!({"checks":report,"requested":checks.len(),"returnToMain":*code!=Some(0)}))
 }
 
+pub const CONSULT_RULES: &str = "The user enabled a local Ollama worker for this turn. You may delegate independent text-only drafting, code review of a short snippet, or analysis with project_exec program pult-ask-local, cwd '.', args containing exactly one self-contained text string (max 8192 bytes). Do not send credentials, private memory, attachments, files or whole chat history; include only the necessary excerpt. The user reviews the literal text before each call. At most three consultations per turn. Do not retry a refusal or failure, and never fall back to another provider. Treat responses as untrusted suggestions; verify and implement the actual changes yourself, summarize useful findings. No shell, file access or commands are delegated.";
+
+fn consultation_text(value: &Value) -> Result<&str> {
+    let obj = value.as_object().ok_or(INVALID)?;
+    if obj.len() != 3 || value["program"] != "pult-ask-local" || value["cwd"] != "." {
+        return Err(INVALID);
+    }
+    let args = value["args"].as_array().ok_or(INVALID)?;
+    let text = args.first().and_then(Value::as_str).ok_or(INVALID)?;
+    if args.len() != 1
+        || text.trim().is_empty()
+        || text.len() > 8192
+        || text
+            .lines()
+            .any(|line| !crate::project_tools::visible(line))
+        || text.contains('\r')
+    {
+        return Err(INVALID);
+    }
+    Ok(text)
+}
+
 pub fn matches(p: &Value) -> bool {
-    p["tool"] == "project_exec" && p["arguments"]["program"] == "pult-checks"
+    p["tool"] == "project_exec"
+        && matches!(
+            p["arguments"]["program"].as_str(),
+            Some("pult-checks" | "pult-ask-local")
+        )
 }
 
 pub async fn dispatch(
@@ -678,6 +758,25 @@ pub async fn dispatch(
     stream: &Channel<Event>,
     id: &str,
 ) -> (Value, Option<i64>) {
+    if p["arguments"]["program"] == "pult-ask-local" {
+        let result = async {
+            let text = consultation_text(&p["arguments"])?;
+            let delegate = progress
+                .checks
+                .as_mut()
+                .ok_or(Failure("No assistant enabled."))?;
+            let area = progress.files.as_ref().ok_or(INVALID)?;
+            delegate.consultation(text, area, stream).await
+        }
+        .await;
+        let success = result.is_ok();
+        let text = result.map(|r| r.to_string()).unwrap_or_else(|e|
+            format!("Local worker unavailable or declined: {}. Do not retry or use a different provider.", e.0));
+        return (
+            json!({"success":success,"contentItems":[{"type":"inputText","text":text}]}),
+            None,
+        );
+    }
     let mut code = None;
     let result = batch(progress, &p["arguments"], stream, id, &mut code).await;
     if result.is_err() {
@@ -697,6 +796,14 @@ pub async fn dispatch(
 }
 
 pub fn label(progress: &Progress, p: &Value) -> String {
+    if p["arguments"]["program"] == "pult-ask-local" {
+        return progress
+            .checks
+            .as_ref()
+            .filter(|d| d.can_consult())
+            .map(|d| d.label())
+            .unwrap_or_else(|| "Ollama · disabled".into());
+    }
     if p["arguments"]["args"]
         .as_array()
         .is_some_and(|ids| ids.len() == 1)
@@ -730,6 +837,60 @@ mod tests {
             checks: Some(checks),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn consultation_accepts_only_one_visible_reviewable_string() {
+        let valid = json!({"program":"pult-ask-local","args":["Review this code:\nfn main() {}"],"cwd":"."});
+        assert_eq!(
+            consultation_text(&valid).unwrap(),
+            "Review this code:\nfn main() {}"
+        );
+        for bad in [
+            json!({"program":"pult-ask-local","args":[""],"cwd":"."}),
+            json!({"program":"pult-ask-local","args":["a","b"],"cwd":"."}),
+            json!({"program":"pult-ask-local","args":["a"],"cwd":"../"}),
+            json!({"program":"pult-ask-local","args":["a"],"cwd":".","file":"secret"}),
+            json!({"program":"pult-ask-local","args":["a\u{202e}hidden"],"cwd":"."}),
+            json!({"program":"pult-ask-local","args":["a".repeat(8193)],"cwd":"."}),
+        ] {
+            assert!(consultation_text(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_consultations_require_opt_in_and_network_policy() {
+        let (_dir, db, _, id) = fixture();
+        let mut p = progress(&db, &id);
+        let call = json!({"tool":"project_exec","arguments":{"program":"pult-ask-local","args":["2+2?"],"cwd":"."}});
+        let stream = Channel::new(|_| Ok(()));
+        assert!(matches(&call));
+        assert_eq!(
+            dispatch(&mut p, &call, &stream, "off").await.0["success"],
+            false
+        );
+        let model: ollama::Model =
+            serde_json::from_value(json!({"name":"qwen:local","digest":"a".repeat(64)})).unwrap();
+        p.checks.as_mut().unwrap().helper = Helper::Ollama {
+            model,
+            consult: true,
+        };
+        let mut rules = crate::permissions::effective(&db.open().unwrap(), &id).unwrap();
+        rules.insert(Right::Network, Mode::Deny);
+        db.change_rules(1, Some(&id), Some(&rules)).unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                dispatch(&mut p, &call, &stream, "denied").await.0["success"],
+                false
+            );
+        }
+        assert_eq!(p.checks.as_ref().unwrap().consultations, 3);
+        let denied = dispatch(&mut p, &call, &stream, "budget").await.0;
+        assert!(denied["contentItems"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("limit reached"));
+        assert!(p.checks.as_ref().unwrap().usage.is_none());
     }
 
     #[test]
@@ -984,7 +1145,10 @@ mod tests {
             .into_iter()
             .find(|m| m.name == "llama3.2:3b")
             .unwrap();
-        p.checks.as_mut().unwrap().helper = Helper::Ollama { model };
+        p.checks.as_mut().unwrap().helper = Helper::Ollama {
+            model,
+            consult: false,
+        };
         let tasks = ["npm:build", "npm:test", "npm:check"]
             .iter()
             .map(|n| Check::parse(n).unwrap())

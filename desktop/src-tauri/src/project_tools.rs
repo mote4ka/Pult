@@ -547,6 +547,7 @@ impl Run {
         }
         // The verifier runs in Pult. Never resolve its reserved name from PATH.
         if req.program.eq_ignore_ascii_case("pult-checks")
+            || req.program.eq_ignore_ascii_case("pult-ask-local")
             || req.program.eq_ignore_ascii_case("pult-team")
             || !allowed(&req.program)
             || !req

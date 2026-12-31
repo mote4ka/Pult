@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, renderHook, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, renderHook, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import { HelperPicker } from './HelperPicker'
 import { ModelPicker } from './ModelPicker'
+import { PermissionCard } from './AgentPermissions'
 import { connectAssistant, readDefaultHelper, saveDefaultHelper, selectHelper, services, useAssistant, useHelpers } from '../state/helpers'
 import { tr } from '../i18n'
 
@@ -50,6 +51,30 @@ it('only loads Ollama on selection and pins the local model digest',async()=>{
   await dialog.model('llama:3b')
   fireEvent.click(dialog.enable)
   expect(useHelpers.getState().choices.scope1).toEqual({provider:'ollama',model})
+  expect(invoke).toHaveBeenCalledTimes(1)
+})
+
+it('opts into text consultation separately and pins the automatically selected installed worker',async()=>{
+  const dialog=picker()
+  const qwen={name:'qwen2.5-coder:7b',digest:'a'.repeat(64)}
+  const deepseek={name:'deepseek-r1:1.5b',digest:'b'.repeat(64)}
+  vi.mocked(invoke).mockResolvedValueOnce([deepseek,qwen])
+  dialog.provider('ollama')
+  await dialog.panel.findByText(qwen.name)
+  const automatic=dialog.panel.getByRole('button',{name:tr('Auto-select installed model')})
+  await waitFor(()=>expect(automatic).toHaveProperty('disabled',false))
+  fireEvent.click(automatic)
+  await waitFor(()=>expect(dialog.panel.getByLabelText(tr('Assistant model'))).toHaveProperty('value',qwen.name))
+  const choice=dialog.panel.getByRole('checkbox',{name:tr('Let Codex delegate text tasks to this local model')})
+  expect(choice).toHaveProperty('checked',false)
+  fireEvent.click(choice)
+  await dialog.model(deepseek.name)
+  await waitFor(()=>expect(dialog.enable.disabled).toBe(false))
+  fireEvent.click(dialog.enable)
+  const helper=useHelpers.getState().choices.scope1
+  expect(helper).toEqual({provider:'ollama',model:deepseek,consult:true})
+  expect(saveDefaultHelper(helper)).toBe(true)
+  expect(readDefaultHelper()).toEqual(helper)
   expect(invoke).toHaveBeenCalledTimes(1)
 })
 
@@ -166,3 +191,13 @@ it('ignores malformed or unavailable stored preferences',()=>{
     expect(readDefaultHelper()).toBeUndefined()
   }
 })
+
+it('shows local consultation text without an always-allow button', () => {
+    const prompt = { id: 'local', right: 'network', detail: 'Ollama · qwen\n\nReview this snippet', host: false, once: [], onceOnly: true } as const
+    render(<PermissionCard operation="op" prompt={prompt} project="Atlas" profile="Work" />)
+    expect(screen.getByText(tr('Approve local model consultation'))).toBeDefined()
+    expect(screen.getByText(/Review this snippet/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: tr('Always allow') })).toBeNull()
+    fireEvent.click(screen.getByText(tr('Allow once')))
+    expect(invoke).toHaveBeenCalledWith('answer_permission', { operation: 'op', id: 'local', decision: 'once' })
+  })

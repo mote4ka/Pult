@@ -8,7 +8,7 @@ export type Api = keyof typeof services
 export type Helper =
   | { provider:'direct' }
   | { provider:'codex', model:string, effort:string | null }
-  | { provider:'ollama', model:LocalModel }
+  | { provider:'ollama', model:LocalModel, consult?:boolean }
   | { provider:'cloud', api:Api, model:string, connection:string }
 
 type Connection = { id:string, models:string[] }
@@ -28,7 +28,7 @@ function identifier(value:unknown): value is string {
 // Only save stable identifiers. Neither credentials nor connection handles survive a restart.
 function preference(value:unknown): Preference | undefined {
   if (!value || typeof value !== 'object') return
-  const {provider,model,effort,api} = value as Record<string,unknown>
+  const {provider,model,effort,api,consult} = value as Record<string,unknown>
   switch (provider) {
     case 'direct': return {provider}
     case 'codex':
@@ -37,7 +37,7 @@ function preference(value:unknown): Preference | undefined {
     case 'ollama':
       if (model && typeof model === 'object' && 'name' in model && 'digest' in model &&
           identifier(model.name) && typeof model.digest === 'string' && /^[a-f0-9]{64}$/i.test(model.digest))
-        return {provider,model:{name:model.name,digest:model.digest}}
+        return {provider,model:{name:model.name,digest:model.digest}, ...(consult === true ? {consult:true} : {})}
       break
     case 'cloud':
       if (typeof api === 'string' && Object.hasOwn(services,api) && identifier(model))
