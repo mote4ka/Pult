@@ -6,6 +6,7 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.39.3', 'Turn selected Codex Web text into an editable shared memory draft on Mac.'],
   ['0.39.2', 'Fill a shared memory draft from a Pult chat or project and review it before saving.'],
   ['0.39.1', 'The message queue rechecks your account after sleep before sending.'],
   ['0.39.0', 'See linked account limits and switch Web profiles with pinned notes directly in chat.'],

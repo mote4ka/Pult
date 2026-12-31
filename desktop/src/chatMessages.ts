@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Turn selected Codex Web text into an editable shared memory draft on Mac.": ["На Mac можно перенести выделенный фрагмент Codex Web в черновик общей памяти и отредактировать его.", "在 Mac 上，可将 Codex Web 所选文本转为可编辑的共享记忆草稿。"],
   "From selection": ["Из выделения", "从所选文本"],
   "Open the selected Web text in a shared memory draft": ["Открыть выделенный на сайте текст в черновике общей памяти", "用网页上选中的文本创建共享记忆草稿"],
   "Codex Web selection": ["Фрагмент Codex Web", "Codex Web 选段"],
