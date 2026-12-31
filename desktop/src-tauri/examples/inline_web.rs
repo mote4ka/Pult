@@ -3,20 +3,22 @@ use pult_desktop::codex_web::{pause_web_chat, web_action, web_chat, Action, Boun
 use std::time::Duration;
 use tauri::Manager;
 
-// The main webview in this probe is an isolated about:blank, never a user's site.
+// Tauri skips initial navigation for about:blank. Serve a real local document
+// in this probe only, with no server, external resources or project access.
+#[cfg(target_os = "macos")]
+const FIXTURE: &str = "pultfixture://localhost/selection";
+
 // Exercise the production expression and WKWebView result serialization locally.
 #[cfg(target_os = "macos")]
 async fn check_selection(app: &tauri::AppHandle) -> Result<(), &'static str> {
     let view = app.get_webview("main").ok_or("Missing test page")?;
-    if view.url().map_err(|_| "Missing URL")?.as_str() != "about:blank" {
+    if view.url().map_err(|_| "Missing URL")?.as_str() != FIXTURE {
         return Err("Expected a disposable page");
     }
     let script = concat!(
         r#"(() => {
           const location = {origin:'https://chatgpt.com', pathname:'/codex/cloud'}
-          const answer = document.createElement('p')
-          answer.textContent = 'before result after'
-          document.body.append(answer)
+          const answer = document.getElementById('answer')
           const range = document.createRange()
           range.setStart(answer.firstChild, 7)
           range.setEnd(answer.firstChild, 13)
@@ -138,9 +140,24 @@ async fn check(app: tauri::AppHandle) -> Result<(), &'static str> {
 fn main() {
     let mut context = tauri::generate_context!();
     context.config_mut().identifier = "app.pult.inline-probe".into();
-    context.config_mut().app.windows[0].url =
-        tauri::WebviewUrl::External("about:blank".parse().unwrap());
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = {
+        context.config_mut().app.windows[0].url =
+            tauri::WebviewUrl::CustomProtocol(FIXTURE.parse().unwrap());
+        builder.register_uri_scheme_protocol("pultfixture", |_, _| {
+            tauri::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .body(b"<!doctype html><p id=answer>before result after</p>".to_vec())
+                .unwrap()
+        })
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        context.config_mut().app.windows[0].url =
+            tauri::WebviewUrl::External("about:blank".parse().unwrap());
+    }
+    builder
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
