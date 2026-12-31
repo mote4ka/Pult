@@ -1,4 +1,13 @@
 export const chatMessages = {
+  "From selection": ["Из выделения", "从所选文本"],
+  "Open the selected Web text in a shared memory draft": ["Открыть выделенный на сайте текст в черновике общей памяти", "用网页上选中的文本创建共享记忆草稿"],
+  "Codex Web selection": ["Фрагмент Codex Web", "Codex Web 选段"],
+  "Select part of a Web reply first.": ["Сначала выделите фрагмент ответа на сайте.", "请先在网页上选择一段回复。"],
+  "Select up to 32,000 characters.": ["Выделите не более 32 000 символов.", "最多可选择 32,000 个字符。"],
+  "Cannot read this selection. Select text in a reply outside forms and sign-in pages.": ["Выделите текст ответа вне формы или страницы входа.", "请选择表单和登录页面以外的回复文本。"],
+  "This selection may contain a secret. Select a different passage.": ["В выделении может быть секрет. Выберите другой фрагмент.", "所选内容可能含有机密信息，请选择其他片段。"],
+  "Remove possible secrets before saving to shared memory.": ["Перед сохранением в общую память уберите возможные секреты.", "请在保存到共享记忆前移除可能的机密信息。"],
+  "Enter manually": ["Ввести вручную", "手动输入"],
   "Fill a shared memory draft from a Pult chat or project and review it before saving.": ["Заполните черновик общей памяти из чата или проекта Pult и проверьте текст перед сохранением.", "从 Pult 聊天或项目填充共享记忆草稿，在保存前检查内容。"],
   "Fill from…": ["Заполнить из…", "从…填充"],
   "Project": ["Проект", "项目"],

@@ -37,6 +37,35 @@ function highlights(text: string, limit: number) {
   return [...lines, closing].join('\n')
 }
 
+const stepHeading = /^(?:следующий шаг|следующие шаги|дальше|next steps?|下一步)(?:\s*[:：—–-]\s*|$)(.*)$/i
+
+// A selected passage is already curated. Preserve its code, whitespace and
+// conclusion. Split only an unambiguous final section outside fenced code.
+export function separateNextStep(text: string) {
+  const lines = text.split(/\r?\n/)
+  let fence = '', split = -1, start = ''
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim()
+    const marker = /^(?:\x60{3,}|~{3,})/.exec(line)?.[0]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker.startsWith(fence)) fence = ''
+      continue
+    }
+    if (fence) continue
+    const step = stepHeading.exec(line.replace(/^#{1,6}\s+/, '').replace(/^\*\*(.+?)\*\*/, '$1'))
+    if (step) {
+      if (split !== -1) return
+      split = index
+      start = step[1] ?? ''
+    } else if (split !== -1 && /^#{1,6}\s/.test(line)) return
+  }
+  if (split < 1) return
+  const decision = lines.slice(0, split).join('\n').trim()
+  const next = [start, ...lines.slice(split + 1)].join('\n').trim()
+  if (decision && next && next.length <= 8000) return { decision, next }
+}
+
 // Extract only an explicit next step. Older replies must not resurrect
 // instructions that may already have been completed.
 function sections(text: string) {
@@ -52,7 +81,7 @@ function sections(text: string) {
     }
     if (!line || fence) continue
     const plain = line.replace(/^#{1,6}\s+/, '').replace(/\*\*/g, '')
-    const step = /^(?:следующий шаг|следующие шаги|дальше|next steps?|下一步)(?:\s*[:：—–-]\s*|$)(.*)$/i.exec(plain)
+    const step = stepHeading.exec(plain)
     if (step) {
       inSteps = true
       if (step[1]) steps.push(step[1])

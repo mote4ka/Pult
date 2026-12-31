@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { remembered } from './CodexWeb'
 import { WebChats } from './WebChats'
+import { separateNextStep } from '../local/memoryDraft'
 import { readLinks, saveLink, webTabs, slotForProfile } from './webLinks'
 
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
@@ -25,6 +26,98 @@ afterEach(async ()=>{
   await Promise.resolve()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+async function selectionPage() {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  HTMLDialogElement.prototype.showModal = function(){ this.open=true }
+  HTMLDialogElement.prototype.close = function(){ this.open=false }
+  const view = render(<WebChats project="selected" projectName="Atlas" initialSlot={2} close={()=>{}}/>)
+  const button = screen.getByLabelText('Из выделения') as HTMLButtonElement
+  await waitFor(()=>expect(button.disabled).toBe(false))
+  return {button,view}
+}
+
+it('reads Web text only on a click and saves just the reviewed draft for the current project', async()=>{
+  const {button} = await selectionPage()
+  expect(invoke).not.toHaveBeenCalledWith('web_selection',expect.anything())
+  const answer = 'Готово 🐈\n**Следующий шаг:** Проверить'
+  vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
+    if(cmd==='web_selection') return answer
+    if(cmd==='project_memory') return args.change ? [{...args.change,id:'saved',version:'1'}] : []
+  }) as typeof invoke)
+  fireEvent.click(button)
+  const field = await screen.findByLabelText('Итог работы') as HTMLTextAreaElement
+  expect(invoke).toHaveBeenCalledWith('web_selection',{slot:2})
+  expect(field.value).toBe('Готово 🐈')
+  expect((screen.getByLabelText('Следующий шаг') as HTMLTextAreaElement).value).toBe('Проверить')
+  expect(screen.getByDisplayValue('Фрагмент Codex Web')).toBeDefined()
+  expect((screen.getByLabelText('Автор') as HTMLInputElement).value).toBe('Web 2')
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('pause_web_chat'))
+  expect(invoke).not.toHaveBeenCalledWith('project_memory',expect.objectContaining({change:expect.anything()}))
+  expect(JSON.stringify(localStorage)).not.toContain('Готово')
+  fireEvent.change(field,{target:{value:'Проверен экспорт'}})
+  fireEvent.click(screen.getByText('Сохранить и продолжить'))
+  const preview = await screen.findByLabelText('Предпросмотр памяти') as HTMLTextAreaElement
+  expect(preview.value).toContain('Проверен экспорт\n\nСледующий шаг\nПроверить')
+  expect(preview.value).not.toContain('Готово')
+  expect(invoke).toHaveBeenCalledWith('project_memory',{project:'selected',change:{
+    type:'save',decision:'Проверен экспорт\n\nСледующий шаг\nПроверить',source:'Фрагмент Codex Web',author:'Web 2'
+  }})
+  expect(invoke).not.toHaveBeenCalledWith('ollama_chat',expect.anything())
+})
+
+it('never moves delayed text to another Web slot or provider', async()=>{
+  const {button} = await selectionPage()
+  let finish!:(value:string)=>void
+  vi.mocked(invoke).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  fireEvent.click(button)
+  expect(button.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Веб-профиль'),{target:{value:'1'}})
+  await waitFor(()=>expect(remembered('selected').slot).toBe(1))
+  await act(async()=>finish('Old Web text'))
+  expect(screen.queryByLabelText('Итог работы')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Веб-сервис'),{target:{value:'kimi'}})
+  expect(screen.queryByLabelText('Из выделения')).toBeNull()
+})
+
+it('handles empty, protected, overlong and sensitive text and allows a manual draft', async()=>{
+  const {button} = await selectionPage()
+  for (const [error, notice] of [['empty',/Сначала выделите/],['long',/32 000/],['blocked',/вне формы/]] as const) {
+    vi.mocked(invoke).mockRejectedValueOnce(error)
+    fireEvent.click(button)
+    await screen.findByText(notice)
+  }
+  vi.mocked(invoke).mockResolvedValueOnce('api_key=private').mockResolvedValue([])
+  fireEvent.click(button)
+  await screen.findByText(/Выберите другой фрагмент/)
+  expect(document.body.textContent).not.toContain('private')
+  expect(screen.queryByLabelText('Итог работы')).toBeNull()
+  fireEvent.click(screen.getByText('Ввести вручную'))
+  const field = await screen.findByLabelText('Итог работы') as HTMLTextAreaElement
+  expect(field.value).toBe('')
+  fireEvent.change(field,{target:{value:'password=private'}})
+  expect((screen.getByText('Сохранить') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText(/уберите возможные секреты/)).toBeDefined()
+  fireEvent.change(field,{target:{value:'Safe'}})
+  expect((screen.getByText('Сохранить') as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('restores the original selected text on undo and leaves ambiguous headings and code intact', async()=>{
+  const code = '~~~\nNext step: not a step\n~~~'
+  expect(separateNextStep(code)).toBeUndefined()
+  expect(separateNextStep('Done\nNext step: first\nNext step: second')).toBeUndefined()
+  expect(separateNextStep('Done\nNext step: try\n## Notes\nKeep')).toBeUndefined()
+  expect(separateNextStep('完成\n下一步：检查')).toEqual({decision:'完成',next:'检查'})
+  const {button} = await selectionPage()
+  const text = code + '\n## Next steps\nCheck again'
+  vi.mocked(invoke).mockResolvedValueOnce(text).mockResolvedValue([])
+  fireEvent.click(button)
+  await screen.findByDisplayValue('Check again')
+  await waitFor(()=>expect((screen.getByText('Отменить заполнение') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Отменить заполнение'))
+  expect((screen.getByLabelText('Итог работы') as HTMLTextAreaElement).value).toBe(text)
+  expect((screen.getByLabelText('Следующий шаг') as HTMLTextAreaElement).value).toBe('')
 })
 
 it('adds isolated Web accounts, returns in one click and hides a shortcut without unlinking it',async()=>{

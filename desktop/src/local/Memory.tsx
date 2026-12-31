@@ -4,6 +4,8 @@ import { BookOpen, ListPlus, Plus, RefreshCw, Undo2 } from 'lucide-react'
 import { locale, statusText, tr } from '../i18n'
 import { LocalSummary } from './LocalSummary'
 import { MemoryFill } from './MemoryFill'
+import { separateNextStep } from './memoryDraft'
+import { possibleSecret } from './transfer'
 
 export type MemoryDraft = { decision: string, source: string, author: string }
 type Reference = { id: string, version: string }
@@ -83,17 +85,21 @@ export function MemoryPanel({ busy, capture, initial, sourceChat, onContinue, pi
   const { project, entries, loading, error, load } = useContext(Library)!
   const resultId = useId()
   const [choosing, choose] = useState(false)
-  const [undo, restore] = useState<{ draft: MemoryDraft, next: string }>()
+  const [split] = useState(() => initial && capture ? separateNextStep(initial.decision) : undefined)
+  const [undo, restore] = useState<{ draft: MemoryDraft, next: string } | undefined>(
+    initial && split ? {draft: initial, next: ''} : undefined)
   const [query, search] = useState('')
-  const [draft, edit] = useState<(MemoryDraft & { original?: Reference }) | undefined>(initial)
+  const [draft, edit] = useState<(MemoryDraft & { original?: Reference }) | undefined>(
+    initial && split ? {...initial, decision: split.decision} : initial)
   const [summarizing,hold] = useState(false)
-  const [next, setNext] = useState('')
+  const [next, setNext] = useState(split?.next ?? '')
   const summary = !!capture && !!draft && !draft.original
   const body = (draft?.decision.trim() ?? '') +
     (summary && next.trim() ? '\n\n' + tr('Next step') + '\n' + next.trim() : '')
   const [removing, remove] = useState<Reference>()
   const locked = busy || loading || summarizing
-  const cannotSave = locked || body.length>8000 || !draft?.decision.trim() || !draft.source.trim() || !draft.author.trim()
+  const unsafe = summary && possibleSecret.test([body,draft.source,draft.author].join('\n'))
+  const cannotSave = locked || unsafe || body.length>8000 || !draft?.decision.trim() || !draft.source.trim() || !draft.author.trim()
   const [unresolved, setUnresolved] = useState(false)
   const items = entries.filter(entry => matches(entry, query))
   return <section className="local-card memory-panel">
@@ -174,6 +180,7 @@ export function MemoryPanel({ busy, capture, initial, sourceChat, onContinue, pi
         {summary && <small className={body.length>8000?'warning':''}>{body.length} / 8000</small>}
       </div>
       {summary && body.length>8000 && <small className="memory-next warning">{tr('Shorten the summary and next step to 8,000 characters before saving.')}</small>}
+      {unsafe && <small className="memory-next warning" role="alert">{tr('Remove possible secrets before saving to shared memory.')}</small>}
     </form>)}
     {!!entries.length && !(capture && draft) && <>
       <input type="search" value={query} placeholder={tr('Search decisions, sources and authors')}

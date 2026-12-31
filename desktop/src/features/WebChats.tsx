@@ -1,6 +1,7 @@
 import { WebChat, type Connection } from './WebChat'
 import { WebAccounts } from './WebAccounts'
 import { WebMemory } from './WebMemory'
+import { WebSelection } from './WebSelection'
 import { useMemorySwitch, type ChatDestination } from './webTransfer'
 import { useLinks, saveWebTabs, webTabs, slotForProfile } from './webLinks'
 import { tr } from '../i18n'
@@ -77,11 +78,13 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
   const [error,warn] = useState('')
   const [browserError,browserWarn] = useState('')
   const [attempt,retry] = useState(0)
+  const [ready, setReady] = useState(false)
   useLayoutEffect(() => {
     const node = host.current!
     let live = true, active = false, queued = false, failed = false
     let previous = ''
     clearTimeout(release)
+    setReady(false)
     warn('')
     browserWarn('')
     function update() {
@@ -94,6 +97,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
         const bounds = !blocked && viewport(node)
         try {
           if (!bounds) {
+            setReady(false)
             if (active) await invoke('pause_web_chat')
             active = false
             return
@@ -110,6 +114,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
             }
             retainedProject = owner
             if (live) {
+              setReady(true)
               remember(project,{service,slot})
               if (service==='codex') {
                 const list=savedTabs.current
@@ -124,6 +129,7 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
           previous = size
         } catch (err) {
           failed = true
+          if (live) setReady(false)
           if (live) warn(typeof err === 'string' ? err : 'Не удалось открыть сайт. Попробуйте браузер.')
           await discard()
         }
@@ -174,6 +180,10 @@ export function WebChats({project,projectName,initialSlot,requestedSlot,suspende
       {service==='codex' && <button className="web-assist" disabled={locked}
         title={tr('Review project memory before switching Web accounts')} aria-pressed={assist}
         onClick={toggle}><BookOpen/>{tr('With memory')}</button>}
+      {service==='codex' && /mac/i.test(navigator.platform) &&
+        <WebSelection key={JSON.stringify([scope,project,slot])} project={project} name={projectName}
+          scope={scope} active={slot} slots={visible} disabled={locked || !!suspended || !!error}
+          ready={ready} visit={visit} chatDestination={chatDestination}/>}
       <small className="truncate">История на сайте</small>
       <button className="icon" disabled={locked} aria-label={tr('Codex Web home')} onClick={()=>navigate('home')}><House/></button>
       <button className="icon" aria-label={tr('Reload page')} onClick={()=>navigate('reload')}><RefreshCw/></button>

@@ -62,5 +62,13 @@ main > .web-workspace {
 .web-tools .web-assist { flex:none; font-size:13px; padding:5px 9px; gap:6px; }
 .web-tools .web-assist svg { width:14px; height:14px; }
 .web-tools .web-assist[aria-pressed=true] { color:var(--mint); border-color:var(--mint); background:var(--chosen); }
+.web-tools .web-selection { color:var(--mint); }
+.web-selection-error { display:flex; gap:8px; align-items:center; flex-basis:100%; order:1; font-size:13px; color:var(--quiet); }
+.web-selection-error button { flex:none; padding:4px 6px; }
+.web-selection-error button.plain { margin-left:auto; color:var(--mint); }
+@media (max-width:1050px) {
+  .web-tools .web-selection span, .web-tools:has(.web-selection) > small { display:none; }
+  .web-tools .web-selection { margin-right:auto; }
+}
 .web-issue { padding: 24px; text-align: center; }
 .web-issue button { margin-top: 12px; }
