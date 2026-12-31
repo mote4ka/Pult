@@ -3,10 +3,73 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { MemoryProvider } from './Memory'
 import { Agents } from './AgentQueue'
-import type { Plan } from './queue'
+import { task, type Plan, type StepModel } from './queue'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
 afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+it('observes a live owner, then requeues only interrupted local work after it exits',async()=>{
+  const model={name:'local',digest:'v1'}
+  const codex:StepModel={provider:'codex',name:'m',identity:'id',profile:'b',version:'v',effort:null}
+  const attempt=(model:StepModel,operation:string)=>({
+    operation,model,number:1,revision:2,started:123,state:'running' as const
+  })
+  const first={...task('Analysis','First','Plan',model),state:'done' as const,answer:'Saved result'}
+  const plan:Plan={
+    project:'a',goal:'Build',memory:'',revision:2,spent:{elapsed:20,tokens:51,unknown:1},
+    tasks:[
+      first,
+      {...task('Review','Second','Check',model,true),state:'running',dependsOn:[first.id],attempts:[attempt(model,'lost')]},
+      {...task('Cloud','Third','Report',codex),state:'running',attempts:[attempt(codex,'unknown')]},
+      {...task('Skipped','Fourth','None',model),state:'cancelled'},
+    ],
+  }
+  let doc={body:JSON.stringify(plan),version:5,active:true}
+  const requests:string[]=[]
+  vi.mocked(invoke).mockImplementation((async(cmd:string,args:any)=>{
+    if(cmd==='project_memory') return []
+    if(cmd==='local_document') {
+      if(args.change) {
+        if(doc.active || args.change[0]!==doc.version) throw Error('stale')
+        doc={...doc,body:args.change[1],version:doc.version+1}
+      }
+      return doc
+    }
+    if(cmd==='begin_plan') return 'new-owner'
+    if(cmd==='end_plan') return
+    if(cmd==='ollama_chat') {
+      requests.push(args.messages[0].content)
+      return 'Reviewed'
+    }
+    throw Error(cmd)
+  }) as typeof invoke)
+  const page=()=><MemoryProvider project="a"><Agents project="a" models={[model]} review={()=>null}/></MemoryProvider>
+  const view=render(page())
+  await screen.findByText('План выполняется в другом окне')
+  expect(screen.queryByText(/Вернуть прерванные шаги Ollama/)).toBeNull()
+  doc={...doc,active:false}
+  fireEvent.click(screen.getByText('Обновить очередь'))
+  fireEvent.click(await screen.findByText('Вернуть прерванные шаги Ollama в очередь (1)'))
+  await waitFor(()=>expect(doc.version).toBe(6))
+  const recovered:Plan=JSON.parse(doc.body)
+  expect(recovered.tasks.map(t=>t.state)).toEqual(['done','queued','interrupted','cancelled'])
+  expect(recovered.tasks[1]?.attempts?.[0]?.state).toBe('interrupted')
+  expect(recovered.spent).toEqual(plan.spent)
+  expect(invoke).not.toHaveBeenCalledWith('begin_plan',expect.anything())
+  expect(requests).toEqual([])
+  fireEvent.click(screen.getByText('Запустить очередь (1)'))
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('end_plan',{token:'new-owner'}))
+  expect(requests).toEqual([expect.stringContaining('Saved result')])
+  const final:Plan=JSON.parse(doc.body)
+  expect(final.tasks.map(t=>t.state)).toEqual(['done','done','interrupted','cancelled'])
+  expect(final.tasks[1]?.attempts?.map(a=>[a.number,a.state])).toEqual([[1,'interrupted'],[2,'done']])
+  expect(final.spent).toMatchObject({tokens:51,unknown:1})
+  view.unmount()
+  render(page())
+  await screen.findByText('Готово 2 из 4')
+  expect(requests).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_'))).toBe(false)
+},15000)
 
 it('keeps parallel streams separate and resumes a completed plan without resubmission', async () => {
   const model = { name: 'local', digest: 'version' }

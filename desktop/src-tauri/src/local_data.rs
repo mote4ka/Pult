@@ -218,6 +218,57 @@ mod tests {
     }
 
     #[test]
+    fn a_crashed_owner_leaves_a_readable_checkpoint_and_releases_the_plan() {
+        const CHILD: &str = "PULT_TEST_CHECKPOINT_CHILD";
+        const BODY: &str = r#"{"revision":2,"tasks":[{"state":"done","answer":"saved"},{"state":"running","attempts":[{"number":1,"state":"running"}]}]}"#;
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let root = std::path::PathBuf::from(dir);
+            let store = Store {
+                file: root.join("db"),
+                source: root.join("unused"),
+            };
+            let runs = crate::plan_runs::Runs::default();
+            let token = runs.begin(&store, "first".into(), "worker".into()).unwrap();
+            let owner = runs.hold(&token, "first").unwrap();
+            store
+                .local_document("first", "agents", Some((0, BODY.into())), Some(owner))
+                .unwrap();
+            // Skip all destructors as when a worker disappears between attempts.
+            std::process::exit(0);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            file: dir.path().join("db"),
+            source: dir.path().join("unused"),
+        };
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "local_data::tests::a_crashed_owner_leaves_a_readable_checkpoint_and_releases_the_plan"])
+            .env(CHILD, dir.path())
+            .status().unwrap();
+        assert!(status.success());
+        let recovered = store.local_document("first", "agents", None, None).unwrap();
+        assert!(!recovered.active);
+        assert_eq!(recovered.version, 1);
+        assert_eq!(recovered.body, BODY);
+        assert!(store
+            .local_document("first", "agents", Some((0, "{}".into())), None)
+            .is_err());
+        let runs = crate::plan_runs::Runs::default();
+        let token = runs.begin(&store, "first".into(), "new".into()).unwrap();
+        let owner = runs.hold(&token, "first").unwrap();
+        let next = store
+            .local_document(
+                "first",
+                "agents",
+                Some((recovered.version, recovered.body)),
+                Some(owner),
+            )
+            .unwrap();
+        assert_eq!(next.version, 2);
+        assert_eq!(next.body, BODY);
+    }
+
+    #[test]
     fn another_window_can_watch_but_cannot_replace_running_work() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store {

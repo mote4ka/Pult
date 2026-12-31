@@ -74,6 +74,7 @@ export function Agents({ project, models, review, host }: Props) {
     </article>)}
   </>
   const queued = tasks.filter(t => t.state === 'queued')
+  const interrupted = tasks.filter(t => t.state === 'interrupted' && t.model.provider !== 'codex')
   const queue = queued.filter(t=>t.model.provider!=='codex')
   const cloud = queued.filter(t=>t.model.provider==='codex')
   const manual = models[0] ?? {name:'',digest:''}
@@ -184,6 +185,13 @@ export function Agents({ project, models, review, host }: Props) {
     </div>}
     {!!tasks.length && <section className="local-card">
       <PlanProgress plan={data}/>
+      {!!interrupted.length && !busy && !error && note===undefined && <div className="local-row">
+        <button onClick={()=>update({tasks:tasks.map(t=>interrupted.includes(t)
+          ? {...t,state:'queued',error:'',answer:''} : t)})}>
+          {tr('Requeue interrupted Ollama steps ({0})',interrupted.length)}
+        </button>
+        <small>{tr('Review the queue before starting. Codex steps stay paused.')}</small>
+      </div>}
       {!!queued.length && !busy && !error && note===undefined && <PlanRouting plan={data} models={models}
         host={host} apply={tasks=>update({tasks})}/>}
     </section>}

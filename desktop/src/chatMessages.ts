@@ -1,4 +1,6 @@
 export const chatMessages = {
+  "Requeue interrupted Ollama steps ({0})": ["Вернуть прерванные шаги Ollama в очередь ({0})", "将中断的 Ollama 步骤重新排队（{0}）"],
+  "Review the queue before starting. Codex steps stay paused.": ["Проверьте очередь перед запуском. Шаги Codex останутся на паузе.", "请在启动前检查队列。Codex 步骤仍将暂停。"],
   "Project brief": ["Сводка проекта", "项目摘要"],
   "Refresh brief": ["Обновить сводку", "更新摘要"],
   "Preparing brief…": ["Собираю сводку…", "正在整理摘要…"],
