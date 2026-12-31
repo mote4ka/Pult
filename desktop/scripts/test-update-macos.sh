@@ -307,5 +307,21 @@ if [[ $# -ge 1 ]]; then
     [[ ! -e opened ]]
     python3 "$here/test-installed.py" --verify-beta85 "$app/Contents/MacOS/pult-desktop" "$state"
     echo 'Verified Beta 85 rollback, private backups, upgrade and repeat update'
+
+    # Reinstall over an existing database, then start the same signed build
+    # against the installer's backup in a second, isolated data directory.
+    export PULT_DESKTOP_DATA_DIR="$sandbox/Local memory"
+    python3 "$here/test-installed.py" --seed-local "$state" "$PULT_DESKTOP_DATA_DIR"
+    mv "$app" "$sandbox/previous-install.app"
+    /bin/bash native/scripts/fixture.sh --actions
+    [[ -f opened ]]
+    local_copies=("$PULT_DESKTOP_DATA_DIR"/backups/*)
+    [[ ${#local_copies[@]} == 1 ]]
+    mkdir restored
+    cp "${local_copies[0]}"/desktop.sqlite* restored/
+    cmp restored/desktop.sqlite "$PULT_DESKTOP_DATA_DIR/desktop.sqlite"
+    python3 "$here/test-installed.py" --verify-local "$app/Contents/MacOS/pult-desktop" "$PULT_DESKTOP_DATA_DIR"
+    python3 "$here/test-installed.py" --verify-local "$app/Contents/MacOS/pult-desktop" "$sandbox/restored"
+    echo 'Verified local memory and history after reinstall and restore from the Mac updater backup'
   fi
 fi

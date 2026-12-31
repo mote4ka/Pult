@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import time
@@ -50,12 +51,65 @@ def seed_beta85(directory):
     assert not verify(directory / "desktop.sqlite", "beta85")
 
 
+NOTES = [
+    ("first", "same-id", "v1", "CSV готов\n\nСледующий шаг\nПроверить", "Фрагмент Codex Web", "Web 1"),
+    ("other", "same-id", "v2", "Review layout", "Project note", "Web 2"),
+]
+LOCAL_REPLIES = [("unknown", None), ("weights-A", "a" * 64), ("weights-B", "b" * 64)]
+
+
+def seed_local(source, directory):
+    """Make a separate fixture from the synthetic, already migrated Beta 85 workspace."""
+    assert verify(source / "desktop.sqlite", "beta85")
+    directory.mkdir(parents=True, exist_ok=False)
+    database = directory / "desktop.sqlite"
+    with closing(sqlite3.connect(source / "desktop.sqlite")) as original, closing(sqlite3.connect(database)) as db:
+        original.backup(db)
+        db.execute("PRAGMA foreign_keys=ON")
+        # Wait for an actual app startup by omitting an empty optional table from this copy.
+        assert not db.execute("SELECT * FROM web_slots").fetchall()
+        db.execute("DROP TABLE web_slots")
+        db.executemany("""
+            INSERT INTO project_memory(project,id,version,decision,source,author,created,updated,visibility)
+            VALUES(?,?,?,?,?,?,1,2,'project')
+        """, NOTES)
+        db.execute("INSERT INTO profiles(id,name,provider,enabled) VALUES('external:history','','claude',0)")
+        for index, (reply, digest) in enumerate(LOCAL_REPLIES, start=2):
+            turn = db.execute("""
+                INSERT INTO turns(project,chat,profile,identity,text,answer,context,state,error,created,model)
+                VALUES('first','first','external:history','ollama:qwen','prompt',?,'','done','',?,'qwen')
+            """, (reply, index))
+            if digest:
+                db.execute("INSERT INTO ollama_turn_digests VALUES(?,?)", (turn.lastrowid, digest))
+        db.commit()
+    assert not verify(database, "local")
+
+
 def verify(database, previous):
     if not database.is_file():
         return False
     with sqlite3.connect(database, timeout=1) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] != 9:
             return False
+        if previous == "local":
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_slots'").fetchone():
+                return False
+            assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            assert db.execute("""
+                SELECT project,id,version,decision,source,author FROM project_memory
+                WHERE visibility='project' ORDER BY project
+            """).fetchall() == NOTES
+            assert db.execute("""
+                SELECT t.answer,d.digest FROM turns t LEFT JOIN ollama_turn_digests d ON d.turn=t.id
+                WHERE t.project='first' AND t.chat='first' AND t.model='qwen'
+                AND t.identity='ollama:qwen' AND t.state='done' ORDER BY t.id
+            """).fetchall() == LOCAL_REPLIES
+            assert db.execute("SELECT project,section,version,body FROM local_documents").fetchall() == [
+                ("other", "agents", 7, json.dumps(OLD_QUEUE))]
+            assert db.execute("SELECT chat,answer,state FROM turns WHERE project='other'").fetchall() == [
+                ("second", "partial", "stopped")]
+            return True
         if previous == "beta85":
             assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
@@ -162,6 +216,8 @@ def run_app(binary, directory, previous):
                 assert verify(database, previous)
                 if previous == "beta85":
                     print("Verified Beta 85 profiles, access, chats, interrupted turn and local queue", flush=True)
+                elif previous == "local":
+                    print("Verified two project memories, Ollama digests, interrupted turn and queue", flush=True)
                 else:
                     print("Verified", f"upgrade from schema v{previous}" if previous else "first launch", flush=True)
                 break
@@ -178,6 +234,12 @@ def run_app(binary, directory, previous):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--seed-local":
+        seed_local(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
+        sys.exit(0)
+    if sys.argv[1] == "--verify-local":
+        run_app(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), "local")
+        sys.exit(0)
     if sys.argv[1] == "--seed-beta85":
         seed_beta85(Path(sys.argv[2]).resolve())
         sys.exit(0)
