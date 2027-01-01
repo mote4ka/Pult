@@ -542,6 +542,16 @@ button.setup-link { color: var(--mint); padding: 7px 10px; white-space: normal; 
   .setup-bar select { max-width: 210px; }
 }
 
+.cli-update {
+  margin-bottom: 18px; padding: 10px 14px; border: 1px solid var(--edge);
+  border-radius: 12px; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere;
+}
+.cli-update-row, .cli-update-row strong { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cli-update-row { justify-content: space-between; }
+.cli-update-row strong { font-size: 14px; min-width: 0; }
+.cli-update-row bdi { font-size: 13px; font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
+.cli-update-row button { white-space: normal; padding: 6px 10px; }
+.cli-update .account-actions { justify-content: flex-start; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @container (min-width: 651px) {
   .account-actions { justify-content: flex-end; }

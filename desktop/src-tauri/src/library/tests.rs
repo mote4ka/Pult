@@ -32,6 +32,23 @@ const EXAMPLE: &str =
 const OTHER: &str = "---\r\nname: 'other'\r\ndescription: Simple\r\n---\r\nOther text";
 const FIRST: &str = "one/SKILL.md";
 
+#[test]
+fn preview_keeps_skill_data_but_not_unrelated_assets() {
+    let bytes = bundle(&[
+        (FIRST, EXAMPLE),
+        ("one/data/fonts.csv", "test"),
+        ("one/scripts/search.py", "sample"),
+        ("web/assets/logo.png", "ignored"),
+        ("web/data/copy.csv", "ignored"),
+    ]);
+    let snapshot = archive::parse(&bytes).unwrap();
+    assert_eq!(snapshot.resources.len(), 2);
+    assert_eq!(
+        snapshot.candidates[0].files,
+        ["data/fonts.csv", "scripts/search.py"]
+    );
+}
+
 pub(crate) fn fixture(data: &Path) {
     install(data, &preview(), &[FIRST.into()]).unwrap();
 }

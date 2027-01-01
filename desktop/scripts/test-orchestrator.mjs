@@ -36,6 +36,8 @@ for (const name of readdirSync(migrations).filter(x=>x.endsWith('.sql')).sort())
 const ids = [1,2,3].map(i=>'00000000-0000-0000-0000-00000000000'+i)
 const add = db.prepare("INSERT INTO profiles(id,name,provider,enabled) VALUES(?,?,'codex',1)")
 for (const id of ids) add.run(id,'Offline '+id.slice(-1))
+const expired = '00000000-0000-0000-0000-000000000004'
+add.run(expired,'Offline expired')
 // repository::identity uses the canonical Windows path and the FILETIME creation stamp.
 const stamp = statSync(folder, {bigint:true}).birthtimeNs/100n + 116444736000000000n
 const fingerprint = createHash('sha256').update(JSON.stringify(toNamespacedPath(folder))+':'+stamp).digest('hex')
@@ -51,18 +53,18 @@ const env = {
 }
 const launch = () => spawn(join(rust, 'target/release/pult-desktop.exe'), [], {cwd:home, env, windowsHide:true, stdio:'ignore'})
 let app=launch()
-async function waitFor(probe) {
+async function waitFor(probe, stage='the isolated Pult window') {
   for (let i=0; i<450; i++) {
     if (app.exitCode!==null) throw Error('Pult exited with 0x'+(app.exitCode>>>0).toString(16))
     const result = await probe()
     if (result) return result
     await sleep(120)
   }
-  throw Error('Timed out waiting for the isolated Pult window')
+  throw Error('Timed out waiting for '+stage)
 }
 
 // This function runs only in the newly created test WebView.
-async function send(ids,resume) {
+async function send(ids,resume,expired) {
   const {invoke,transformCallback} = window.__TAURI_INTERNALS__
   const roster = []
   for (const profile of ['codex',...ids]) {
@@ -73,6 +75,11 @@ async function send(ids,resume) {
   const results = []
   const approvals = []
   const observations = []
+  let removal
+  if(!resume){
+    const reason=await invoke('inspect_profile',{profile:expired}).then(()=>null,e=>String(e))
+    if(reason!=='Codex could not check the account. Refresh and try again.') throw Error('Expected account/read failure, got '+reason)
+  }
   if(resume){
     const proposal=await invoke('pending_team',{chat:'first'})
     const {token,checks}=proposal.saved.result
@@ -93,16 +100,23 @@ async function send(ids,resume) {
     if(!fresh[0].ok || fresh[0].proof===checks[0].proof || !await apply()) throw Error('Selective review or apply failed')
     if(await invoke('pending_team',{chat:'first'})) throw Error('Applied proposal was offered again')
   }
-  for (const text of resume ? ['solo-fixture','shared-fixture'] : ['hello','orchestrator-fixture']) {
+  for (const text of resume ? ['solo-fixture','shared-fixture'] : ['ordinary-first','hello','orchestrator-fixture']) {
     const {revision} = await invoke('workspace')
     const request = {chat:'first',project:'first',text,generation:{model:'test',effort:null},
       fresh:false,context:'',revision,operation:crypto.randomUUID(),...roster[0]}
     const channel = ()=>'__CHANNEL__:'+transformCallback(async message=>{
       const event = message.message?.event ?? message.message
-      if (event?.kind==='checks') observations.push(event.value)
+      if (event?.kind==='checks' || event?.kind==='dispatchError') observations.push({text,kind:event.kind,value:event.value})
       if (event?.kind !== 'permission' || !event.value) return
       const {id,right,detail,proposal} = event.value
       if(proposal && right==='build' && detail.startsWith('npm test') && detail.includes('new.py')){
+        // The team is still waiting for a real IPC permission reply.
+        if (!removal) {
+          const remove=id=>invoke('apply_change',{revision,change:{type:'deleteProfile',id}})
+          const denied=await remove(ids[0]).then(()=>false,e=>String(e).includes("this profile's checks"))
+          if (!denied) removal='Active worker was not protected'
+          else removal=await remove(expired).then(s=>s.profiles.some(p=>p.id===expired)?'Profile still present':'ok',e=>String(e))
+        }
         approvals.push('check')
         await invoke('answer_permission',{operation:request.operation,id,decision:'once'})
         return
@@ -111,13 +125,18 @@ async function send(ids,resume) {
       if (probe) approvals.push(message.message.slot ?? 0)
       await invoke('answer_permission',{operation:request.operation,id,decision:probe ? 'once' : 'deny'})
     })
-    if (text==='solo-fixture') {
+    if (text==='solo-fixture' || text==='ordinary-first') {
       await invoke('send_message',{request,stream:channel()})
       continue
     }
     const mode = text==='shared-fixture' ? null : 'sources'
-    const result = await invoke('orchestrate',{request,members:roster.slice(1),mode,stream:channel(),updates:channel()})
+    // Different limits per profile, excluding inactive accounts. Round one
+    // starts in slot order 3, 1, 2. A later turn switches back to shared files.
+    const agentLimits = text==='orchestrator-fixture' ? {codex:2,[ids[0]]:1,[ids[2]]:8}
+      : text==='shared-fixture' ? {[ids[1]]:3} : {}
+    const result = await invoke('orchestrate',{request,members:roster.slice(1),mode,agentLimits,stream:channel(),updates:channel()})
       .catch(error=>{throw Error(JSON.stringify({error,observations}).slice(-2800))})
+    if(text==='orchestrator-fixture' && removal!=='ok') throw Error('Concurrent profile removal: '+removal)
     results.push(result)
   }
   return [...results, approvals]
@@ -143,7 +162,7 @@ async function connect(web,resume) {
       if (msg.id===id) reply=msg
     }
     socket.send(JSON.stringify({id:++id,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}))
-    await waitFor(()=>reply)
+    await waitFor(()=>reply, 'WebView request '+id+(resume ? ' after restarting Pult' : ' on the first launch'))
     if (reply.result?.exceptionDetails) throw Error(reply.result.exceptionDetails.exception?.description ?? reply.result.exceptionDetails.exception?.value ?? 'WebView exception')
     return reply.result.result.value
   }
@@ -156,14 +175,14 @@ async function connect(web,resume) {
     assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'local edit')
     writeFileSync(join(folder,'new.py'),'seed')
   }
-  return await evaluate('('+send.toString()+')('+JSON.stringify(ids)+','+resume+')')
+  return await evaluate('('+send.toString()+')('+JSON.stringify(ids)+','+resume+','+JSON.stringify(expired)+')')
 }
 try {
   const [direct,team,checks]=await connect(web,false)
   assert.deepEqual(checks,['check','check'])
   assert.equal(readFileSync(join(folder,'new.py'),'utf8'),'seed')
   assert.equal(team.checks[0].ok,true)
-  const steps=JSON.parse(db.prepare('SELECT steps FROM turn_details WHERE turn=2').get().steps)
+  const steps=JSON.parse(db.prepare('SELECT steps FROM turn_details WHERE turn=3').get().steps)
   assert.equal(steps.find(s=>s.id==='project:208')?.status,'failed')
   assert.equal(steps.find(s=>s.id==='project:209')?.status,'done')
   socket.close()
@@ -192,11 +211,13 @@ try {
   assert.equal(readFileSync(join(folder,'solo.txt'),'utf8'),'ordinary turn')
   assert.equal(team.approved, true)
   assert.equal(team.previous[0].reports.length, 3)
-  assert.equal(db.prepare("SELECT count(*) AS n FROM turns WHERE state='done'").get().n, 4)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM turns WHERE state='done'").get().n, 5)
   const starts = readFileSync(join(work,'starts.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
-  assert.equal(starts.length,4)
+  assert.equal(starts.length,5)
   assert.equal(new Set(starts.map(([id])=>id)).size,1)
-  for (const [,text] of starts.slice(0,2)) {
+  assert.match(starts[0][1],/^ordinary-first/)
+  assert.ok(!starts[0][1].includes('Worker 1:'))
+  for (const [,text] of starts.slice(1,3)) {
     assert.match(text,/Leader: 5h 92%/)
     assert.match(text,/7d 45%/)
     for (const slot of [1,2,3]) assert.ok(text.includes('Worker '+slot+': 5h '+(100-slot)+'%'))
@@ -206,7 +227,7 @@ try {
     assert.ok(text.includes(JSON.stringify(['ui','api','docs'][index])))
     assert.ok(!text.includes('Leader: 5h'))
   }
-  console.log('Verified failed check, worker fix, passing check before apply, restart, external edit conflict, subset recheck, selective apply, three parallel workers, revision of untracked code, single patch application, shared writes, leader and worker command approvals and a normal writable turn on the same thread')
+  console.log('Verified account/read failure, removal during a different account’s live request, active worker protection, per-profile subagent limits across mode switches, failed check, worker fix, passing check before apply, restart, external edit conflict, subset recheck, selective apply, three parallel workers, revision of untracked code, single patch application, shared writes, leader and worker command approvals and a normal writable turn on the same thread')
 } finally {
   socket?.close()
   if (app.exitCode===null) app.kill()

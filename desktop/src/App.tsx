@@ -4,7 +4,8 @@ import { useNightStatus } from './features/NightMode'
 import { Schedules } from './features/Schedules'
 import { Local } from './local/Local'
 import { CodexReview } from './local/CodexReview'
-import { Cpu, Columns2, RotateCcw, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
+import { Antigravity } from './features/Antigravity'
+import { Orbit, LogIn, Trash2, Cpu, Columns2, RotateCcw, Ellipsis, FolderGit2, Globe, X } from 'lucide-react'
 import { ChatPanes } from './features/ChatPanes'
 import { useTabStyle } from './features/TabSettings'
 import { useChatTabs } from './state/chatTabs'
@@ -33,9 +34,9 @@ import { AppIcon, WinterIcon, useWindowIcon } from './features/AppIcon'
 import { Repository } from './features/Repository'
 import { SidebarResize } from './features/SidebarResize'
 import { Chat } from './features/Chat'
-import { Setup, useCliInstall, useLogin } from './features/Setup'
+import { CliUpdatePanel, Setup, useCliInstall, useLogin } from './features/Setup'
 import { UsageReport } from './features/UsageReport'
-import { QuotaForecast, QuotaHistory, Usage, useAccounts } from './features/Usage'
+import { QuotaForecast, QuotaHistory, Usage, shouldOfferReauthentication, useAccounts } from './features/Usage'
 import { AccountSuggestion, AccountSuggestions, ModelComparison } from './features/AccountTools'
 import type { Status } from './features/Usage'
 import type { Profile, Project } from './ipc/workspace'
@@ -63,8 +64,10 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
   const proxy = useWorkspace(s => s.data?.proxies?.[p.id])
   const pin = project.pinned === p.id
   const allowed = canUse(project, p.id)
+  const reauthenticate = p.enabled && allowed && !signingIn && shouldOfferReauthentication(status)
   const pinLabel = pin ? tr("Unpin") : tr("Pin")
-  return <div className="account grid-row" onContextMenu={e => menu(e, tr("Account actions"), [
+  const actions = (e: React.MouseEvent) => menu(e, tr("Account actions"), [
+    ...(reauthenticate ? [{ text: tr("Sign in again"), icon: LogIn, disabled: busy, run: connect }] : []),
     { text: tr("Rename"), icon: Pencil, run: () => open({ kind: 'renameProfile', profile: p }) },
     { text: tr("Profile proxy"), icon: Globe, disabled: busy || signingIn, run: () => open({ kind: 'proxy', profile: p }) },
     { text: tr("Subscription date"), icon: CalendarDays, run: () => open({ kind: 'subscription', profile: p }) },
@@ -72,7 +75,10 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
       run: () => pin ? save({ type: 'pin', project: project.id, profile: null }) : remember() },
     { text: p.enabled ? tr("Disable in pool") : tr("Enable in pool"), icon: Power, separate: true, disabled: busy || signingIn,
       run: () => p.enabled ? open({ kind: 'pool', profile: p }) : save({ type: 'pool', profile: p.id, enabled: true }) },
-  ])}>
+    { text: tr("Delete profile"), icon: Trash2, separate: true, danger: true, disabled: busy || signingIn,
+      run: () => open({ kind: 'deleteProfile', profile: p }) },
+  ])
+  return <div className="account grid-row" onContextMenu={actions}>
     <div className="identity flex items-center gap-3 min-w-0">
       <Avatar />
       <div className="min-w-0 flex-1"><strong className="block">{p.name}</strong>
@@ -83,13 +89,16 @@ function Account({ p, project, open, now, status, remember, connect, signingIn }
           {proxy?.enabled ? proxy.endpoint.split('://')[0]?.toUpperCase() : tr("Proxy")}
         </button>
       </div>
+      <button type="button" className="icon" title={tr("Account actions")} aria-label={tr("Actions for {0}", p.name)}
+        aria-haspopup="menu" onClick={actions}><Ellipsis /></button>
       <button className="icon edit" title={tr("Rename")} aria-label={tr("Rename ") + p.name}
         onClick={() => open({ kind: 'renameProfile', profile: p })}><Pencil /></button>
     </div>
     <div className="limits">{!p.enabled ? <small>{tr("Disabled")}</small> :
       signingIn || status?.missingCli || status?.login ?
         <button className="setup-link" onClick={connect}>{signingIn ? tr("Continue sign-in") : status?.missingCli ? tr("Install Codex CLI") : tr("Sign in with ChatGPT")}</button>
-        : <Usage status={status} now={now.getTime() / 1000} />}</div>
+        : <><Usage status={status} now={now.getTime() / 1000} />
+          {reauthenticate && <button className="setup-link" onClick={connect}>{tr("Sign in again")}</button>}</>}</div>
     <button className="plain cell date" aria-label={tr("Subscription ") + p.name} onClick={() => open({ kind: 'subscription', profile: p })}>
       {p.eventDate ? <span><span className="block">{eventLabel(p)} · {until(p.eventDate, now).toLowerCase()}</span>
         <small>{dateLabel(p.eventDate)}</small></span> : <><CalendarDays />{tr("Add date")}</>}
@@ -122,6 +131,7 @@ function Workspace() {
   const menu = useMenu()
   const { data: source, projectId, chatId, load, save, busy, error, clearError } = useWorkspace()
   const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null)
+  const [antigravity, showAntigravity] = useState(false)
   const [ollama, showOllama] = useState(false)
   const tabStyle = useTabStyle()
   const actions = useRef<QuickPanel>(null)
@@ -136,12 +146,12 @@ function Workspace() {
   const data = settings.masked && source ? { ...source, profiles: source.profiles.map(maskProfile) } : source
   const login = useLogin()
   const { accounts, now, update, checking, refresh: refreshUsage } = useAccounts(data?.profiles, settings.masked, login.pending)
-  const installer = useCliInstall(refreshUsage)
+  const installer = useCliInstall(refreshUsage, checking.size > 0)
   const [, refreshDrafts] = useState(0)
   const scope = source?.draftScope
   const book = useMemo(() => new DraftBook(scope, () => refreshDrafts(n => n + 1)), [scope])
   const routing = useRouting(accounts, update, book)
-  const library = useLocalChats(book, accounts.codex)
+  const library = useLocalChats(book, accounts.codex, data)
   const local = library.selected
   useEffect(() => { if (local) library.open() }, [projectId, chatId])
   useEffect(() => {
@@ -351,6 +361,7 @@ function Workspace() {
   const showTabs = !local && !pool && tabs.panes.length > 0
   const projectActions = [
     ...!pool && chat ? [{ text: tr('Task card'), icon: ClipboardList, run: () => open({ kind: 'task', chat }) }] : [],
+    { text: 'Antigravity', icon: Orbit, run: () => showAntigravity(true) },
     { text: 'Ollama', icon: Cpu, run: () => showOllama(true) },
     { text: tr('Project note'), icon: FileText, run: () => open({ kind: 'note' }) },
     { text: tr('Access'), icon: ShieldCheck, run: () => open({ kind: 'access' }) },
@@ -428,7 +439,7 @@ function Workspace() {
           onClick={() => showPreferences('Updates')}><Download /></button>}
       </header>
       <div className="app-notifications">
-        <PendingUpdate updates={updates} ready={() => !login.pending && !book.unsaved && book.canRestart()} />
+        <PendingUpdate updates={updates} ready={() => !login.pending && !installer.progress && !book.unsaved && book.canRestart()} />
         {updates.local && !updates.scheduled && !pool && <div className="reminder" role="status">
           <strong>Pult {updates.local.version}</strong>
           <button className="plain" onClick={() => showPreferences('Updates')}>{tr('Update and restart')}</button>
@@ -441,7 +452,7 @@ function Workspace() {
           <button className="icon ml-auto" aria-label={tr('Dismiss notification')} onClick={clearError}><X /></button>
         </div>}
       </div>
-      {local ? <LocalChat manageDrafts={manageDrafts} key={local.id + ':' + local.version} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
+      {local ? <LocalChat manageDrafts={manageDrafts} key={JSON.stringify([local.source, local.id, local.version])} thread={local} library={library} account={accounts.codex} refresh={refreshUsage} themes={themes}
         transfer={{ data, accounts, project: project.id, prepare: prepareLocalTransfer }} />
       : pool && setup ? <Setup key={setup.id} profiles={profiles} profile={setup} status={accounts[setup.id]}
         allowed={canUse(project, setup.id)} busy={busy} project={project.id} login={login} installer={installer}
@@ -469,10 +480,12 @@ function Workspace() {
         <div className="summary flex items-center justify-between gap-3">
           <div><h2>{tr("Account pool")}</h2><small className={count ? '' : 'warning'}>{project.restricted && tr("Restricted access · ")}{tr("In project")} {count} {tr("of")} {profiles.length} {tr("· Ready to chat")} {ready}</small></div>
           <div className="account-actions">
+            <button disabled={busy} aria-label="Google Antigravity" onClick={() => showAntigravity(true)}><Orbit />Antigravity</button>
             <button disabled={busy} onClick={quickStart}><CircleHelp />{tr("How to connect")}</button>
             <button disabled={busy} className="primary" onClick={() => open({ kind: 'newProfile' })}><Plus />{tr("Add profile")}</button>
           </div>
         </div>
+        <CliUpdatePanel installer={installer} accounts={accounts} busy={!!login.pending || !!updates.progress} />
         {!count && <div className="notice">{tr("No accounts available. Enable a profile in the pool or check project access.")}</div>}
         {chat && <AccountSuggestion {...{ project, profiles, accounts, chat, forecasts }} current={routing.resolve(project, profiles, chat).current}
           disabled={busy || answering} review={p => { setPool(false); chooseRecipient(p) }} />}
@@ -532,7 +545,8 @@ function Workspace() {
     {workbench && project.files && <Workbench project={project} key={project.id+':'+project.policy} close={() => inspect(false)} />}
     <Startup fresh={welcome} />
     {welcome && <ThemeWelcome themes={themes} done={() => showWelcome(false)} />}
-    {preferences && <Preferences accounts={accounts} profiles={profiles} currentProfile={routing.resolve(project, profiles, chat).current.id} tabStyle={tabStyle} initialSection={preferences} manageDrafts={manageDrafts} updates={updates} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
+    {preferences && <Preferences accounts={accounts} profiles={profiles} currentProfile={routing.resolve(project, profiles, chat).current.id} tabStyle={tabStyle} initialSection={preferences} manageDrafts={manageDrafts} updates={updates} installer={installer} signingIn={!!login.pending} themes={themes} book={book} settings={settings} tray={tray} save={configure} close={() => showPreferences(null)} />}
+    {antigravity && <Antigravity project={project} key={project.id + ':' + project.policy} close={() => showAntigravity(false)} />}
     {ollama && <dialog key={project.id} className="ollama-dialog" aria-label="Ollama"
       ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => showOllama(false)}>
       <button className="icon" aria-label={tr('Close')} onClick={() => showOllama(false)}><X /></button>

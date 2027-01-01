@@ -108,6 +108,8 @@ const MISMATCH: Failure =
 const STALE: Failure =
     Failure("Не удалось продолжить сессию. Проверьте вход или начните новый диалог.");
 const INCOMPLETE: Failure = Failure("Клиент не завершил ответ. Проверьте подключение и лимиты.");
+pub(crate) const ACCOUNT_CHECK_FAILED: &str =
+    "Codex could not check the account. Refresh and try again.";
 const NO_USAGE: &str = "Не удалось подтвердить остаток подписки. Обновите данные.";
 const LIMIT: &str = "Лимит подписки исчерпан или расход остановлен.";
 const BILLING: &str = "Нужен вход через поддерживаемую подписку. API и сторонние шлюзы отключены.";

@@ -103,11 +103,19 @@ describe('Workspace', () => {
       expect(job().permission?.id).toBe('second')
       emit(2,'permission',null)
       expect(job().permission).toBeUndefined()
+      const child={id:'subagent:1',kind:'subagent',status:'running',detail:'review'}
+      emit(1,'action',child)
+      emit(2,'action',child)
+      emit(2,'action',{...child,status:'done'})
+      expect(job().progress[1]?.children).toEqual([child])
+      expect(job().progress[2]?.children).toEqual([{...child,status:'done'}])
       emit(1,'tokens',110)
       emit(1,'finished',false)
       emit(2,'finished',true)
       emit(0,'review')
       expect(job().progress[1]?.done).toBe(false)
+      expect(job().progress[1]?.children).toEqual([{...child,status:'failed'}])
+      expect(job().progress[2]?.children).toEqual([{...child,status:'done'}])
       emit(0,'dispatchError','There are no proposed files to approve.')
       expect(job().error).toBe('Нет изменений для одобрения.')
       emit(0,'assignments',second)
@@ -115,13 +123,29 @@ describe('Workspace', () => {
       expect(job().error).toBeUndefined()
       expect(job().progress).toEqual({})
       expect(accountIndicators(job(),[],id=>id).map(a=>[a.slot,a.status,a.task])).toEqual([[1,'running','Revise the page']])
-      emit(1,'finished',true)
+      // The invocation can resolve before the final worker event arrives.
+      emit(1,'action',child)
       emit(0,'review')
       return {tasks:second,previous:[{tasks:first}],reports:['OK'],edits:[],conflicts:[],approved:true,token:null,report:''}
     }) as typeof invoke)
     await orchestratedSend(input,refresh)({request:{operation:'leader'},stream:new Channel()})
     expect(job().involved).toEqual([2,1])
+    expect(job().progress[1]?.children?.[0]?.status).toBe('failed')
     expect(refresh.mock.calls).toEqual([['c'],['b']])
+  })
+
+  it('ends pending child activities if the orchestrator disconnects before worker completion',async()=>{
+    const member=(profile:string)=>({profile,identity:profile,version:'1'})
+    const input={mode:'shared' as const,scope:'here',chat:'atlas',members:[member('b')],leader:member('a'),generation:{model:'astra',effort:null}}
+    vi.mocked(invoke).mockReset().mockImplementation((async(_cmd:string,args:any)=>{
+      args.updates.onmessage({slot:0,event:{kind:'assignments',value:[{slot:1,task:'Test'}]}})
+      args.updates.onmessage({slot:1,event:{kind:'action',value:{id:'s',kind:'subagent',status:'running',detail:'test'}}})
+      throw new Error('disconnected')
+    }) as typeof invoke)
+    await expect(orchestratedSend(input,vi.fn())({request:{operation:'leader'},stream:new Channel()})).rejects.toThrow('disconnected')
+    const job=useTeams.getState().jobs.atlas!
+    expect(job.phase).toBe('failed')
+    expect(job.progress[1]?.children?.[0]?.status).toBe('failed')
   })
 
   it('restores a proposal for the third slot, invalidates a subset and applies only rechecked files',async()=>{
@@ -295,6 +319,10 @@ describe('Workspace', () => {
     }
     open()
     fireEvent.click(await within(screen.getByRole('dialog')).findByText('Личный'))
+    const limit=(name:string)=>screen.getByLabelText('Субагенты для «'+name+'»') as HTMLSelectElement
+    expect(limit('Личный').value).toBe('0')
+    fireEvent.change(limit('Студия'),{target:{value:'2'}})
+    fireEvent.change(limit('Личный'),{target:{value:'7'}})
     expect((screen.getByLabelText('Файлы исполнителей') as HTMLSelectElement).value).toBe('shared')
     expect((screen.getByText('Включить оркестратор') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByLabelText('Применить права проекта к выбранным исполнителям'))
@@ -305,7 +333,7 @@ describe('Workspace', () => {
     send()
     await waitFor(()=>expect(useStreams.getState().jobs.atlas).toBeUndefined())
     expect(field.value).toBe('Question')
-    expect(invoke).toHaveBeenCalledWith('orchestrate',expect.objectContaining({mode:'shared'}))
+    expect(invoke).toHaveBeenCalledWith('orchestrate',expect.objectContaining({mode:'shared', agentLimits:{a:2,b:7}}))
     fail=false
     send()
     await waitFor(()=>expect(useStreams.getState().jobs.atlas).toBeUndefined())
@@ -313,12 +341,116 @@ describe('Workspace', () => {
     expect(field.value).toBe('')
     expect(screen.getByLabelText('Оркестратор').getAttribute('aria-pressed')).toBe('true')
     open()
+    expect(limit('Студия').value).toBe('2')
+    expect(limit('Личный').value).toBe('7')
     fireEvent.click(screen.getByText('Выключить оркестратор'))
     fireEvent.change(field,{target:{value:'Solo'}})
     send()
     await waitFor(()=>expect(invoke).toHaveBeenCalledWith('send_message',expect.objectContaining({
       request:expect.objectContaining({text:'Solo'}),
     })))
+  })
+
+  it('requires consent, streams an Antigravity chat and resets folder access when returning', async () => {
+    const data=seed()
+    data.projects[0]!.files='/work/atlas'
+    let end!:()=>void
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async(cmd:string,args:any)=>{
+      if(cmd==='workspace') return data
+      if(cmd==='history'||cmd==='agent_tasks') return []
+      if(cmd==='inspect_profile') return {models:[],version:'1',identity:'',ready:false,windows:[]}
+      if(cmd==='agy_status') return {allowed:true,needsConsent:!args.consent,version:'1.5.31',signedIn:true,canLink:true,
+        sessions:[{id:'saved',title:'Прошлая задача',folder:true},{id:'empty',title:'Без проекта',folder:false}]}
+      if(cmd==='agy_connect') {
+        args.stream.onmessage({type:'settings',options:[{key:'model',current:'m',values:[['m','Model']]}]})
+        args.stream.onmessage({type:'ready'})
+        return new Promise<void>(ok=>{end=ok})
+      }
+      if(cmd==='agy_input' && args.input.type==='close') end()
+    }) as typeof invoke)
+    render(<App/>)
+    fireEvent.click(await screen.findByRole('button',{name:/Аккаунты/}))
+    fireEvent.click(await screen.findByLabelText('Google Antigravity'))
+    const dialog=within(await screen.findByRole('dialog',{name:'Google Antigravity'}))
+    fireEvent.click(await dialog.findByText('Разрешить один раз'))
+    fireEvent.click(await dialog.findByLabelText(/Подключить папку проекта/))
+    fireEvent.click(dialog.getByText('Новый чат Antigravity'))
+    const call=vi.mocked(invoke).mock.calls.find(([cmd])=>cmd==='agy_connect')![1] as any
+    expect(call.request).toMatchObject({project:'atlas',consent:true,folder:true,session:null})
+    const field=await dialog.findByRole('textbox')
+    fireEvent.change(field,{target:{value:'Привет'}})
+    fireEvent.keyDown(field,{key:'Enter'})
+    expect(invoke).toHaveBeenCalledWith('agy_input',{operation:call.request.operation,input:{type:'prompt',text:'Привет'}})
+    act(()=>{
+      call.stream.onmessage({type:'text',user:true,text:'Привет'})
+      call.stream.onmessage({type:'text',user:false,text:'Ответ'})
+      call.stream.onmessage({type:'text',user:false,text:' Google'})
+      call.stream.onmessage({type:'finished',reason:'end_turn'})
+    })
+    expect(await dialog.findByText('Ответ Google')).toBeDefined()
+    fireEvent.click(dialog.getByLabelText('Все чаты Antigravity'))
+    const folder=await dialog.findByLabelText(/Подключить папку проекта/) as HTMLInputElement
+    expect(folder.checked).toBe(false)
+    const recent=dialog.getByRole('button',{name:/Прошлая задача/}) as HTMLButtonElement
+    expect(recent.disabled).toBe(true)
+    expect((dialog.getByRole('button',{name:/Без проекта/}) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(recent)
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd])=>cmd==='agy_connect')).toHaveLength(1)
+    fireEvent.click(folder)
+    fireEvent.click(recent)
+    expect(invoke).toHaveBeenCalledWith('agy_connect',expect.objectContaining({
+      request:expect.objectContaining({project:'atlas',consent:true,folder:true,session:'saved'}),
+    }))
+    expect(invoke).not.toHaveBeenCalledWith('send_message',expect.anything())
+  })
+
+  it('shows quota windows in the picker and hides sign-in again on depleted accounts',async()=>{
+    const data=seed()
+    const status={models:[],version:'1',user:'',space:'',plan:'Pro',reason:'Лимит подписки исчерпан или расход остановлен.',ready:false,identity:'old',
+      windows:[{label:'5 ч',left:0,reset:null},{label:'Неделя',left:43.9,reset:null}]}
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async(cmd:string)=>{
+      if(cmd==='workspace') return data
+      if(cmd==='history'||cmd==='agent_tasks') return []
+      if(cmd==='inspect_profile') return status
+    }) as typeof invoke)
+    render(<App/>)
+    const recipient=await screen.findByLabelText('Получатель')
+    await waitFor(()=>expect(recipient.textContent).toMatch(/Студия.*0%.*43%/))
+    expect(screen.queryByText('Войти заново')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:/Аккаунты/}))
+    fireEvent.click(await screen.findByLabelText('Действия для «Студия»'))
+    await screen.findByRole('menuitem',{name:'Удалить профиль'})
+    expect(screen.queryByText('Войти заново')).toBeNull()
+  })
+
+  it('offers reauthentication for an account check failure and confirms removal',async()=>{
+    const data=seed()
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async(cmd:string)=>{
+      if(cmd==='workspace') return data
+      if(cmd==='history'||cmd==='agent_tasks') return []
+      if(cmd==='inspect_profile') throw 'Codex could not check the account. Refresh and try again.'
+      if(cmd==='login_profile') throw 'Interrupted'
+      if(cmd==='apply_change') return {...data,revision:4,profiles:data.profiles.slice(1)}
+    }) as typeof invoke)
+    render(<App/>)
+    await screen.findByRole('button',{name:'Войти заново'})
+    expect(screen.getByText('Codex не смог проверить аккаунт. Обновите список и повторите попытку.')).toBeDefined()
+    fireEvent.click(screen.getByRole('button',{name:/Аккаунты/}))
+    fireEvent.click(await screen.findByLabelText('Действия для «Студия»'))
+    fireEvent.click(await screen.findByRole('menuitem',{name:'Войти заново'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Войти заново'}))
+    expect(invoke).toHaveBeenCalledWith('login_profile',expect.objectContaining({profile:'a',reauth:true}))
+    fireEvent.click(await screen.findByText('Все профили'))
+    fireEvent.click(await screen.findByLabelText('Действия для «Студия»'))
+    fireEvent.click(await screen.findByRole('menuitem',{name:'Удалить профиль'}))
+    const confirm=within(await screen.findByRole('dialog',{name:'Удалить профиль?'}))
+    expect(invoke).not.toHaveBeenCalledWith('apply_change',expect.objectContaining({change:{type:'deleteProfile',id:'a'}}))
+    fireEvent.click(confirm.getByText('Удалить профиль'))
+    await waitFor(()=>expect(screen.queryByLabelText('Действия для «Студия»')).toBeNull())
+    expect(invoke).toHaveBeenCalledWith('apply_change',expect.objectContaining({change:{type:'deleteProfile',id:'a'}}))
   })
 
   it('reviews a proposed action, persists save consent and runs locally only on request', async () => {
@@ -628,7 +760,7 @@ describe('Workspace', () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message', 'apply_change'].includes(cmd))).toBe(false)
   })
 
-  it('reviews a text-only local handoff in a new project chat and sends only on explicit submit', async () => {
+  it.each(['codex', 'b'])('reviews a local handoff to %s and sends only on explicit submit', async destination => {
     let state = seed()
     state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Codex' })
     state.projects[0]!.blocked = ['a']
@@ -659,8 +791,8 @@ describe('Workspace', () => {
     fireEvent.click(screen.getByText('Продолжить в Pult'))
     expect(await screen.findByText(/Ранние сообщения не загружены/)).toBeTruthy()
     const target = screen.getByLabelText('Получатель') as HTMLSelectElement
-    await waitFor(() => expect(Array.from(target.options, o => o.value)).toEqual(['', 'b']))
-    fireEvent.change(target, { target: { value: 'b' } })
+    await waitFor(() => expect(Array.from(target.options, o => o.value)).toEqual(['', 'codex', 'b']))
+    fireEvent.change(target, { target: { value: destination } })
     fireEvent.click(screen.getByText('Создать чат и проверить текст'))
     const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
     expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
@@ -669,15 +801,96 @@ describe('Workspace', () => {
     fireEvent.click(screen.getByText('Выбрать всё'))
     expect(preview.value).toBe('Вы: Original\nОтвет: Local answer')
     fireEvent.change(preview, { target: { value: 'Edited excerpt' } })
-    fireEvent.click(screen.getByText('Перейти с контекстом'))
+    fireEvent.click(screen.getByText(destination === 'codex' ? 'Применить' : 'Перейти с контекстом'))
     await screen.findByText('Переданный контекст')
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+    expect(invoke).toHaveBeenCalledWith('approve_context', { review: expect.objectContaining({
+      profile: destination, identity: destination + '-login', context: 'Edited excerpt',
+    }) })
     fireEvent.change(screen.getByLabelText('Сообщение'), { target: { value: 'Continue' } })
     fireEvent.click(screen.getByLabelText('Отправить'))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('send_message', expect.objectContaining({
-      request: expect.objectContaining({ chat: 'copy', project: 'atlas', identity: 'b-login', context: 'Edited excerpt', approval: 'grant' }),
+      request: expect.objectContaining({ chat: 'copy', project: 'atlas', profile: destination, identity: destination + '-login', context: 'Edited excerpt', approval: 'grant' }),
     })))
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_codex_thread')).toBe(false)
+  })
+
+  it('isolates identical thread IDs and late pages when picking a different history source', async () => {
+    let state = seed()
+    const row = { id: 'same', title: 'Identical title', folder: 'Demo' }
+    let finish!: (value: unknown) => void
+    const late = new Promise(resolve => { finish = resolve })
+    const status = (id: string) => ({
+      models: [{ id: 'm', label: 'Model', default: true, efforts: ['low'], preferred: 'low' }],
+      ready: true, version: '1', identity: id + '-login', user: id, space: '', plan: 'Pro', windows: [],
+    })
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'inspect_profile') return status(args.profile)
+      if (cmd === 'list_codex_threads') return { data: args.sourceProfile ? [row] : [] }
+      if (cmd === 'read_codex_thread') {
+        if (args.sourceProfile === 'a') return late
+        return args.cursor ? { data: [{ user: true, text: 'Question B' }] }
+          : { head: 'head', data: [{ user: false, text: 'Answer B' }], nextCursor: 'b-more' }
+      }
+      if (cmd === 'apply_change') {
+        state = { ...state, revision: 4, chats: [...state.chats, { ...state.chats[0]!, id: 'copy' }] }
+        return state
+      }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    const source = screen.getByLabelText('Источник истории')
+    for (const id of ['a', 'b']) {
+      fireEvent.change(source, { target: { value: id } })
+      fireEvent.click(await screen.findByText(row.title))
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('read_codex_thread', { sourceProfile: id, threadId: 'same', cursor: null }))
+    }
+    await screen.findByText('Answer B')
+    await act(async () => finish({ data: [{ user: true, text: 'Private A' }] }))
+    expect(screen.queryByText('Private A')).toBeNull()
+    expect(screen.queryByLabelText('Сообщение')).toBeNull()
+    fireEvent.click(screen.getByText('Предыдущие сообщения'))
+    await screen.findByText('Question B')
+    expect(invoke).toHaveBeenCalledWith('read_codex_thread', { sourceProfile: 'b', threadId: 'same', cursor: 'b-more' })
+    fireEvent.click(screen.getByText('Продолжить в Pult'))
+    const target = screen.getByLabelText('Получатель') as HTMLSelectElement
+    const project = screen.getByLabelText('Проект для нового чата')
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.change(project, { target: { value: 'forma' } })
+    expect(Array.from(target.options, o => o.value)).toEqual(['', 'a'])
+    expect(screen.getByText('Создать чат и проверить текст').hasAttribute('disabled')).toBe(true)
+    fireEvent.change(project, { target: { value: 'atlas' } })
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.click(screen.getByText('Создать чат и проверить текст'))
+    const preview = await screen.findByLabelText('Предпросмотр контекста') as HTMLTextAreaElement
+    expect(preview.value).toBe('Вы: Question B\nОтвет: Answer B')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith('send_'))).toBe(false)
+  })
+
+  it('keeps a custom CODEX_HOME separate from the primary profile and hides disabled sources', async () => {
+    const state = seed()
+    state.customCodexHome = true
+    state.profiles[1]!.enabled = false
+    state.profiles.unshift({ ...state.profiles[0]!, id: 'codex', name: 'Main' })
+    vi.mocked(invoke).mockReset().mockImplementation((async (cmd: string) => {
+      if (cmd === 'workspace') return state
+      if (cmd === 'list_codex_threads') return { data: [{ id: 'one', title: 'Custom history', folder: '' }] }
+      if (cmd === 'read_codex_thread') return { head: 'head', data: [{ user: true, text: 'Read this' }] }
+      return []
+    }) as typeof invoke)
+    render(<App />)
+    fireEvent.click(await screen.findByText('Локальные чаты Codex'))
+    const source = screen.getByLabelText('Источник истории') as HTMLSelectElement
+    expect(Array.from(source.options, o => o.value)).toEqual(['', 'codex', 'a'])
+    fireEvent.click(await screen.findByText('Custom history'))
+    await screen.findByText('Read this')
+    expect(screen.queryByLabelText('Сообщение')).toBeNull()
+    fireEvent.change(source, { target: { value: 'codex' } })
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('list_codex_threads', expect.objectContaining({ sourceProfile: 'codex' })))
+    expect(screen.queryByText('Read this')).toBeNull()
   })
 
   it('resumes the selected local thread with its last turn and native identity, never a project', async () => {
@@ -1802,8 +2015,14 @@ it('offers a reviewed recovery to a second account when the first is exhausted, 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('approve_context', {review:expect.objectContaining({
     context:expected,profile:'b',identity:'login-b',fresh:true,shared:[{id:8,shortened:false}],
   })}))
+  const marker='Аккаунт изменён с «Студия» на «Личный».'
+  expect(screen.getAllByText(marker)).toHaveLength(1)
   expect(localStorage.getItem(queueKey)).toBe(queue)
   expect(vi.mocked(invoke).mock.calls.some(([cmd]) => ['send_message','start_agent'].includes(cmd))).toBe(false)
+  cleanup()
+  render(<App />)
+  await screen.findByText(marker)
+  expect(screen.getAllByText(marker)).toHaveLength(1)
 })
 
 it('recovers the last interrupted request alone, keeping the next message and requiring approval', async () => {
@@ -2547,6 +2766,117 @@ describe('Account setup', () => {
     copy.mockRestore()
   })
 
+  it('checks the CLI on request and refreshes both model lists after one upgrade', async () => {
+    const user = userEvent.setup()
+    const refreshed: string[] = []
+    let done!: () => void
+    let updated = false
+    mock(seed(), (cmd, args) => {
+      if (cmd === 'inspect_profile') {
+        if (updated) refreshed.push(args.profile)
+        return { ...signedIn, checkedAt: Math.floor(Date.now() / 1000), version: updated ? '0.180.0' : '0.168.0',
+          models: updated ? [{ ...signedIn.models[0], id: 'new', label: 'New model' }] : signedIn.models }
+      }
+      if (cmd === 'check_codex_update') return { current: '0.168.0', latest: '0.180.0', available: true }
+      if (cmd === 'update_codex_cli') {
+        args.progress.onmessage({ stage: 'download', bytes: 1048576, total: 4194304 })
+        return new Promise<void>(resolve => { done = () => { updated = true; resolve() } })
+      }
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'check_codex_update')).toBe(false)
+    await user.click(await screen.findByText('Проверить обновления CLI'))
+    const update = await screen.findByRole('button', { name: 'Обновить CLI до 0.180.0' })
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'update_codex_cli')).toBe(false)
+    await user.click(update)
+    expect(invoke).toHaveBeenCalledWith('update_codex_cli', { current: '0.168.0', latest: '0.180.0', progress: expect.anything() })
+    expect(await screen.findByText('1 из 4 МиБ')).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Обновить CLI/ })).toBeNull()
+    await act(async () => done())
+    await screen.findByText(/CLI обновлён/)
+    expect(refreshed.sort()).toEqual(['a', 'b'])
+    expect(screen.getAllByText(/CLI 0.180.0 ·/)).toHaveLength(2)
+    await user.click(screen.getByText('Доступность моделей'))
+    expect(await screen.findByRole('option', { name: 'New model' })).toBeDefined()
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'update_codex_cli')).toHaveLength(1)
+  })
+
+  it('hides an outdated CLI offer after a later profile inspection finds an external update', async () => {
+    const user = userEvent.setup()
+    let newer = false
+    mock(seed(), cmd => {
+      if (cmd === 'inspect_profile') return { ...signedIn, version: newer ? '0.181.0' : '0.168.0',
+        checkedAt: Math.floor(Date.now() / 1000) + (newer ? 2 : 0) }
+      if (cmd === 'check_codex_update') return { current: '0.168.0', latest: '0.180.0', available: true }
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(await screen.findByText('Проверить обновления CLI'))
+    await screen.findByText('Обновить CLI до 0.180.0')
+    newer = true
+    await user.click(screen.getByLabelText('Обновить список'))
+    await screen.findByText('0.181.0')
+    expect(screen.queryByText('Обновить CLI до 0.180.0')).toBeNull()
+  })
+
+  it('checks versions independently of sign-in and never offers a downgrade', async () => {
+    const user = userEvent.setup()
+    let checks = 0
+    mock(seed(), cmd => {
+      if (cmd === 'inspect_profile') throw 'Protocol error'
+      if (cmd === 'check_codex_update') {
+        if (++checks === 1) throw 'Не удалось скачать Codex CLI.'
+        return { current: '0.181.0', latest: '0.180.0', available: false }
+      }
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(await screen.findByText('Проверить обновления CLI'))
+    await screen.findByText('Не удалось скачать Codex CLI.')
+    await user.click(screen.getByText('Проверить обновления CLI'))
+    await screen.findByText('Более новой стабильной версии CLI нет.')
+    expect(screen.queryByRole('button', { name: /Обновить CLI/ })).toBeNull()
+    expect(screen.queryByText('Не удалось скачать Codex CLI.')).toBeNull()
+  })
+
+  it('lets Settings check versions during a task but waits for the task before upgrading', async () => {
+    const user = userEvent.setup()
+    mock(seed(), cmd => {
+      if (cmd === 'inspect_profile') return { ...signedIn, version: '0.168.0' }
+      if (cmd === 'check_codex_update') return { current: '0.168.0', latest: '0.180.0', available: true }
+    })
+    render(<App />)
+    await user.click(await screen.findByLabelText('Настройки'))
+    await user.click(await screen.findByRole('button', { name: 'Обновления' }))
+    act(() => useWorkspace.setState({ busy: true }))
+    await user.click(screen.getByText('Проверить обновления CLI'))
+    const update = await screen.findByText('Обновить CLI до 0.180.0')
+    expect(update.hasAttribute('disabled')).toBe(true)
+    act(() => useWorkspace.setState({ busy: false }))
+    expect(update.hasAttribute('disabled')).toBe(false)
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'update_codex_cli')).toBe(false)
+  })
+
+  it('keeps the previous CLI on download failure and allows retry', async () => {
+    const user = userEvent.setup()
+    let installs = 0
+    mock(seed(), cmd => {
+      if (cmd === 'inspect_profile') return { ...signedIn, version: '0.168.0' }
+      if (cmd === 'check_codex_update') return { current: '0.168.0', latest: '0.180.0', available: true }
+      if (cmd === 'update_codex_cli' && ++installs === 1) throw 'Пакет Codex CLI не прошёл проверку. Скачайте его ещё раз.'
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
+    await user.click(await screen.findByText('Проверить обновления CLI'))
+    await user.click(await screen.findByText('Обновить CLI до 0.180.0'))
+    await screen.findByText(/Пакет Codex CLI не прошёл проверку/)
+    expect(screen.getByText('0.168.0')).toBeDefined()
+    await user.click(screen.getByText('Обновить CLI до 0.180.0'))
+    await screen.findByText(/CLI обновлён/)
+    expect(installs).toBe(2)
+  })
+
   it('installs once across profile changes, then checks every enabled account without signing in', async () => {
     const user = userEvent.setup()
     let finish!: () => void
@@ -2672,6 +3002,7 @@ describe('Account setup', () => {
     await user.click(await screen.findByRole('button', { name: /Аккаунты/ }))
     await user.click(screen.getByText('Как подключить'))
     await screen.findByText('Вход выполнен, чат недоступен')
+    expect(screen.queryByText('Войти заново')).toBeNull()
     expect(screen.queryByText('Войти через ChatGPT')).toBeNull()
     expect(screen.queryByText('Открыть чат')).toBeNull()
   })
@@ -2975,6 +3306,7 @@ describe('Account tools', () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'choose_profile')).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Перейти' }))
     await waitFor(() => expect((screen.getByLabelText('Получатель') as HTMLSelectElement).value).toBe('b'))
+    expect(document.querySelectorAll('.account-change')).toHaveLength(1)
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'send_message')).toBe(false)
   })
 

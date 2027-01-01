@@ -130,6 +130,7 @@ pub(crate) async fn start_agent(
 ) -> std::result::Result<(), String> {
     let mut request = request;
     let _activity = state.activity(false)?;
+    let _profile = queue::profile_guard(&state, &request.profile, false)?;
     request.authorize_context(&approvals)?;
     request.prompt()?;
     state.cursor(&request)?;
@@ -355,6 +356,7 @@ pub(super) async fn submit_continuation(
 }
 
 async fn spawn_request(store: &Store, start: Start) -> Result<()> {
+    let _profile = queue::profile_guard(store, &start.request.profile, false)?;
     let op = start.request.operation.clone();
     let mut cmd = Command::new(crate::companion::prepare(store)?);
     #[cfg(windows)]

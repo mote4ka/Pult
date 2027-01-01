@@ -115,6 +115,7 @@ export function TeamPanel({policy,projectId,accounts,input,team,permission,optio
   },[team?.phase,team?.round,permission?.id])
   const preset = policy && presetOf(policy,effective(policy,projectId))
   const [chosen,select]=useState(settings.members)
+  const [limits,setLimits]=useState(settings.agentLimits)
   const [mode,setMode]=useState<WorkMode>(settings.mode)
   const [confirmed,confirmShared]=useState(settings.enabled && settings.mode==='shared')
   const lost=chosen.some(m=>!options.some(o=>sameWorker(m,o)))
@@ -124,12 +125,17 @@ export function TeamPanel({policy,projectId,accounts,input,team,permission,optio
   const generation=(pending && team ? team.input : input).generation
   function toggle({profile,version,identity}:PoolTarget){
     confirmShared(false)
+    setLimits(prev => {
+      const next = {...prev}
+      delete next[profile]
+      return next
+    })
     select(selected=>selected.some(m=>m.profile===profile) ? selected.filter(m=>m.profile!==profile)
       : [...selected,{profile,version,identity}])
   }
   function save(members:PoolTarget[]){
     if (members.length && mode==='shared' && !confirmed) return
-    settings.save(members,mode)
+    settings.save(members,mode,limits)
     if (team && !pending) resetTeam(team)
     close()
   }
@@ -161,6 +167,21 @@ export function TeamPanel({policy,projectId,accounts,input,team,permission,optio
           : !ready && <small className="warning">{tr('Finish the current task, queue or night mode before enabling the orchestrator.')}</small>}
         {lost && <div role="alert" className="warning">{tr('The pool changed. Review the accounts before sending.')}
           <button type="button" className="plain" onClick={()=>select([])}>{tr('Choose again')}</button></div>}
+        {chosen.length>0 && !lost && <div className="team-mode team-agents">
+          <strong>{tr('Codex subagents')}</strong>
+          <small>{tr('Each account uses its own quota. Choose a maximum for each account or leave it off.')}</small>
+          {[input.leader,...chosen].map(({profile}, index)=>{
+            const label=name(profile)
+            return <label key={profile}>
+              <span className="truncate">{index===0 && <Crown aria-hidden/>}{label}</span>
+              <select aria-label={tr('Subagents for {0}',label)} value={limits[profile] ?? 0}
+                onChange={event=>setLimits({...limits,[profile]:Number(event.target.value)})}>
+                <option value={0}>{tr('Off')}</option>
+                {[1,2,3,4,5,6,7,8].map(n=><option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+          })}
+        </div>}
         <div className="team-mode">
           <label>{tr('Worker files')}
             <select value={mode} onChange={e=>{setMode(e.target.value as WorkMode);confirmShared(false)}}>
@@ -234,6 +255,11 @@ export function TeamPanel({policy,projectId,accounts,input,team,permission,optio
               {progress?.done!=null && <small>{progress.done ? tr('Completed') : tr('Failed')}</small>}
             </div>
             <p dir="auto">{task}</p>
+            {!!progress?.children?.length && <div className="team-children">
+              {progress.children.map(child=><small key={child.id}>{tr('Subagents')} · {child.detail} · {
+                child.status==='done' ? tr('Completed') : child.status==='failed' ? tr('Failed') : tr('Working…')
+              }</small>)}
+            </div>}
             {working && progress && progress.done==null && <small className="truncate">{progress.detail ?? stageLabel(progress.stage)}</small>}
             {result && <p dir="auto">{statusText(result.reports[i] ?? '')}</p>}
           </section>

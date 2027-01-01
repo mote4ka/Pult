@@ -146,6 +146,10 @@ fn main() {
             "experimentalFeature/list" => {
                 json!({"data":[{"name":"multi_agent_v2","enabled":delegation}]})
             }
+            "account/read" if team && profile == "00000000-0000-0000-0000-000000000004" => {
+                emit(json!({"id":data["id"],"error":{"code":-32000,"message":"fixture expired"}}));
+                continue;
+            }
             "account/read" => {
                 json!({"userId":user,"account":{"type":"chatgpt","planType":"plus"}})
             }
@@ -239,9 +243,41 @@ fn main() {
                 let text = &data["params"]["input"][0]["text"];
                 writeln!(log, "{}", json!([thread, text])).unwrap();
                 if team {
-                    let prompt = text.as_str().unwrap();
                     if !pool {
-                        if prompt.starts_with("solo-fixture") {
+                        assert!(!instructions.contains("lead the Pult orchestrator"));
+                        let active = &data["params"]["collaborationMode"]["settings"];
+                        assert_eq!(active["model"], data["params"]["model"]);
+                        assert_eq!(active["reasoning_effort"], data["params"]["effort"]);
+                        instructions = active["developer_instructions"]
+                            .as_str()
+                            .unwrap()
+                            .to_string();
+                    }
+                    let full = text.as_str().unwrap();
+                    let prompt = full.split("\n\n[Pult · user selection").next().unwrap();
+                    let expected = if pool {
+                        if instructions.contains("same live project") {
+                            Some("3")
+                        } else if profile.ends_with('1') {
+                            Some("1")
+                        } else if profile.ends_with('3') {
+                            Some("8")
+                        } else {
+                            None
+                        }
+                    } else if prompt.starts_with("orchestrator-fixture") {
+                        Some("2")
+                    } else {
+                        None
+                    };
+                    assert_eq!(agent_limit.as_deref(), expected);
+                    assert_eq!(delegation, expected.is_some());
+                    assert_eq!(full.contains("Use Codex subagents throughout"), delegation);
+                    if !pool {
+                        assert!(!instructions.contains("Do not call pult-team"));
+                        if prompt.starts_with("solo-fixture")
+                            || prompt.starts_with("ordinary-first")
+                        {
                             assert!(instructions.contains("Normal project turn"));
                         } else {
                             assert!(instructions

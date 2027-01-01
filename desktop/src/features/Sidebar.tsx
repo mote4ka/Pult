@@ -7,7 +7,7 @@ import { ShieldAlert, Archive, ArchiveRestore, ArrowDownToLine, CalendarDays, Ci
   Folder, FolderOpen, FolderPlus, MessageSquare, PanelLeftClose, Pencil, Trash2, Plus, Search, Settings2, SquarePen, Users, X } from 'lucide-react'
 import { useMenu } from './ContextMenu'
 import { useWorkspaceMenus } from './WorkspaceMenus'
-import type { Accounts } from './Usage'
+import { quotaSummary, type Accounts } from './Usage'
 import type { Conversation, Profile, Project, Snapshot } from '../ipc/workspace'
 import { emptyChat } from '../state/routing'
 import { DraftMark } from './Drafts'
@@ -194,7 +194,7 @@ export function Sidebar({ library, manageDrafts, accounts, preferences, pick, da
           {candidates.map(p => <div key={p.id} className="nav-row">
             <button type="button" className="plain entry" aria-label={tr("Select profile ") + p.name}
               onClick={() => { reset(); showChat(); pick(p) }}>
-              <Users /><span className="truncate">{p.name}</span>
+              <Users /><span className="truncate" title={quotaSummary(accounts[p.id])}>{p.name} · {quotaSummary(accounts[p.id])}</span>
             </button>
           </div>)}
         </>}

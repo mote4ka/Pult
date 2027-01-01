@@ -6,7 +6,7 @@ import { consult, forget, stopConsultation, useConsultations } from '../state/co
 import { MAX_SHARED_CHARS } from '../state/contextBudget'
 import { stageLabel, tokenCount } from './Activity'
 import { effortName } from './ModelPicker'
-import { Usage, type Accounts } from './Usage'
+import { Usage, quotaSummary, type Accounts } from './Usage'
 
 type Props = {
   chat:string, scope:string, project:Project, revision:number, profiles:Profile[], accounts:Accounts,
@@ -51,7 +51,7 @@ export function Consultations({ chat,scope,project,revision,profiles,accounts,dr
       <div className="consult-options">
         <label>{tr('Recipient')}<select value={recipient?.id ?? ''} onChange={e => select(e.target.value)}>
           <option value="" disabled>{tr('Select profile')}</option>
-          {choices.map(p => <option key={p.id} value={p.id} disabled={!accounts[p.id]?.ready}>{p.name}</option>)}
+          {choices.map(p => <option key={p.id} value={p.id} disabled={!accounts[p.id]?.ready}>{p.name} · {quotaSummary(accounts[p.id])}</option>)}
         </select></label>
         <label>{tr('Model')}<select disabled={!account} value={model} onChange={e => select(profile!.id,e.target.value)}>
           {account?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}

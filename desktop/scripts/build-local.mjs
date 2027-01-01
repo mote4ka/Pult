@@ -40,6 +40,27 @@ function main() {
   mkdirSync(artifacts, {recursive:true})
   const run = mkdtempSync(join(artifacts, 'verify-pult-' + version + '-'))
   const env = { ...process.env, CARGO_TARGET_DIR: target, NO_COLOR: '1', PYTHONOPTIMIZE: '0' }
+  // A restricted command environment may omit this Win32 variable. With Ninja
+  // CMake then leaves the CPU type empty and ggml uses its scalar fallback.
+  env.PROCESSOR_ARCHITECTURE ||= 'AMD64'
+  // whisper.cpp uses CMake. An older copy on PATH may not know the generator
+  // for the active Visual Studio toolchain. Prefer its bundled CMake in that case.
+  if (!env.CMAKE && !env.CMAKE_GENERATOR && env['ProgramFiles(x86)']) {
+    const vswhere = join(env['ProgramFiles(x86)'], 'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
+    if (existsSync(vswhere)) {
+      const vs = spawnSync(vswhere, ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+        '-property', 'installationPath'], { encoding: 'utf8', windowsHide: true }).stdout?.trim()
+      const bundled = vs && join(vs, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'CMake', 'bin', 'cmake.exe')
+      if (bundled && existsSync(bundled)) {
+        env.CMAKE = bundled
+        const ninja = join(vs, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'Ninja')
+        if (existsSync(join(ninja, 'ninja.exe'))) {
+          env.CMAKE_GENERATOR = 'Ninja'
+          env.PATH = ninja + ';' + (env.PATH ?? env.Path ?? '')
+        }
+      }
+    }
+  }
   const steps = []
   function check(name, cwd, program, args, expected) {
     const start = Date.now()

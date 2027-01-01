@@ -57,6 +57,7 @@ export interface Snapshot {
   proxies?: Record<string, ProxyInfo>
   permissions?: import('../state/agentPermissions').AgentPermissions
   draftScope?: string
+  customCodexHome?: boolean
   chats: Conversation[]
   revision: number
   sourceAvailable: boolean
@@ -133,6 +134,8 @@ export type Change =
   | { type: 'createProject', name: string, folder?: string }
   | { type: 'deleteChat' | 'deleteProject', id: string }
   | { type: 'renameProject' | 'renameProfile', id: string, name: string }
+  | { type: 'deleteProfile', id: string }
+  | { type: 'restoreSystemProfile', name: string }
   | { type: 'createProfile', name: string, provider: Provider, proxy?: ProxySettings }
   | { type: 'setProxy', profile: string, proxy: ProxySettings | null }
   | { type: 'pool', profile: string, enabled: boolean }

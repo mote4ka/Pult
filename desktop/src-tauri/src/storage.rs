@@ -27,7 +27,7 @@ pub(crate) fn permitted(
     check_pool: bool,
 ) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects p JOIN profiles f ON f.id=?2 WHERE p.id=?1 AND f.provider='codex'
+        "SELECT EXISTS(SELECT 1 FROM projects p JOIN profiles f ON f.id=?2 WHERE p.id=?1 AND f.provider='codex' AND f.name<>''
          AND (f.enabled=1 OR ?3=0) AND (p.restricted=0 OR EXISTS(
              SELECT 1 FROM access WHERE project=p.id AND profile=f.id)))",
         params![project, profile, check_pool],
@@ -52,7 +52,7 @@ fn unique_name(db: &Connection, change: &Change) -> Result<()> {
                 ""
             },
         ),
-        Change::CreateProfile { name, .. } | Change::RenameProfile { name, .. } => (
+        Change::CreateProfile { name, .. } | Change::RestoreSystemProfile { name } | Change::RenameProfile { name, .. } => (
             "SELECT name FROM profiles WHERE id<>?1",
             name,
             if let Change::RenameProfile { id, .. } = change {
@@ -212,6 +212,52 @@ fn save_roots(
     Ok(())
 }
 
+// Retain the foreign key for historical turns under an unreachable ID. Re-adding
+// the system CLI must not make it the recipient of its old conversations.
+fn delete_profile(db: &Connection, id: &str) -> Result<()> {
+    // Deleting either side would leave an approved proposal impossible to reopen.
+    if db.prepare(
+        "SELECT 1 FROM team_proposals WHERE expires > unixepoch() AND
+         (json_extract(payload,'$.leader.profile')=?1 OR EXISTS(
+             SELECT 1 FROM json_each(payload,'$.members') WHERE json_extract(value,'$.profile')=?1))",
+    )?.exists([id])? {
+        return Err(Failure(
+            "Review or discard pending team changes for this profile before removing it.",
+        ));
+    }
+    require(db.execute(
+        "UPDATE profiles SET enabled=0 WHERE id=?1 AND provider='codex' AND name<>''",
+        [id],
+    )?)?;
+    db.execute("UPDATE projects SET pinned=NULL WHERE pinned=?1", [id])?;
+    for table in [
+        "access",
+        "context_blocks",
+        "chat_sessions",
+        "archived_sessions",
+        "profile_logins",
+        "profile_proxies",
+    ] {
+        db.execute(&format!("DELETE FROM {table} WHERE profile=?1"), [id])?;
+    }
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE profile=?1)",
+        [id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        let archived = format!("removed:{}", Uuid::new_v4());
+        db.execute(
+            "INSERT INTO profiles(id,provider,name,enabled) VALUES (?1,'codex','',0)",
+            [&archived],
+        )?;
+        db.execute(
+            "UPDATE turns SET profile=?1 WHERE profile=?2",
+            params![archived, id],
+        )?;
+    }
+    require(db.execute("DELETE FROM profiles WHERE id=?1", [id])?)
+}
+
 fn edit(db: &Connection, change: Change) -> Result<()> {
     unique_name(db, &change)?;
     match change {
@@ -330,15 +376,21 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 crate::proxy::save(db, &id, proxy)?;
             }
         }
+        Change::DeleteProfile { id } => delete_profile(db,&id)?,
+        Change::RestoreSystemProfile { name } => {
+            require(db.execute("INSERT OR IGNORE INTO profiles(id,provider,name,enabled) VALUES('codex','codex',?1,1)",[label(&name)?])?)?;
+            // Only reconnecting the system profile reuses a previous recipient ID.
+            db.execute("UPDATE projects SET policy=(SELECT revision+1 FROM workspace)", [])?;
+        }
         Change::RenameProfile { id, name } => {
             require(db.execute(
-                "UPDATE profiles SET name=?2 WHERE id=?1 AND provider='codex'",
+                "UPDATE profiles SET name=?2 WHERE id=?1 AND provider='codex' AND name<>''",
                 params![id, label(&name)?],
             )?)?;
         }
         Change::Pool { profile, enabled } => {
             require(db.execute(
-                "UPDATE profiles SET enabled=?2 WHERE id=?1 AND provider='codex'",
+                "UPDATE profiles SET enabled=?2 WHERE id=?1 AND provider='codex' AND name<>''",
                 params![profile, enabled],
             )?)?;
             db.execute(
@@ -363,7 +415,7 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
             if restricted {
                 for id in allowed {
                     if !db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND provider='codex')",
+                        "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND provider='codex' AND name<>'')",
                         [&id],
                         |r| r.get::<_, bool>(0),
                     )? {
@@ -401,7 +453,7 @@ fn edit(db: &Connection, change: Change) -> Result<()> {
                 value.validate()?;
             }
             require(db.execute(
-                "UPDATE profiles SET event_kind=?2,event_date=?3 WHERE id=?1 AND provider='codex'",
+                "UPDATE profiles SET event_kind=?2,event_date=?3 WHERE id=?1 AND provider='codex' AND name<>''",
                 params![
                     profile,
                     event.as_ref().map(|e| &e.kind),
@@ -467,6 +519,7 @@ impl Store {
         tx.execute_batch(crate::memory::CREATE)?;
         tx.execute_batch(crate::agent_images::CREATE)?;
         tx.execute_batch(crate::chat::team::CREATE)?;
+        tx.execute_batch(crate::chat::antigravity::CREATE)?;
         tx.commit()?;
         Ok(db)
     }
@@ -478,6 +531,18 @@ impl Store {
     }
 
     pub fn apply(&self, revision: i64, change: Change) -> Result<Snapshot> {
+        // Keep backups/restores exclusive, but let other profiles continue their turns.
+        // Take both locks before SQLite, in the same order as login and send.
+        let _removal = match &change {
+            Change::DeleteProfile { id } => {
+                let activity = self.activity(false)?;
+                let profile = crate::chat::queue::profile_guard(self, id, true).map_err(|_| {
+                    Failure("Wait for this profile's checks, sign-in or tasks to finish before removing it.")
+                })?;
+                Some((activity, profile))
+            }
+            _ => None,
+        };
         let mut db = self.open()?;
         if matches!(change, Change::Import) {
             crate::transfer::snapshot(&self.source, &mut db)?;
@@ -502,14 +567,14 @@ impl Store {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' ORDER BY rowid")?
+        let profiles=db.prepare("SELECT id,provider,name,enabled,event_kind,event_date FROM profiles WHERE provider='codex' AND name<>'' ORDER BY rowid")?
             .query_map([],|r| Ok(Profile{id:r.get(0)?,provider:r.get(1)?,name:r.get(2)?,enabled:r.get(3)?,event_kind:r.get(4)?,event_date:r.get(5)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut projects=db.prepare("SELECT id,name,note,restricted,pinned,folder,policy,(SELECT root FROM project_files WHERE project=p.id) AS files,(SELECT COUNT(*) FROM turns WHERE project=p.id) FROM projects p ORDER BY rowid")?
             .query_map([],|r| Ok(Project{id:r.get(0)?,name:r.get(1)?,note:r.get(2)?,restricted:r.get(3)?,pinned:r.get(4)?,allowed:vec![],folder:r.get(5)?,policy:r.get(6)?,blocked:vec![],files:r.get(7)?,roots:vec![],groups:vec![],turns:r.get(8)?}))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut access =
-            db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex') ORDER BY profile")?;
+            db.prepare("SELECT profile FROM access WHERE project=?1 AND profile IN (SELECT id FROM profiles WHERE provider='codex' AND name<>'') ORDER BY profile")?;
         let mut blocks =
             db.prepare("SELECT profile FROM context_blocks WHERE project=?1 ORDER BY profile")?;
         let mut groups =
@@ -577,6 +642,7 @@ impl Store {
             permissions: crate::permissions::Settings::read(db)?,
             proxies: crate::proxy::list(db)?,
             // Different data directories can both contain the starter chat "first".
+            custom_codex_home: crate::providers::Config::custom_history_dir().is_some(),
             draft_scope: crate::providers::digest(&format!("{:?}", self.file)),
             chats,
             revision,

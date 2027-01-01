@@ -53,6 +53,7 @@ pub struct Snapshot {
     pub permissions: crate::permissions::Settings,
     pub proxies: std::collections::BTreeMap<String, crate::proxy::Info>,
     pub draft_scope: String,
+    pub custom_codex_home: bool,
     pub revision: i64,
     pub imported: bool,
     pub source_available: bool,
@@ -225,6 +226,12 @@ pub enum Change {
     CreateProfile {
         proxy: Option<crate::proxy::Settings>,
         provider: String,
+        name: String,
+    },
+    DeleteProfile {
+        id: String,
+    },
+    RestoreSystemProfile {
         name: String,
     },
     RenameProfile {

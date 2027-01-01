@@ -266,7 +266,7 @@ async fn fetch(repo: &str, revision: Option<&str>, search: bool) -> Result<Sourc
         return Err(super::STORAGE);
     }
     let reference = revision.unwrap_or("HEAD");
-    let limit = if search { 6 } else { 16 };
+    let limit = if search { 10 } else { 16 };
     match get(
         http.get(format!(
             "https://codeload.github.com/{repo}/tar.gz/{reference}"
@@ -288,6 +288,33 @@ async fn fetch(repo: &str, revision: Option<&str>, search: bool) -> Result<Sourc
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "Inspects the public design skill repository without installing"]
+    async fn live_design_skill_preview() {
+        let (revision, snapshot) = download("nextlevelbuilder/ui-ux-pro-max-skill", None, true)
+            .await
+            .unwrap();
+        let design = snapshot
+            .candidates
+            .iter()
+            .find(|c| c.name == "ui-ux-pro-max")
+            .unwrap();
+        assert!(design
+            .files
+            .iter()
+            .any(|f| f.starts_with("data/") && f.ends_with(".csv")));
+        assert!(design
+            .files
+            .iter()
+            .any(|f| f.starts_with("scripts/") && f.ends_with(".py")));
+        eprintln!(
+            "{revision} · {} candidates · {} design files · {} bytes",
+            snapshot.candidates.len(),
+            design.files.len(),
+            snapshot.resources.values().map(Vec::len).sum::<usize>()
+        );
+    }
+
     #[tokio::test]
     #[ignore = "Public GitHub, no credentials. Previews only, never installs."]
     async fn live_topic_and_humanizer_preview() {

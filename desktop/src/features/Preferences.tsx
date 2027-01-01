@@ -15,6 +15,7 @@ import { Telegram } from './Telegram'
 import type { DraftBook } from '../state/drafts'
 import { useStreams } from '../state/streams'
 import { UpdatePanel, type Updates } from './Updates'
+import { CliUpdatePanel, type useCliInstall } from './Setup'
 import { ArrowDownToLine, Bell, Bot, Brain, Database, Palette, PanelsTopLeft, Send, Settings2, ShieldCheck, WandSparkles, X } from 'lucide-react'
 import type { Themes } from '../state/themes'
 import './preferences.css'
@@ -83,11 +84,11 @@ function DraftSettings({ book, pending }: { book: DraftBook, pending: boolean })
   </>
 }
 
-export function Preferences({ accounts, profiles, currentProfile, initialSection, tabStyle, settings, save, close, tray, book, themes, updates, signingIn, manageDrafts }: {
+export function Preferences({ accounts, profiles, currentProfile, initialSection, tabStyle, settings, save, close, tray, book, themes, updates, installer, signingIn, manageDrafts }: {
   accounts: Accounts, profiles: Profile[], currentProfile: string,
   manageDrafts: () => void,
   tabStyle: ReturnType<typeof useTabStyle>,
-  initialSection: Section, updates: Updates, signingIn: boolean,
+  initialSection: Section, updates: Updates, installer: ReturnType<typeof useCliInstall>, signingIn: boolean,
   themes: Themes,
   settings: Settings, save: (next: Settings) => void, close: () => void, tray: boolean, book: DraftBook,
 }) {
@@ -215,7 +216,8 @@ export function Preferences({ accounts, profiles, currentProfile, initialSection
             <p>{tr("Pult shows in-app notifications for enabled profiles only. Set subscription dates under Accounts.")}</p>
           </>}
           {section === "Updates" && <>
-            <UpdatePanel updates={updates} drafts={book.unsaved} signingIn={signingIn} canRestart={() => book.canRestart()} />
+            <UpdatePanel updates={updates} drafts={book.unsaved} signingIn={signingIn || !!installer.progress} canRestart={() => book.canRestart()} />
+            <CliUpdatePanel installer={installer} accounts={accounts} busy={signingIn || !!updates.progress} />
             {book.hasContent && !book.unsaved && <small>{tr('Saved text drafts will be available after the update.')}</small>}
             {draftLink}
             {option('autoCheck', tr("Automatically check for updates"))}

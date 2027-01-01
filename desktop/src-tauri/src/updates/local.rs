@@ -199,6 +199,9 @@ pub(crate) async fn install_local_update(
             return Err(CHANGED);
         }
         let _idle = db.backup_for_update()?;
+        if let Some(dir) = db.file.parent() {
+            crate::window_state::flush(&app, dir);
+        }
         let _watch = super::watch::arm(&db, &actual.version)?;
         if actual.installer {
             // Tauri NSIS handles replacement and relaunch in a separate process.

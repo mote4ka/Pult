@@ -221,7 +221,7 @@ fn decode(url: Url, profile: &str, endpoint: &str, secret: Vec<u8>) -> Result<Ur
 
 pub fn save(db: &Connection, profile: &str, settings: Option<Settings>) -> Result<()> {
     if !db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND provider='codex')",
+        "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND provider='codex' AND name<>'')",
         [profile],
         |row| row.get::<_, bool>(0),
     )? {

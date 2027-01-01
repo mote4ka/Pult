@@ -4,7 +4,12 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { ArrowLeft, ArrowRight, Check, Copy, Download, ExternalLink, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { Profile } from '../ipc/workspace'
 import { Avatar } from './Dialogs'
-import { recipient, type Status } from './Usage'
+import { recipient, shouldOfferReauthentication, type Accounts, type Status } from './Usage'
+import { useAgents } from '../state/agents'
+import { useConsultations } from '../state/consultations'
+import { useStreams } from '../state/streams'
+import { usePendingTeam } from '../state/team'
+import { useWorkspace } from '../state/workspace'
 
 function Command({ text }: { text: string }) {
   const [result, setResult] = useState('')
@@ -27,13 +32,40 @@ function Command({ text }: { text: string }) {
 
 type InstallProgress = { stage: 'download', bytes: number, total: number | null } | { stage: 'unpack' | 'verify' }
 
+type CliUpdate = { current: string, latest: string, available: boolean }
+
 // Keep the download alive when the user changes profiles or leaves the guide.
-export function useCliInstall(refresh: () => void) {
+export function useCliInstall(refresh: () => void, inspecting = false) {
   const current = useRef<Channel<InstallProgress> | null>(null)
   const [progress, setProgress] = useState<InstallProgress>()
   const [error, setError] = useState('')
-  async function install(project: string, profile: string) {
-    if (current.current) return
+  const [checked, setChecked] = useState<CliUpdate & { checkedAt: number }>()
+  const [checking, setChecking] = useState(false)
+  const [updated, setUpdated] = useState(false)
+  const [updateError, setUpdateError] = useState('')
+  const querying = useRef(false)
+  async function check() {
+    if (current.current || querying.current) return
+    querying.current = true
+    setChecking(true)
+    setUpdateError('')
+    setUpdated(false)
+    setChecked(undefined)
+    try {
+      const checkedAt = Date.now() / 1000
+      setChecked({ ...await invoke<CliUpdate>('check_codex_update'), checkedAt })
+    } catch (e) {
+      setUpdateError(typeof e === 'string' ? statusText(e) : tr("Could not check for updates. Try again."))
+    } finally {
+      querying.current = false
+      setChecking(false)
+    }
+  }
+  async function download(request: CliUpdate | { project: string, profile: string }) {
+    if (current.current || querying.current) return
+    const upgrade = 'latest' in request
+    setUpdateError('')
+    setUpdated(false)
     const channel = new Channel<InstallProgress>()
     current.current = channel
     channel.onmessage = event => {
@@ -42,16 +74,70 @@ export function useCliInstall(refresh: () => void) {
     setError('')
     setProgress({ stage: 'download', bytes: 0, total: null })
     try {
-      await invoke('install_codex_cli', { project, profile, progress: channel })
+      if (upgrade) {
+        const { current, latest } = request
+        await invoke('update_codex_cli', { current, latest, progress: channel })
+        setChecked({ current: latest, latest, available: false, checkedAt: Date.now() / 1000 })
+        setUpdated(true)
+      } else {
+        await invoke('install_codex_cli', { ...request, progress: channel })
+        setChecked(undefined)
+      }
       refresh()
     } catch (e) {
-      setError(typeof e === 'string' ? statusText(e) : tr("Could not install Codex CLI. Try again or install it manually."))
+      const problem = typeof e === 'string' ? statusText(e) : tr("Could not install Codex CLI. Try again or install it manually.")
+      if (upgrade) setUpdateError(problem)
+      else setError(problem)
     } finally {
       current.current = null
       setProgress(undefined)
     }
   }
-  return { install, progress, error, clear: () => setError('') }
+  return {
+    install: (project: string, profile: string) => download({ project, profile }),
+    upgrade: () => { if (checked?.available) void download(checked) },
+    check, checked, checking, inspecting, updated, updateError, progress, error, clear: () => setError(''),
+  }
+}
+
+export function CliUpdatePanel({ installer, accounts, busy }: {
+  installer: ReturnType<typeof useCliInstall>, accounts: Accounts, busy: boolean,
+}) {
+  const { checking, updated, updateError, progress, upgrade, check } = installer
+  const background = useAgents(s => s.tasks.length > 0)
+  const consulting = useConsultations(s => s.jobs.some(j => j.status === 'running'))
+  const pendingTeam = usePendingTeam()
+  const running = useStreams(s => Object.values(s.jobs).some(Boolean))
+  const workspaceBusy = useWorkspace(s => s.busy)
+  const blocked = busy || installer.inspecting || workspaceBusy || running || consulting || pendingTeam || background
+  const statuses = Object.values(accounts)
+  const latestProbe = statuses.filter((a): a is Status => !!a?.version && !a.inspectionFailed && !a.stale)
+    .sort((a, b) => b.checkedAt - a.checkedAt)[0]
+  // A later inspection can observe a system CLI upgrade outside Pult.
+  const result = installer.checked
+  const checked = result && latestProbe && latestProbe.checkedAt > result.checkedAt &&
+    latestProbe.version !== result.current ? undefined : result
+  const version = checked?.current ?? latestProbe?.version
+  if (!progress && !version && statuses.some(a => a?.missingCli)) return null
+  return <section className="cli-update" aria-label="Codex CLI">
+    <div className="cli-update-row">
+      <strong><SquareTerminal />Codex CLI{version && <bdi>{version}</bdi>}</strong>
+      {!progress && <div className="account-actions">
+        <button className="plain" disabled={checking} onClick={() => void check()}>
+          <RefreshCw />{checking ? tr("Checking for updates…") : tr("Check for CLI updates")}
+        </button>
+        {checked?.available && <button disabled={blocked} onClick={upgrade}>
+          <Download />{tr("Update CLI to {0}", checked.latest)}
+        </button>}
+      </div>}
+    </div>
+    {progress ? <InstallStatus progress={progress} /> : checked?.available ? <>
+      <small>{tr("All Pult profiles will use this copy. The system CLI stays unchanged.")}</small>
+      {blocked && <small className="warning">{tr("Wait for active operations to finish.")}</small>}
+    </> : checked && <small role="status">{updated ? tr("CLI updated for all Pult profiles.") :
+      tr("No newer stable CLI version is available.")}</small>}
+    {updateError && <small className="warning" role="alert">{updateError}</small>}
+  </section>
 }
 
 function InstallStatus({ progress }: { progress: InstallProgress }) {
@@ -109,7 +195,7 @@ export function useLogin() {
       if (attempt === current.current) setError({ id: id ?? '', text: tr("Could not copy the link. Try again.") })
     }
   }
-  async function signIn(project: string, profile: string, copyOnly = false) {
+  async function signIn(project: string, profile: string, copyOnly = false, reauth = false) {
     if (pending || current.current) return
     const link = new Channel<string>()
     current.current = link
@@ -122,7 +208,7 @@ export function useLogin() {
     setPending(profile)
     setError(undefined)
     try {
-      await invoke('login_profile', { project, profile, copyOnly, link })
+      await invoke('login_profile', { project, profile, copyOnly, link, ...(reauth ? { reauth: true } : {}) })
     } catch (e) {
       setError({ id: profile, text: typeof e === 'string' ? statusText(e) : tr("Sign-in incomplete. Use the terminal command.") })
     } finally {
@@ -168,7 +254,7 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
   const problem = login.error?.id === profile.id && login.error.text
   const [checked, setChecked] = useState(false)
   const step = status?.ready ? 3 : waiting || status?.login || status?.version ? 2 : 1
-  const locked = busy || waiting
+  const locked = busy || waiting || !!installer.progress || installer.checking
   const retry = (title: string) => <button className="primary" disabled={locked}
     onClick={() => { login.clear(); setChecked(true); refresh() }}><RefreshCw />{title}</button>
 
@@ -258,6 +344,18 @@ export function Setup({ profiles, profile, status, allowed, busy, project, login
             <p role="status">{statusText(status.reason) || tr("Check your connection and CLI version.")}</p>
             {retry(tr("Check again"))}
           </>}
+        {!waiting && profile.enabled && allowed && shouldOfferReauthentication(status) && <div className="reauth">
+          <small>{tr("Sign back in with the original account to keep using its chats. For a different account, add a profile.")}</small>
+          {problem && <p className="warning" role="alert">{problem}</p>}
+          <div className="setup-actions">
+            <button disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, false, true)}>
+              <ExternalLink />{tr("Sign in again")}
+            </button>
+            <button className="plain" disabled={locked || !!login.pending} onClick={() => void login.signIn(project, profile.id, true, true)}>
+              <Copy />{tr("Copy link")}
+            </button>
+          </div>
+        </div>}
       </div>
     </div>
     <p className="setup-foot"><SquareTerminal />{tr("For another account, choose All profiles → Add profile.")}</p>

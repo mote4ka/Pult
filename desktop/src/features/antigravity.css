@@ -1,0 +1,35 @@
+dialog.agy[open] {
+  display: flex; flex-direction: column; gap: 12px; width: min(840px,94vw); height: min(820px,91vh);
+  padding: 18px; overflow: hidden; color: var(--ink); background: var(--panel);
+}
+.agy > * { min-width: 0; }
+.agy-top, .agy-options, .agy-buttons, .agy-confirm { display: flex; align-items: center; gap: 8px; }
+.agy-top > svg, .agy-empty svg { color: var(--accent); }
+.agy-top > span { color: var(--dim); }
+.agy-list, .agy-feed { min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere; }
+.agy-list { width: min(530px,100%); margin: 0 auto; padding: 18px 4px; }
+.agy-list p, .agy-list > small, .agy-list label, .agy-list .primary { margin: 14px 0; }
+.agy-list .check { display: flex; align-items: baseline; gap: 8px; }
+.agy-list .check input { flex: none; width: auto; }
+.agy-list > small, .agy-feed small { display: block; color: var(--dim); line-height: 1.5; }
+.agy-list h3 { margin: 16px 0 6px; font-size: 13px; }
+.agy-list .agy-entry { display: flex; width: 100%; justify-content: start; color: var(--ink); }
+.agy-entry small { margin-left: auto; flex: none; }
+.agy-options { flex-wrap: wrap; }
+.agy-options select { margin: 0; width: auto; max-width: 45%; font-size: 12px; padding: 5px 8px; }
+.agy-options small { margin-right: auto; }
+.agy-feed { padding: 4px 12px; border-block: 1px solid var(--edge); }
+.agy-empty { display: grid; justify-items: center; gap: 14px; margin: 12vh auto 0; font-size: 18px; }
+.agy-empty svg { width: 36px; height: 36px; }
+.agy-question { margin: 16px 0 16px auto; width: fit-content; max-width: 85%; white-space: pre-wrap; background: var(--hover); border-radius: 16px; padding: 10px 14px; }
+.agy-feed details { margin: 10px 0; font-size: 13px; }
+.agy-feed small svg { display: inline-block; vertical-align: middle; }
+.agy-confirm { flex-wrap: wrap; }
+.agy-approval { max-height: 32%; overflow: auto; padding: 8px; border: 1px solid var(--edge); border-radius: 10px; }
+.agy-approval pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agy-approval button { margin: 8px 8px 0 0; }
+.agy .agy-editor { position: relative; margin: 0; width: 100%; flex: none; }
+.agy .agy-editor textarea { width: 100%; resize: none; margin: 0; padding: 10px 88px 10px 12px; min-height: 56px; }
+.agy-buttons { position: absolute; bottom: 10px; right: 8px; }
+.agy-buttons button.primary { background: var(--accent); color: var(--on-accent); }
+.reauth { margin-top: 16px; display: grid; gap: 8px; }

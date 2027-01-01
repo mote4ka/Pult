@@ -20,10 +20,10 @@ export type Dialog =
   | { kind: 'files' | 'deleteProject' | 'renameProject' | 'note' | 'access', project?: string }
   | { kind: 'task' | 'renameChat' | 'moveChat' | 'deleteChat', chat: Conversation }
   | { kind: 'newProject' | 'newProfile' | 'import' | 'about' }
-  | { kind: 'renameProfile' | 'pool' | 'subscription' | 'proxy', profile: Profile }
+  | { kind: 'renameProfile' | 'deleteProfile' | 'pool' | 'subscription' | 'proxy', profile: Profile }
 
 const titles = {
-  deleteChat: "Delete chat?", deleteProject: "Delete project?",
+  deleteProfile: "Delete profile?", deleteChat: "Delete chat?", deleteProject: "Delete project?",
   files: "Working folder", newGroup: "New chat folder", renameGroup: "Edit folder", moveChat: "Move chat",
   task: "Task card",
   renameChat: "Chat name",
@@ -39,10 +39,11 @@ interface Props { proxyChanged?: (id:string) => void, model: Dialog, data: Snaps
 export function Dialogs({ model, data, project, close, created, proxyChanged }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const { busy: saving, error, save } = useWorkspace()
+  const [system, setSystem] = useState(false)
   const [picked, setPicked] = useState<{ token: string, paths: string[] }>()
   const [choosing, choose] = useState(false)
   const busy = saving || choosing
-  const deleting = model.kind === 'deleteChat' || model.kind === 'deleteProject'
+  const deleting = model.kind === 'deleteProfile' || model.kind === 'deleteChat' || model.kind === 'deleteProject'
   async function pickFolder() {
     choose(true)
     useWorkspace.getState().clearError()
@@ -82,7 +83,7 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
     if (!await save(change)) return
     close()
     if (change.type === 'setProxy') proxyChanged?.(change.profile)
-    if (change.type === 'createProfile') {
+    if (change.type === 'createProfile' || change.type === 'restoreSystemProfile') {
       const added = useWorkspace.getState().data?.profiles.find(p => !data.profiles.some(old => old.id === p.id))
       if (added) {
         created(added.id)
@@ -107,7 +108,8 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
       case 'newProject': return { type: 'createProject', name, ...(picked ? { folder: picked.token } : {}) }
       case 'renameProject': return { type: 'renameProject', id: project.id, name }
       case 'proxy': return { type: 'setProxy', profile: model.profile.id, proxy: proxySettings(proxy, savedProxy) }
-      case 'newProfile': return { type: 'createProfile', provider: 'codex', name, ...(proxy.enabled ? {proxy: proxySettings(proxy)!} : {}) }
+      case 'deleteProfile': return { type: 'deleteProfile', id: model.profile.id }
+      case 'newProfile': return system ? { type: 'restoreSystemProfile', name } : { type: 'createProfile', provider: 'codex', name, ...(proxy.enabled ? {proxy: proxySettings(proxy)!} : {}) }
       case 'renameProfile': return { type: 'renameProfile', id: model.profile.id, name }
       case 'pool': return { type: 'pool', profile: model.profile.id, enabled: false }
       case 'task': return { type: 'taskCard', id: model.chat.id, task }
@@ -122,7 +124,7 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
   const affected = profile ? data.projects.filter(p => canUse(p, profile.id)) : []
   const pinLost = restricted && project.pinned && !allowed.includes(project.pinned)
   const kind = model.kind
-  const confirm = deleting ? (kind === 'deleteChat' ? tr("Delete chat") : tr("Delete project")) : remove ? tr("Delete folder") : kind === 'moveChat' ? tr("Move") : kind === 'files' ? tr("Done") : kind === 'pool' ? tr("Disable") : kind === 'import' ? tr("Import data")
+  const confirm = kind === 'deleteProfile' ? tr("Delete profile") : deleting ? (kind === 'deleteChat' ? tr("Delete chat") : tr("Delete project")) : remove ? tr("Delete folder") : kind === 'moveChat' ? tr("Move") : kind === 'files' ? tr("Done") : kind === 'pool' ? tr("Disable") : kind === 'import' ? tr("Import data")
     : kind === 'newProfile' ? tr("Continue") : kind === 'about' ? tr("Got it") : kind.startsWith('new') ? tr("Create") : tr("Save")
 
   return <dialog ref={box} aria-labelledby="modal-title" onCancel={e => { e.preventDefault(); if (!busy) close() }}>
@@ -136,7 +138,15 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
         <h2 id="modal-title">{remove ? tr("Delete folder?") : tr(titles[kind])}</h2>
         <button type="button" className="icon" aria-label={tr("Close")} onClick={close} disabled={busy}><X /></button>
       </div>
+      {model.kind === 'deleteProfile' && <>
+        <p>{tr('Remove “{0}” from Pult? Its chats will stay, but its proxy, project access and active session links will be removed.', model.profile.name)}</p>
+        <p className="warning">{tr("This does not sign out of Codex or delete CLI files. Unsent drafts for this profile may become inaccessible.")}</p>
+      </>}
       {kind === 'newProfile' && <>
+        {!data.profiles.some(p => p.id === 'codex') && <label className="check">
+          <input type="checkbox" checked={system} onChange={e => setSystem(e.target.checked)} />
+          {tr('Reconnect the system Codex profile')}
+        </label>}
         <p>{tr("Name your profile, for example “Study”. Next, sign in to ChatGPT in your browser. You don't need a password here.")}</p>
 
       </>}
@@ -153,7 +163,7 @@ export function Dialogs({ model, data, project, close, created, proxyChanged }: 
         <label>{tr("Name")}<input type="text" maxLength={60} required pattern=".*\S.*" value={name}
           placeholder={kind === 'newProfile' ? tr("Work") : tr("Name")} onChange={e => setName(e.target.value)} /></label>}
       {model.kind === 'proxy' && <p>{model.profile.name}</p>}
-      {(kind === 'proxy' || kind === 'newProfile') && <ProxyEditor profile={profile?.id} saved={savedProxy} draft={proxy} change={editProxy} />}
+      {(kind === 'proxy' || (kind === 'newProfile' && !system)) && <ProxyEditor profile={profile?.id} saved={savedProxy} draft={proxy} change={editProxy} />}
       {kind === 'newProject' && <div className="folder-picker">
         <label>{tr("Working folder")} <small>{tr("optional")}</small></label>
         <div className="flex items-center gap-2">

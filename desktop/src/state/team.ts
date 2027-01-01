@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
-import { describe, workspace } from '../ipc/workspace'
+import { describe, workspace, type ToolAction } from '../ipc/workspace'
 import { publishQuota } from './liveQuota'
 import type { PoolTarget } from '../features/AccountPool'
 import type { Prompt } from './agentPermissions'
@@ -11,7 +11,18 @@ import { publish, useWorkspace } from './workspace'
 
 
 export type WorkMode = 'isolated' | 'sources' | 'shared'
+export type AgentLimits = Record<string, number>
+
+function selectedLimits(value: unknown, profiles: string[]) {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(profiles.flatMap(profile => {
+    const n = (value as AgentLimits)[profile]
+    return n && Number.isInteger(n) && n >= 1 && n <= 8 ? [[profile, n] as const] : []
+  }))
+}
+
 export type TeamInput = {
+  agentLimits?: AgentLimits,
   mode:WorkMode,
   scope: string, chat: string, leader: PoolTarget, members: PoolTarget[],
   generation: {model:string, effort:string|null, serviceTier?:string},
@@ -22,7 +33,7 @@ type Round = {tasks:Assignment[],reports:string[],tokens:(number|null)[],report:
 export type Verification = {check:string,cwd:string,paths:string[],proof:string,ok:boolean,exit:number|null,summary:string,at:number}
 type Outcome = {expires?:number|null,checks?:Verification[],previous?:Round[], written?:string[], tasks:Assignment[], token:string|null, reports:string[], edits:Change[], approved:boolean, report:string, conflicts:string[]}
 type Phase = 'planning' | 'running' | 'review' | 'ready' | 'checking' | 'applying' | 'applied' | 'failed'
-type Activity = {stage?:string, detail?:string, done?:boolean, tokens?:number, durationMs?:number}
+type Activity = {children?: ToolAction[], stage?:string, detail?:string, done?:boolean, tokens?:number, durationMs?:number}
 export type Team = {
   preview?:Change[], selected?:string[], changed?:string[], checks?:Verification[], stale?:boolean, restored?:boolean, discarding?:boolean,
   input:TeamInput, operation:string, phase:Phase, tasks:Assignment[], result?:Outcome,
@@ -33,11 +44,11 @@ type Refresh = (id:string)=>void
 
 // The pool belongs to this project, chat and signed-in leader. Never replace
 // unavailable accounts with another login, even if its display name matches.
-export function useOrchestrator(scope:string) {
+export function useOrchestrator(scope:string, leader:string) {
   const key = 'pult.orchestrator:' + scope
-  type Selection = {members:PoolTarget[], mode:WorkMode}
+  type Selection = {members:PoolTarget[], mode:WorkMode, agentLimits:AgentLimits}
   const [change,setChange] = useState<Selection & {key:string}>()
-  const {members,mode} = useMemo<Selection>(()=>{
+  const {members,mode,agentLimits} = useMemo<Selection>(()=>{
     if (change?.key===key) return change
     try {
       const parsed = JSON.parse(localStorage.getItem(key) ?? 'null')
@@ -46,19 +57,20 @@ export function useOrchestrator(scope:string) {
       if (Array.isArray(members) && members.length<=3 && members.every(m=>
         typeof m?.profile==='string' && typeof m.identity==='string' && typeof m.version==='string')) {
         const mode = parsed.mode==='sources' || parsed.mode==='shared' ? parsed.mode : 'isolated'
-        return {members,mode}
+        return {members,mode,agentLimits:selectedLimits(parsed.agentLimits,[leader,...members.map(m=>m.profile)])}
       }
     } catch { /* Invalid storage cannot grant access. */ }
-    return {members:[], mode:'shared'}
-  },[key,change])
-  function save(members:PoolTarget[],mode:WorkMode) {
-    setChange({key,members,mode:members.length ? mode : 'shared'})
+    return {members:[], mode:'shared', agentLimits:{}}
+  },[key,change,leader])
+  function save(members:PoolTarget[],mode:WorkMode,limits:AgentLimits) {
+    const agentLimits = selectedLimits(limits, members.length ? [leader,...members.map(m=>m.profile)] : [])
+    setChange({key,members,agentLimits,mode:members.length ? mode : 'shared'})
     try {
-      if (members.length) localStorage.setItem(key,JSON.stringify({members,mode}))
+      if (members.length) localStorage.setItem(key,JSON.stringify({members,mode,agentLimits}))
       else localStorage.removeItem(key)
     } catch { /* Use the selection for the current view. */ }
   }
-  return {members,mode,save,enabled:members.length>0}
+  return {members,mode,agentLimits,save,enabled:members.length>0}
 }
 
 export function sameWorker(a:PoolTarget,b:PoolTarget) {
@@ -73,6 +85,17 @@ const current = (id:string)=>useTeams.getState().jobs[id]
 function update(chat:string,operation:string,patch:Partial<Team>) {
   const job=current(chat)
   if (job?.operation===operation) useTeams.setState(({jobs})=>({jobs:{...jobs,[chat]:{...job,...patch}}}))
+}
+
+// A worker can exit before Codex sends a final event for each child.
+function finishActivity(item:Activity):Activity {
+  if (!item.children?.some(child=>child.status==='running')) return item
+  return {...item,children:item.children.map(child=>child.status==='running' ? {...child,status:'failed'} : child)}
+}
+
+function finishProgress(chat:string) {
+  return Object.fromEntries(Object.entries(current(chat)?.progress ?? {})
+    .map(([slot,item])=>[slot,finishActivity(item)]))
 }
 
 function streamFor(job:Team) {
@@ -105,14 +128,18 @@ function streamFor(job:Team) {
     if (event.kind==='review') return update(chat,operation,{phase:'review'})
     if (event.kind==='accepted') item.stage=undefined
     else if (event.kind==='stage') { item.stage=event.value; item.detail=undefined }
-    else if (event.kind==='action') item.detail=event.value.detail
+    else if (event.kind==='action') {
+      const action=event.value
+      item.detail=action.detail
+      if (action.kind==='subagent') item.children=[...(item.children ?? []).filter(a=>a.id!==action.id),action]
+    }
     else if (event.kind==='tokens') item.tokens=event.value
     else if (event.kind==='finished') {
       item.done=event.value
       if (active.assignedAt!=null) item.durationMs=Math.max(0,Date.now()-active.assignedAt)
     }
     else return
-    update(chat,operation,{progress:{...active.progress,[slot]:item}})
+    update(chat,operation,{progress:{...active.progress,[slot]:item.done==null ? item : finishActivity(item)}})
   }
   return channel
 }
@@ -128,15 +155,15 @@ export function orchestratedSend(input:TeamInput,refresh:Refresh) {
     const job:Team={input,operation,phase:'planning',tasks:[],progress:{}}
     useTeams.setState(({jobs})=>({jobs:{...jobs,[chat]:job}}))
     try {
-      const result=await invoke<Outcome|null>('orchestrate',{...args,members,mode:input.mode,updates:streamFor(job)})
+      const result=await invoke<Outcome|null>('orchestrate',{...args,members,mode:input.mode,agentLimits:input.agentLimits,updates:streamFor(job)})
       if (result) {
         const tasks=[...(result.previous ?? []).flatMap(r=>r.tasks),...result.tasks]
-        update(chat,operation,{phase:'ready',result,tasks:result.tasks,permission:undefined,
+        update(chat,operation,{phase:'ready',result,tasks:result.tasks,progress:finishProgress(chat),permission:undefined,
           involved:[...new Set(tasks.map(t=>t.slot))],round:(result.previous?.length ?? 0)+1})
       }
       else useTeams.setState(({jobs})=>jobs[chat]?.operation===operation ? {jobs:{...jobs,[chat]:undefined}} : {})
     } catch(e) {
-      update(chat,operation,{phase:'failed',error:describe(e),permission:undefined})
+      update(chat,operation,{phase:'failed',progress:finishProgress(chat),error:describe(e),permission:undefined})
       throw e
     } finally {
       const finished = current(chat)

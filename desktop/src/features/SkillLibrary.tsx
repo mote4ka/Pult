@@ -491,7 +491,10 @@ export function SkillBrowser({ pending, working, packs, visible, descriptionsCha
         <div className="skill-bar skill-repo-actions">
           {waiting ? <small><LoaderCircle className="skill-spinner" aria-hidden="true" size={14} />{tr('Loading skills…')}</small>
             : error ? <>
-              <small className="warning" role={page ? undefined : 'alert'}>{error}</small>
+              <small className="warning" role={page ? undefined : 'alert'}>
+                {page && error === tr('GitHub response is too large.')
+                  ? tr('Too large for automatic preview. Inspect the skills separately.') : error}
+              </small>
               <button type="button" className="plain" disabled={busy}
                 onClick={page ? () => open({repo,hit,back:{request:page,expanded}}) : retry}>
                 {page ? tr('Inspect skills') : tr('Refresh list')}

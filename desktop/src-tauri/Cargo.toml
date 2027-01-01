@@ -1,6 +1,6 @@
 [package]
 name = "pult-desktop"
-version = "0.33.11"
+version = "0.33.16"
 description = "Local desktop workspace for Pult"
 edition = "2021"
 publish = false
@@ -13,6 +13,7 @@ path = "src/lib.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+whisper-rs = "0.16.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 sys-locale = "0.3"
 git2 = { version = "0.20", default-features = false }
@@ -37,6 +38,7 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip", "system-proxy"] }
 semver = "1"
+ring = "0.17"
 base64 = "0.23"
 minisign-verify = "0.3"
 tempfile = "3"
@@ -59,6 +61,12 @@ tokio = { version = "1", features = ["test-util"] }
 
 [profile.dev]
 debug = 0
+
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+
+[profile.release.package.whisper-rs-sys]
+codegen-units = 1
 
 [profile.release]
 strip = true

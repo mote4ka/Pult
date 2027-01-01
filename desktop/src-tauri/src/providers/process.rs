@@ -52,14 +52,24 @@ impl Config {
         Self::with_dirs(home, dir, data)
     }
 
+    pub(crate) fn custom_history_dir() -> Option<PathBuf> {
+        let default = env::home_dir()?.join(".codex");
+        env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path != &default)
+    }
+
     // Explicitly browse the machine's Codex history, independently of Pult recipients.
     pub(crate) fn local_history(data: &Path) -> Result<Self> {
         let home = env::home_dir().ok_or(Failure("Не найдена домашняя папка."))?;
-        let dir = env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".codex"));
+        let dir = Self::custom_history_dir().unwrap_or_else(|| home.join(".codex"));
         Self::with_dirs(home, dir, data)
+    }
+
+    // A version probe must not require a valid account, a working proxy or sign-in.
+    pub(super) fn cli_probe(data: &Path, scratch: &Path) -> Result<Self> {
+        let home = env::home_dir().ok_or(Failure("Не найдена домашняя папка."))?;
+        Self::with_dirs(home, scratch.to_owned(), data)
     }
 
     fn with_dirs(home: PathBuf, dir: PathBuf, data: &Path) -> Result<Self> {
@@ -150,7 +160,27 @@ impl Config {
         self.executable(&self.search_paths())
     }
 
+    // The marker contains only an installation ID, never a path from the UI.
+    pub(super) fn active_bundle(&self) -> Option<PathBuf> {
+        let marker = self.managed.join("active");
+        if !marker
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == 36)
+        {
+            return None;
+        }
+        let id = uuid::Uuid::parse_str(&fs::read_to_string(marker).ok()?).ok()?;
+        Some(self.managed.join(format!("release-{id}")))
+    }
+
     fn executable(&self, paths: &[PathBuf]) -> Option<PathBuf> {
+        // Only an explicit upgrade overrides a CLI installed on the system.
+        if let Some(bundle) = self.active_bundle() {
+            let bin = bundle.join("bin").join(BINARY);
+            if bin.is_file() {
+                return Some(bin);
+            }
+        }
         paths
             .iter()
             .find_map(|dir| binary(dir, "codex"))
@@ -556,6 +586,28 @@ mod tests {
         assert!(!login.contains(first.dir.file_name().unwrap().to_str().unwrap()));
         let system = root.join(BINARY);
         fs::write(&system, []).unwrap();
-        assert_eq!(first.executable(&[root]), Some(system));
+        assert_eq!(
+            first.executable(std::slice::from_ref(&root)),
+            Some(system.clone())
+        );
+        let marker = first.managed.join("active");
+        fs::write(&marker, "../untrusted").unwrap();
+        assert_eq!(
+            first.executable(std::slice::from_ref(&root)),
+            Some(system.clone())
+        );
+        let id = uuid::Uuid::new_v4();
+        fs::write(&marker, id.to_string()).unwrap();
+        assert_eq!(
+            first.executable(std::slice::from_ref(&root)),
+            Some(system.clone())
+        );
+        let upgraded = first.active_bundle().unwrap().join("bin").join(BINARY);
+        fs::create_dir_all(upgraded.parent().unwrap()).unwrap();
+        fs::write(&upgraded, []).unwrap();
+        assert_eq!(first.executable(&[root]), Some(upgraded.clone()));
+        assert_eq!(second.executable(&[]), Some(upgraded));
+        assert!(second.login().contains(&id.to_string()));
+        assert!(system.exists() && bin.exists());
     }
 }

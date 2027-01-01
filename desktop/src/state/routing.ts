@@ -10,7 +10,7 @@ import type { Accounts, Status } from '../features/Usage'
 import { available, publish, useWorkspace } from './workspace'
 
 export type Target = NonNullable<Conversation['recipient']>
-type Route = { turns: number, current: Target, previous?: Target | undefined }
+type Route = { turns: number, current: Target, from?: string, previous?: Target | undefined }
 
 // Only an explicit switch made after the last turn needs local storage.
 // Once a message is recorded the workspace supplies its verified recipient.
@@ -18,7 +18,7 @@ function choiceKey(scope: string, chat: Conversation) {
   return 'pult.recipient:' + scope + ':' + chat.id
 }
 
-function pendingChoice(scope: string | undefined, chat: Conversation): Target | undefined {
+function pendingChoice(scope: string | undefined, chat: Conversation): (Target & {from?: string}) | undefined {
   if (!scope) return
   try {
     const raw = localStorage.getItem(choiceKey(scope, chat))
@@ -26,7 +26,7 @@ function pendingChoice(scope: string | undefined, chat: Conversation): Target | 
     const value = JSON.parse(raw)
     if (value?.turns === chat.turns && typeof value.id === 'string' && value.id &&
         typeof value.identity === 'string' && value.identity) {
-      return { id: value.id, identity: value.identity }
+      return { id: value.id, identity: value.identity, from: typeof value.from === 'string' ? value.from : undefined }
     }
   } catch { /* The last recorded turn still works without local storage. */ }
 }
@@ -53,7 +53,8 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     const saved = route && (route.turns === chat?.turns || !chat?.recipient ||
       (route.current.id === chat.recipient.id && route.current.identity === chat.recipient.identity)) ? route : undefined
     const fallback = project.pinned ?? profiles.find(p => available(project, p))?.id ?? ''
-    const current = saved?.current ?? (chat && (pendingChoice(scope, chat) ?? chat.recipient))
+    const pending = chat && !saved ? pendingChoice(scope, chat) : undefined
+    const current = saved?.current ?? (pending && {id:pending.id,identity:pending.identity}) ?? chat?.recipient
       ?? { id: fallback, identity: accounts[fallback]?.identity ?? '' }
     const matches = (entry: Target) => profiles.find(p => p.id === entry.id && available(project, p))
     const profile = matches(current)
@@ -61,14 +62,17 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     const back = previous && accounts[previous.id]?.identity === previous.identity && accounts[previous.id]?.ready
       ? matches(previous) : undefined
     const changed = current.identity && accounts[current.id]?.identity && current.identity !== accounts[current.id]?.identity
-    return { current, profile, back, changed }
+    // A prior account may have exhausted its quota. The notice is independent
+    // of whether the Go back button can still be offered for that account.
+    const from = saved?.turns === chat?.turns ? saved?.from : pending?.from
+    return { current, profile, back, changed, from }
   }
 
-  function track(chat: string, current: Target) {
+  function track(chat: string, current: Target, from?: string) {
     if (!current.identity) return
     const turns = useWorkspace.getState().data?.chats.find(c=>c.id === chat)?.turns ?? 0
     setRoutes(prev => prev[chat]?.current.id === current.id && prev[chat]?.current.identity === current.identity
-      ? prev : { ...prev, [chat]: { current, turns } })
+      ? prev : { ...prev, [chat]: { current, turns, from } })
   }
 
   async function choose(project: Project, chat: Conversation | undefined, profile: Profile, remember: boolean, mode: 'switch' | 'open-draft' = 'switch') {
@@ -76,7 +80,7 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
     const expected = accounts[profile.id]
     if (chat && teamBusy(useTeams.getState().jobs[chat.id])) return false
     if (busy || !data || !expected?.ready || !available(project, profile)) return false
-    const { current, profile: source, changed } = resolve(project, data.profiles, chat)
+    const { current, profile: source, changed, from: pendingFrom } = resolve(project, data.profiles, chat)
     if (chat && mode === 'switch' && current.id !== profile.id &&
         book.entries.get(draftKey(chat.id, profile.id, expected.identity))?.preparing) {
       useWorkspace.setState({ error: tr('Preparing files…') })
@@ -95,11 +99,12 @@ export function useRouting(accounts: Accounts, update: (id: string, status: Stat
             status.ready && target.identity && target.identity === expected.identity) {
           book.move(draftKey(chat.id, source.id, current.identity), draftKey(chat.id, target.id, target.identity))
         }
-        setRoutes(prev => ({ ...prev, [chat.id]: { current: target, turns:chat.turns,
+        const from = current.id !== target.id ? current.id : pendingFrom
+        setRoutes(prev => ({ ...prev, [chat.id]: { current: target, turns:chat.turns, from,
           previous: current.id === target.id ? prev[chat.id]?.previous : current } }))
         if (scope) {
           try {
-            localStorage.setItem(choiceKey(scope, chat), JSON.stringify({ ...target, turns: chat.turns }))
+            localStorage.setItem(choiceKey(scope, chat), JSON.stringify({ ...target, turns: chat.turns, from }))
           } catch { /* Keep the verified selection for this session. */ }
         }
       }

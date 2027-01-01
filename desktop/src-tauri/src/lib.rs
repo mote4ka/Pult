@@ -30,6 +30,8 @@ mod theme;
 mod transfer;
 mod tray;
 mod updates;
+mod voice;
+mod window_state;
 mod workbench;
 mod writers;
 
@@ -86,6 +88,7 @@ async fn apply_change(
     change: Change,
     folder: Option<String>,
     pending: State<'_, std::sync::Arc<files::PendingFolder>>,
+    runtime: State<'_, Runtime>,
 ) -> Result<Snapshot> {
     if matches!(
         change,
@@ -97,7 +100,11 @@ async fn apply_change(
         return Err(Failure("Сначала подтвердите вход в профиль."));
     }
     let selected = pending.inner().clone();
-    worker(state, move |db| {
+    let removed = match &change {
+        Change::DeleteProfile { id } => Some(id.clone()),
+        _ => None,
+    };
+    let snapshot = worker(state, move |db| {
         if let Some(token) = folder {
             let Change::CreateProject { name } = change else {
                 return Err(Failure("Папку можно выбрать только для нового проекта."));
@@ -114,7 +121,11 @@ async fn apply_change(
         };
         db.apply(revision, change)
     })
-    .await
+    .await?;
+    if let Some(id) = removed {
+        runtime.forget_account(&id);
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -210,6 +221,7 @@ pub fn run() {
         })
         .manage(std::sync::Arc::new(files::PendingFolder::default()))
         .manage(library::Library::default())
+        .manage(chat::antigravity::Bridge::default())
         .manage(Runtime::default())
         .manage(Approvals::default())
         .manage(chat::consultation::Consent::default())
@@ -219,6 +231,7 @@ pub fn run() {
                 Ok(app.path().local_data_dir()?.join("Pult"))
             })?;
             fs::create_dir_all(&dir)?;
+            window_state::install(app, &dir);
             let store = Store {
                 file: dir.join("desktop.sqlite"),
                 source: legacy.join("chat.sqlite"),
@@ -235,11 +248,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            voice::voice_ready,
+            voice::download_voice_model,
+            voice::transcribe_voice,
             local_data::local_document,
             memory::personal_memory,
             quick_actions::quick_actions,
             quick_actions::run_quick_action,
             providers::assistant_api::assistant_connection,
+            chat::antigravity::agy_status,
+            chat::antigravity::agy_login,
+            chat::antigravity::agy_install_guide,
+            chat::antigravity::agy_connect,
+            chat::antigravity::agy_input,
             ollama::ollama_models,
             ollama::ollama_chat,
             proxy::test_proxy,
@@ -300,6 +321,8 @@ pub fn run() {
             chat::steer::steer_turn,
             inspect_profile,
             providers::installer::install_codex_cli,
+            providers::installer::check_codex_update,
+            providers::installer::update_codex_cli,
             login_profile,
             choose_profile,
             chat::background::start_agent,

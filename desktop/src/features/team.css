@@ -67,3 +67,9 @@
 .team-check input[type=text] {min-width:0; width:110px; flex:1 1 95px}
 .team-panel .warning {color:var(--warning);overflow-wrap:anywhere}
 .team-panel details pre {max-width:100%; min-width:0}
+
+.team-agents label {display:grid; grid-template-columns:minmax(0,1fr) minmax(88px,auto)}
+.team-agents select {width:100%; min-height:32px}
+.team-agents label span {line-height:24px}
+.team-agents label svg {display:inline-block; margin-right:6px; vertical-align:middle; color:var(--accent)}
+.team-worker .team-children {display:grid; gap:3px; overflow-wrap:anywhere}

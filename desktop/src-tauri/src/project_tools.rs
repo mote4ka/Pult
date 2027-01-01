@@ -732,6 +732,7 @@ impl Run {
             "LOCALAPPDATA",
             "ProgramFiles",
             "ProgramFiles(x86)",
+            "PROCESSOR_ARCHITECTURE",
             "ProgramData",
             "USERPROFILE",
             "HOMEDRIVE",

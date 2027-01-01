@@ -6,6 +6,12 @@ import { AppIcon } from './AppIcon'
 const key = 'pult.release.seen'
 const version = import.meta.env.VITE_PULT_VERSION
 const changes: [string, MessageKey][] = [
+  ['0.33.16', "Pult remembers the window size and shows a live transcript while you dictate."],
+  ['0.33.15', "Remove an idle profile while another account is working."],
+  ['0.33.15', "Quota limits no longer show Sign in again in chats, accounts or menus."],
+  ['0.33.14', "The connection wizard offers sign-in again after an account check error."],
+  ['0.33.13', "Try Antigravity chats, see quotas when switching accounts and enable Codex subagents for individual team members."],
+  ['0.33.12', "Dictate messages offline with Whisper, update Codex CLI and continue local chats with the same or another account."],
   ['0.33.11', "Find subagents and Orchestrator in the model picker. Type / or $ for skills. New image replies retain their original resolution."],
   ['0.33.10', "Choose an account for each chat in Telegram and set a limit of 1–8 subagents or turn them off."],
   ['0.33.9', "Browse agent images and images in steps using the buttons or the left and right arrow keys."],

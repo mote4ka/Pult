@@ -4,7 +4,7 @@
 
 Pult is a desktop app for using multiple Codex accounts in one window. Organize chats by project, choose a model for each conversation and decide exactly which messages to share when you switch accounts.
 
-**Desktop 0.33.11 · Source** · [Published builds](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
+**Desktop 0.33.16 · Source** · [Published builds](https://github.com/mote4ka/Pult/releases/latest) · [Builds](https://github.com/mote4ka/Pult/actions/workflows/desktop.yml?query=branch%3Amain) · [Desktop guide in Russian](desktop/README.md) · [Roadmap in Russian](docs/ROADMAP.md)
 
 Open **Orchestrator** in the model picker to share one task across accounts. For a repeatable test or build, save a [quick action](desktop/VERIFICATION.md#быстрые-действия-проекта) and run it without a model call. This guide describes the source tree. Check the release notes for the version of each download.
 
@@ -48,10 +48,11 @@ Since 0.9.0, use **Settings → Backups → Create backup**. On older versions, 
 | Explore several parts of a project | **Codex subagents** | Up to eight helpers on one account can read project files and inspect Git. Right-click Subagents in the model picker to set the limit |
 | Split development across accounts | [Orchestrator](desktop/README.md#оркестратор) | The leader assigns and revises tasks for one to three selected accounts. Follow their progress on the right |
 | Run routine checks | [Assistant and quick actions](desktop/VERIFICATION.md) | The assistant reports the first failure to the main model. The lightning button runs saved project actions |
+| Chat with Google | [Antigravity](desktop/README.md#google-antigravity) | Open Antigravity from the project menu and sign in to Google through the installed `agy` CLI. Linking a folder requires Full access |
 | Work locally | [Ollama](desktop/README.md#локальные-модели-в-сборке-из-исходников) | Use an installed model in a separate chat or sequence of steps. Review the result before sending it to Codex |
 | Wait for a quota reset | [Night mode](desktop/README.md#ночной-режим-и-пул-аккаунтов) | The service can resume the same session once within 12 hours. Handoff requires a pool selected in advance |
 
-**New teams default to a shared folder.** Check membership and project permissions before enabling it. Writes take effect immediately and survive cancellation. In private copies the leader can request tests of the combined edits. Approved proposals remain available locally for 12 hours across restarts. Select files and recheck a smaller set before applying it. The leader uses the original folder in both modes. Keep Pult open for orchestration. The chat queue, background execution for this chat, night mode, built-in subagents and the assistant are unavailable during orchestration.
+**New teams default to a shared folder.** Check membership and project permissions before enabling it. Writes take effect immediately and survive cancellation. In private copies the leader can request tests of the combined edits. Approved proposals remain available locally for 12 hours across restarts. Select files and recheck a smaller set before applying it. The leader uses the original folder in both modes. Keep Pult open for orchestration. The chat queue, background execution for this chat, night mode and the assistant are unavailable during orchestration. Enable up to eight Codex subagents separately for the leader and each worker. They use their own parent account’s quota.
 
 Under **Settings**, you can configure [shared skills](desktop/SKILLS.md), personal memory and [Telegram](desktop/TELEGRAM.md). Review which information goes to models and which commands the bot can run.
 
@@ -67,7 +68,7 @@ While Codex is working in a project chat, press **Enter** to send a follow-up no
 
 **Run after tasks** waits for selected tasks in other chats in the project to succeed. Use **Scheduled tasks** for one-time, daily or weekly runs while Pult is open. The **Codex subagents** toggle remembers your choice for each chat and account. Follow agents in the floating circles on the right. All subagents use the selected account and consume additional quota.
 
-Expand **Local Codex chats** in the sidebar to search this computer’s history. The section starts collapsed. Open a recent chat to reply in the original thread through the default local Codex login. Archived chats are read-only. Project accounts and files stay separate.
+Expand **Local Codex chats** in the sidebar to search this computer’s history. When several profiles are available, choose a **History source** above the search field. Use the default local Codex login to reply in a recent thread. Archived chats and other profiles’ histories are available for reading and transfer. Project accounts and files stay separate.
 
 While a reply is in progress, you can switch projects, open Accounts, send a question in another chat or draft a follow-up. A spinner marks a running request and a dot marks a new reply. Stop each chat independently.
 
@@ -111,7 +112,7 @@ Suppose you've discussed a range of names and want the second account to see onl
 
 Each account has a separate session in each chat. **Go back** resumes the previous account's session. Open **+** beside the message field to choose context at any time. Confirming a switch moves your active draft and attachments to the new recipient. If they already had a draft, you can still open that text. Check the attachments before sending.
 
-To switch accounts in a local Codex chat, load the earlier messages you need and choose **Continue in Pult**. Pick a project and recipient. Review the text in a new chat before sending your next question. The original thread and its files stay in Codex.
+To continue a local Codex chat with the same or another account, load the earlier messages you need and choose **Continue in Pult**. Pick a project and recipient. Review the text in a new chat before sending your next question. The original thread and its files stay in Codex.
 
 Open **Session history by account** to check previous transfers. You can shorten a selection to 24,000 characters locally without a separate Codex request. The preview shows estimated input tokens and counts of shortened and omitted exchanges. After a successful reply, Pult marks complete exchanges and excerpts shared with that session. Manual edits are left unmarked. When Codex reports the context window size, the meter shows how much the last model request used.
 

@@ -379,7 +379,41 @@ pub(crate) struct Outcome {
     report: String,
 }
 
+// Scoped to the current turn. Resolve by the authenticated slot, never by
+// assignment order (a leader may dispatch slot 3 first or omit slots).
+#[derive(Default)]
+struct AgentLimits([Option<u8>; 4]);
+
+impl AgentLimits {
+    fn new(
+        leader: &str,
+        members: &[Target],
+        mut limits: std::collections::HashMap<String, u8>,
+    ) -> Result<Self> {
+        if members.len() > 3 || limits.values().any(|n| !(1..=8).contains(n)) {
+            return Err(INVALID);
+        }
+        let mut result = Self::default();
+        for (slot, profile) in std::iter::once(leader)
+            .chain(members.iter().map(|m| m.profile.as_str()))
+            .enumerate()
+        {
+            result.0[slot] = limits.remove(profile);
+        }
+        if !limits.is_empty() {
+            return Err(INVALID);
+        }
+        Ok(result)
+    }
+
+    fn configure(&self, slot: usize, config: &mut Config) {
+        config.subagents = self.0[slot].is_some();
+        config.max_subagents = self.0[slot].unwrap_or(4);
+    }
+}
+
 pub(super) struct Runner {
+    limits: AgentLimits,
     job: Job,
     stream: Channel<Value>,
     readings: Readings,
@@ -634,6 +668,7 @@ impl Runner {
             .stream
             .send(json!({"slot":0,"event":{"kind":"assignments","value":self.output.tasks,"round":self.output.previous.len()+1}}));
         let session = Session {
+            limits: &self.limits,
             readings: &self.readings,
             db,
             runtime,
@@ -695,6 +730,7 @@ impl Runner {
 }
 
 struct Session<'a> {
+    limits: &'a AgentLimits,
     readings: &'a Readings,
     db: &'a Store,
     runtime: &'a Runtime,
@@ -724,6 +760,7 @@ impl Session<'_> {
         let channel = stream_for(self.stream, slot);
         let mut config = self.db.login_config(&r.project, &r.profile)?;
         config.ephemeral = true;
+        self.limits.configure(slot, &mut config);
         config.diagnostics = Some(channel.clone());
         let mut area = area(self.db, self.runtime, r)?;
         let mut progress = Progress::default();
@@ -871,6 +908,7 @@ pub(crate) async fn orchestrate(
     mut request: Request,
     members: Vec<Target>,
     mode: Option<WorkMode>,
+    agent_limits: Option<std::collections::HashMap<String, u8>>,
     stream: Channel<Event>,
     updates: Channel<Value>,
 ) -> Result<Option<Outcome>> {
@@ -878,6 +916,9 @@ pub(crate) async fn orchestrate(
     if request.subagents || request.max_subagents.is_some() || request.helper.is_some() {
         return Err(INVALID);
     }
+    let limits = AgentLimits::new(&request.profile, &members, agent_limits.unwrap_or_default())?;
+    request.max_subagents = limits.0[0];
+    request.subagents = request.max_subagents.is_some();
     let job = Job {
         mode: mode.unwrap_or_default(),
         leader: isolated(
@@ -903,6 +944,7 @@ pub(crate) async fn orchestrate(
     request.authorize_context(&approvals)?;
     let session = state.cursor(&request)?;
     let mut runner = Runner {
+        limits,
         job,
         stream: updates,
         readings: Readings::default(),
@@ -1147,6 +1189,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_subagents_follow_profiles_even_for_reordered_assignments() {
+        let members = ["ui", "api", "docs"].map(|p| Target {
+            profile: p.into(),
+            identity: p.into(),
+            version: "1".into(),
+        });
+        let limits = AgentLimits::new(
+            "lead",
+            &members,
+            [("lead".into(), 2), ("docs".into(), 8), ("ui".into(), 1)].into(),
+        )
+        .unwrap();
+        assert_eq!(limits.0, [Some(2), Some(1), None, Some(8)]);
+        for (profile, n) in [("other", 1), ("ui", 0), ("lead", 9)] {
+            assert!(AgentLimits::new("lead", &members, [(profile.into(), n)].into()).is_err());
+        }
+        assert_eq!(
+            AgentLimits::new("lead", &members, Default::default())
+                .unwrap()
+                .0,
+            [None; 4]
+        );
+    }
+
     #[tokio::test]
     async fn workers_join_before_review_and_only_confirmed_files_reach_the_project() {
         let (_dir, db, root, id) = crate::files::tests::fixture();
@@ -1182,6 +1249,7 @@ mod tests {
             },
             stream: Channel::new(|_| Ok(())),
             readings: Readings::default(),
+            limits: AgentLimits::default(),
             output: Outcome::default(),
         };
         runner.job.validate(&db).unwrap();
@@ -1363,6 +1431,7 @@ mod tests {
             },
             stream: Channel::new(|_| Ok(())),
             readings: Readings::default(),
+            limits: AgentLimits::default(),
             output: Outcome {
                 tasks: vec![Assignment {
                     slot: 1,

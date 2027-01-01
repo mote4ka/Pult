@@ -8,6 +8,8 @@
 .local-library button.local-toggle { min-width: 0; color: var(--quiet); font-weight: 550; font-size: 13px; gap: var(--nav-gap); }
 .local-library button.local-toggle svg { width: var(--nav-icon); height: var(--nav-icon); }
 .local-library .side-heading button.icon { width: 26px; margin-top: 0; }
+.local-source { display: block; margin: 4px 0 8px; color: var(--quiet); font-size: 12px; }
+.local-source select { display: block; width: 100%; min-width: 0; margin: 4px 0 0; font-size: 13px; padding: 6px var(--nav-inset); text-overflow: ellipsis; }
 .local-search { position: relative; margin: 4px 0; }
 .local-search svg { position: absolute; left: var(--nav-inset); top: 8px; color: var(--quiet); width: var(--nav-icon); height: var(--nav-icon); }
 .local-search input { font-size: 13px; margin: 0; padding: 6px 6px 6px calc(var(--nav-inset) + var(--nav-step) - 1px); background: var(--surface); }

@@ -303,6 +303,11 @@ impl Store {
             &crate::agent_images::CREATE
                 .replace("EXISTS agent_images", "EXISTS saved.agent_images"),
         )?;
+        db.execute_batch(&crate::chat::antigravity::CREATE.replacen(
+            "EXISTS agy_sessions",
+            "EXISTS saved.agy_sessions",
+            1,
+        ))?;
         db.execute_batch(&crate::chat::team::CREATE.replacen(
             "EXISTS team_proposals",
             "EXISTS saved.team_proposals",
@@ -331,6 +336,7 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?)?;
         // A remote Codex session may contain messages newer than the snapshot.
+        tx.execute("DELETE FROM main.agy_sessions", [])?;
         tx.execute("DELETE FROM main.team_proposals", [])?;
         tx.execute("DELETE FROM main.chat_sessions", [])?;
         // Never restore filesystem grants from a backup.
@@ -358,7 +364,7 @@ impl Store {
             UPDATE main.chats SET modified=(SELECT revision FROM main.workspace),task_revision=(SELECT revision FROM main.workspace);")?;
         verify(&tx, "main")?;
         let snapshot = self.snapshot(&tx)?;
-        if snapshot.projects.is_empty() || snapshot.profiles.is_empty() {
+        if snapshot.projects.is_empty() {
             return Err(INVALID);
         }
         crate::chat::telegram::before_restore(self)?;

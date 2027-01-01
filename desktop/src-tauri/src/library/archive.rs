@@ -48,7 +48,7 @@ pub(super) fn resource(path: &str) -> bool {
     parts.iter().any(|s| {
         matches!(
             *s,
-            "reference" | "references" | "assets" | "scripts" | "templates"
+            "reference" | "references" | "assets" | "scripts" | "templates" | "data"
         )
     }) || path.ends_with(".md")
         || path.ends_with("agents/openai.yaml")
@@ -67,7 +67,7 @@ pub(super) fn sibling(root: &str, file: &str) -> bool {
             p == "agents/openai.yaml"
                 || matches!(
                     folder,
-                    "reference" | "references" | "assets" | "scripts" | "templates"
+                    "reference" | "references" | "assets" | "scripts" | "templates" | "data"
                 )
         } else {
             p.ends_with(".md")
@@ -232,6 +232,7 @@ pub(super) fn from_files(files: Vec<(String, Vec<u8>)>, mut skipped: usize) -> R
     if candidates.is_empty() {
         return Err(EMPTY);
     }
+    let mut used = HashSet::new();
     let mut expanded = 0;
     for skill in &mut candidates {
         let root = skill.path.strip_suffix("SKILL.md").ok_or(INVALID)?;
@@ -244,10 +245,13 @@ pub(super) fn from_files(files: Vec<(String, Vec<u8>)>, mut skipped: usize) -> R
                 if expanded > 32 * MIB || skill.files.len() >= 512 {
                     return Err(INVALID);
                 }
+                used.insert(path.clone());
                 skill.files.push(path[root.len()..].to_string());
             }
         }
     }
+    // Do not charge unrelated website assets or mirrors to the preview budget.
+    resources.retain(|path, _| used.contains(path));
     candidates.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Snapshot {
         candidates,

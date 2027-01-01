@@ -1,5 +1,6 @@
 import { useRestoreTeam, orchestratedSend, resetTeam, sameWorker, teamBusy, teamPending, useOrchestrator, useTeams, stopTeam } from '../state/team'
 import { TeamPanel, teamLabel } from './TeamPanel'
+import { useVoiceInput } from './VoiceInput'
 import { useSkillCompletion } from './SkillCompletion'
 import { HelperPicker } from './HelperPicker'
 import { helperName, useAssistant } from '../state/helpers'
@@ -35,7 +36,7 @@ import { imminent, type Forecasts } from './forecast'
 import { stopAgent, useAgents } from '../state/agents'
 import { AccountSuggestion } from './AccountTools'
 import { WindowMeter } from './WindowMeter'
-import { Usage } from './Usage'
+import { Usage, quotaSummary, shouldOfferReauthentication } from './Usage'
 import type { Accounts } from './Usage'
 
 type Props = Pick<Themes, 'theme' | 'glass' | 'effect'> & {
@@ -57,7 +58,7 @@ function AccountChange({ from, to }: { from: string, to: string }) {
 export function Chat({ actions, secondary, background, forecasts, openPermissions, theme, glass, effect, manageDrafts, target, review, transfer, recover, chat, project, profiles, accounts, routing, refresh, guide, openImport }: Props) {
   const { data, busy } = useWorkspace()
   const choices = profiles.filter(p => available(project, p))
-  const { profile, current, back, changed } = routing.resolve(project, profiles, chat)
+  const { profile, current, back, changed, from } = routing.resolve(project, profiles, chat)
   const account = profile && accounts[profile.id]
   const { rows, job, error: failure } = useConversation(chat, project.files, project.policy)
   const service = useAgents(s => s.tasks.find(t => t.chat === chat.id))
@@ -70,7 +71,6 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const answer = job?.answer
   const [error, setError] = useState('')
   const [bundle, setBundle] = useState(noBundle)
-  const [switches, setSwitches] = useState<{ after: number, from: string, to: string }[]>([])
   const accountName = (id: string) => profiles.find(p => p.id === id)?.name ?? tr("Archived profile")
   const log = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -83,6 +83,12 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const last = rows.at(-1)
   const interrupted = last && last.state !== 'done' &&
     (hasInterruptedText(last) || last.context || last.attachments?.length) ? last : undefined
+  // A verified choice can come from recovery, a recommendation, or a reopened tab.
+  // Keep the marker until history contains the first turn from the new account.
+  const nextProfile = job?.profile ?? (!changed && profile ? profile.id : undefined)
+  const previousProfile = from || ((job || chat.recipient?.id === last?.profile) ? last?.profile : undefined)
+  const pendingSwitch = previousProfile && nextProfile && previousProfile !== nextProfile
+    ? <AccountChange from={accountName(previousProfile)} to={accountName(nextProfile)} /> : null
   const recoveryChoices = choices.filter(p => p.id !== current.id && !project.blocked.includes(p.id) &&
     accounts[p.id]?.ready && accounts[p.id]?.identity && accounts[p.id]?.identity !== current.identity)
   const key = draftKey(chat.id, current.id, current.identity)
@@ -91,7 +97,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const [extra, setExtra] = useState<{key:string,text:string}>()
   const consultScope = JSON.stringify([data?.draftScope,project.id,key])
   const [teamPanel, showTeam] = useState('')
-  const settings = useOrchestrator(consultScope)
+  const settings = useOrchestrator(consultScope,current.id)
   const orchestrating = settings.enabled
   const awaitingPatch = teamPending(teamJob) && !teaming
   const team = teamJob?.input.scope === consultScope && profile && !changed ? teamJob : undefined
@@ -141,6 +147,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const { text, files, preparing, issue, saved = [] } = draft
   const sending = !!job?.steering
   const attachEnabled = !!profile && !!account?.identity && !changed
+  const voice = useVoiceInput(input, consultScope, !attachEnabled || sending, next => updateDraft({ text: next }))
   const hasImages = files.some(f => f.kind === 'image')
   // Follow-ups go to the model that started this turn, even after picking the next one.
   const inputModel = job ? models.find(m => m.id === job.model) : selection.model
@@ -167,7 +174,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const route = { chat: chat.id, project: project.id, profile: current.id, identity: current.identity }
   const same = !!profile && !changed && !!account?.identity && account.identity === current.identity &&
     (!queue || sameRecipient(queue, route))
-  const canQueue = !restoringTeam && !orchestrating && !teamPending(teamJob) && !overnight && !shortcut && !queues.loadingFailed && !preparing && hasInput && same && !detached && !fresh && !attachment &&
+  const canQueue = !voice.locked && !restoringTeam && !orchestrating && !teamPending(teamJob) && !overnight && !shortcut && !queues.loadingFailed && !preparing && hasInput && same && !detached && !fresh && !attachment &&
     (!job || (!job.ending && !job.steering && job.profile === current.id && job.identity === current.identity)) &&
     !(hasImages && selection.model?.images === false)
   const loading = chat.turns !== rows.length && !error
@@ -178,22 +185,22 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   const canPlan = !restoringTeam && teamIdle && !!account?.ready && !!selection.allowed && !changed
   const poolChanged = orchestrating && (!linked || settings.members.some(m=>!pool.options.some(o=>sameWorker(m,o))))
   const teamInput = {
-    scope:consultScope, chat:chat.id, members:settings.members, mode:settings.mode,
+    scope:consultScope, chat:chat.id, members:settings.members, mode:settings.mode, agentLimits:settings.agentLimits,
     leader:{profile:current.id,identity:current.identity,version:account?.version ?? ''},
     generation:{model:selection.model?.id ?? '',effort:selection.effort,serviceTier:speed.tier},
   }
-  const canSend = !restoringTeam && !awaitingPatch && (!teaming || (job && team?.phase!=='running' && !team?.permission && !team?.stopping)) &&
+  const canSend = !voice.locked && !restoringTeam && !awaitingPatch && (!teaming || (job && team?.phase!=='running' && !team?.permission && !team?.stopping)) &&
     (!!shortcut || (!overnight || pool.ready) && !detached && !busy && !changed && !preparing && !incompatible && hasInput && (job
       ? canSteer(job, profile?.id, account?.identity)
       : selection.allowed && account?.ready && chat.turns === rows.length && (!orchestrating || canPlan && !poolChanged)))
 
   useEffect(() => {
-    if (account?.ready && !changed) routing.track(chat.id, current)
-  }, [chat.id, current.id, current.identity, account?.ready, changed])
+    if (account?.ready && !changed) routing.track(chat.id, current, from)
+  }, [chat.id, current.id, current.identity, account?.ready, changed, from])
 
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [rows, pending, answer, job?.steps, job?.preview, job?.additions, switches])
+  }, [rows, pending, answer, job?.steps, job?.preview, job?.additions, from, nextProfile, attachment])
 
   useLayoutEffect(() => {
     const field = input.current
@@ -257,11 +264,9 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
     if (!target || !targetStatus) return
     const nextKey = draftKey(chat.id, target.id, targetStatus.identity)
     const switching = target.id !== profile?.id || !!changed
-    if (switching && !await routing.choose(project, chat, target, pin)) return
-    if (switching && profile && target.id !== profile.id) {
+    if (switching) {
       follow.current = true
-      const after = rows.at(-1)?.id ?? 0
-      setSwitches(prev => [...prev.filter(s => s.after === after), { after, from: profile.id, to: target.id }])
+      if (!await routing.choose(project, chat, target, pin)) return
     }
     const nextScope = JSON.stringify([nextKey, rules, targetStatus.version, lastSeen(rows, target.id, targetStatus.identity)])
     let approval: string | null = null
@@ -297,7 +302,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
 
   function switchDraft() {
     const [next, ...rest] = saved
-    if (!next || preparing || active || sending) return
+    if (!next || preparing || active || sending || voice.locked) return
     if (text || files.length) rest.push({ text, files, fresh })
     setBundle(noBundle)
     setUnsent(undefined)
@@ -306,6 +311,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
   }
 
   function send() {
+    if (voice.locked) return
     if (shortcut && actions) {
       actions(shortcut === 'actions' ? '' : shortcut)
       updateDraft({ text: '' })
@@ -373,7 +379,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
         value={!changed && profile ? profile.id : ''} onChange={e => review(choices.find(p => p.id === e.target.value))}>
         {(!profile || changed) && <option value="" disabled>{tr("Select profile")}</option>}
         {choices.map(p => <option value={p.id} key={p.id} disabled={!accounts[p.id]?.ready}>
-          {p.name}{p.id === project.pinned && tr(" · pinned")}{!accounts[p.id]?.ready && tr(" · unavailable")}
+          {p.name}{p.id === project.pinned && tr(" · pinned")} · {quotaSummary(accounts[p.id])}{!accounts[p.id]?.ready && tr(" · unavailable")}
         </option>)}
       </select>
       <div className="min-w-0 flex-1">
@@ -381,6 +387,8 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           {account?.login || account?.missingCli
             ? <button className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Connect profile")}</button>
             : <Usage compact status={account} />}
+          {shouldOfferReauthentication(account) &&
+            <button type="button" className="plain setup-link" onClick={() => guide(profile.id)}>{tr("Sign in again")}</button>}
           {changed ? <small className="warning">{tr("Sign-in changed. Select the recipient again.")}</small>
             : account?.ready && <small>{seen && !fresh ? tr("Resuming session") : tr("New session")}</small>}
         </> : <small className="warning">
@@ -429,13 +437,12 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
                 if (alternate) review(alternate,interrupted.id)
               }}>
               <option value="" disabled>{tr('Continue with another account')}</option>
-              {recoveryChoices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {recoveryChoices.map(p => <option key={p.id} value={p.id}>{p.name} · {quotaSummary(accounts[p.id])}</option>)}
             </select>}
             {!recoveryChoices.length && (!profile || changed || !account?.ready || project.blocked.includes(profile.id)) &&
               <small>{tr('No eligible account. Check sign-in, limits and project access.')}</small>}
           </div>}
-        {switches.filter(s => s.after === (rows.at(-1)?.id ?? 0)).map((s, i) =>
-          <AccountChange key={i} from={accountName(s.from)} to={accountName(s.to)} />)}
+        {pendingSwitch}
         {job && <article>
           <Files items={job.attachments} />
           {job.text && <div className="question">{job.text}</div>}
@@ -447,7 +454,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
       </div>
     </section> : <div className="greeting">
       <h1>{tr("How can I help?")}</h1>
-      {switches.length > 0 && <AccountChange from={accountName(switches.at(-1)!.from)} to={accountName(switches.at(-1)!.to)} />}
+      {pendingSwitch}
     </div>}
       {(agents.length > 0 || !!job?.subagents?.length) && <Subagents key={consultScope}
         agents={job?.subagents ?? []} operation={job?.operation} profile={accountName(job?.profile ?? current.id)} accounts={agents}
@@ -485,7 +492,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           <button className="icon" title={tr("Remove context")} aria-label={tr("Remove context")} onClick={() => setBundle({ ...noBundle, scope, fresh })}><X /></button>
         </div>}
         {attachEnabled && <>
-          {!!saved.length && <button className="plain" disabled={active || sending || !!preparing} onClick={switchDraft}>
+          {!!saved.length && <button className="plain" disabled={voice.locked || active || sending || !!preparing} onClick={switchDraft}>
             <Undo2 />{tr("Switch draft ({0} saved)", saved.length)}
           </button>}
           {draft.restored && <small className="file-notice">{tr('Draft text restored. Check files and shared context before sending.')}</small>}
@@ -516,6 +523,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
         </div>}
         {overnight && <PoolPicker pool={pool} first={accountName(current.id)} blocked={sourceBlocked}/>}
         {waiting && <PendingNight entry={waiting}/>}
+        {voice.panel}
         {skills.list}
         <textarea ref={input} {...skills.props} data-file-paste={composerId}
           onPaste={e => {
@@ -523,10 +531,10 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
             e.preventDefault()
             void addFiles(Array.from(e.clipboardData.files))
           }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
-          placeholder={detached || job?.queued || team?.phase==='running' || awaitingPatch ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
+          placeholder={detached || job?.queued || team?.phase==='running' || awaitingPatch ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending || voice.locked}
           disabled={!profile || !!changed || !account?.identity} onChange={e => { updateDraft({ text: e.target.value }); skills.inspect(e.currentTarget) }}
           onKeyDown={e => {
-            if (e.nativeEvent.isComposing || skills.keyDown(e) || e.repeat) return
+            if (voice.locked || e.nativeEvent.isComposing || skills.keyDown(e) || e.repeat) return
             if (e.key === 'Escape' && active && !document.querySelector('.popup, .side-search, dialog[open]')) {
               e.preventDefault()
               stop()
@@ -560,6 +568,7 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           {job && !orchestrating && <button type="button" className="plain enqueue" disabled={!canQueue} onClick={() => enqueue()}
             title={tr('Send after this reply · Ctrl+Enter')} aria-keyshortcuts="Control+Enter Meta+Enter">
             <ListPlus />{tr('Add to queue')}</button>}
+          {voice.button}
           {active && teamJob?.phase!=='applying' && <button className="send" aria-label={tr("Stop")} title={tr("Stop · Esc in the message field")} aria-keyshortcuts="Escape" onClick={stop}>
             <Square fill="currentColor" /></button>}
           {(!active || hasInput) && <button className="send" aria-label={tr("Send")} aria-busy={sending}

@@ -1,3 +1,4 @@
+pub(crate) mod antigravity;
 pub(crate) mod background;
 pub(crate) mod checkpoint;
 pub(crate) mod consultation;
@@ -53,6 +54,7 @@ pub struct Runtime {
 enum Slot {
     Login,
     Local,
+    Antigravity,
     Quick(String),
     Chat(String),
 }
@@ -77,6 +79,18 @@ impl Drop for Registration<'_> {
 }
 
 impl Runtime {
+    pub(crate) fn forget_account(&self, id: &str) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.remove(id);
+        }
+    }
+
+    pub(crate) fn invalidate_cli_accounts(&self) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear();
+        }
+    }
+
     // Serialize CLI reads for one CODEX_HOME, including the final check before login.
     fn inspection(&self, profile: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
         Ok(self
@@ -259,7 +273,7 @@ impl Request {
 }
 
 impl Store {
-    fn config(&self, id: &str) -> Result<Config> {
+    pub(crate) fn config(&self, id: &str) -> Result<Config> {
         let p = self
             .workspace()?
             .profiles
@@ -597,6 +611,9 @@ async fn inspect_cached_profile(
     profile: String,
 ) -> Result<Account> {
     let _guard = runtime.inspection(&profile)?.lock_owned().await;
+    // Keep an old CLI probe from repopulating the cache after an upgrade.
+    let _activity = state.activity(false)?;
+    let _profile = queue::profile_guard(state, &profile, false)?;
     let cfg = state.config(&profile)?;
     let mut status = inspect(&cfg).await?;
     state.bind_status(&profile, &mut status)?;
@@ -606,6 +623,14 @@ async fn inspect_cached_profile(
         .map_err(|_| STALE)?
         .insert(profile, status.clone());
     Ok(status)
+}
+
+fn validate_reauthentication(current: Result<Account>) -> Result<()> {
+    match current {
+        Err(Failure(crate::providers::ACCOUNT_CHECK_FAILED)) => Ok(()),
+        Err(problem) => Err(problem),
+        Ok(_) => Err(STALE),
+    }
 }
 
 fn validate_login(cached: &Account, current: &Account) -> Result<()> {
@@ -625,34 +650,53 @@ pub async fn login_profile(
     profile: String,
     project: String,
     copy_only: bool,
+    reauth: Option<bool>,
     link: Channel<String>,
 ) -> Result<()> {
     let _activity = state.activity(false)?;
-    let cfg = state.login_config(&project, &profile)?;
     let _profile = queue::profile_guard(&state, &profile, true)?;
+    let cfg = state.login_config(&project, &profile)?;
     let (_registration, stop) = runtime.register_login(&profile)?;
     let cached = runtime
         .cache
         .lock()
         .map_err(|_| STALE)?
         .get(&profile)
-        .filter(|s| s.requires_login())
-        .cloned()
-        .ok_or(STALE)?;
+        .cloned();
+    let reauth = reauth.unwrap_or(false);
     let attempt = async {
         // The user may have signed in externally or disabled this profile since inspection.
         let _guard = runtime.inspection(&profile)?.lock_owned().await;
-        let current = inspect(&cfg).await?;
-        validate_login(&cached, &current)?;
+        let servers = if reauth {
+            // An earlier account/read error may have cleared since the dialog opened.
+            validate_reauthentication(inspect(&cfg).await)?;
+            cached
+                .as_ref()
+                .map(|a| a.servers.clone())
+                .unwrap_or_default()
+        } else {
+            let current = inspect(&cfg).await?;
+            validate_login(cached.as_ref().ok_or(STALE)?, &current)?;
+            current.servers
+        };
         if state.login_config(&project, &profile)?.dir != cfg.dir {
             return Err(STALE);
         }
         timeout(
             LOGIN_TIMEOUT,
-            crate::providers::sign_in(&cfg, &current.servers, copy_only, link),
+            crate::providers::sign_in(&cfg, &servers, copy_only, link),
         )
         .await
-        .map_err(|_| Failure("За 10 минут подтверждение не пришло. Начните вход заново."))?
+        .map_err(|_| Failure("За 10 минут подтверждение не пришло. Начните вход заново."))??;
+        let mut status = inspect(&cfg).await?;
+        state.bind_status(&profile, &mut status)?;
+        if status.reason == DRIFT {
+            return Err(Failure(DRIFT));
+        }
+        if status.identity.is_empty() || status.requires_login() {
+            return Err(STALE);
+        }
+        Ok(())
     };
     let result = tokio::select! {
         biased;
@@ -779,6 +823,7 @@ pub(crate) async fn sync_shared_skills(
     let _activity = state.activity(false)?;
     let (repaired, expected) = crate::library::repair(&state, &library).await?;
     if let Some(id) = profile.filter(|_| !expected.is_empty()) {
+        let _profile = queue::profile_guard(&state, &id, false)?;
         let cfg = state.config(&id)?;
         if cfg.installed()
             && !crate::providers::skills::catalog(&cfg, None)
@@ -800,8 +845,8 @@ pub(crate) async fn codex_skills(
     change: Option<crate::providers::skills::Change>,
 ) -> Result<crate::providers::skills::Catalog> {
     let _activity = state.activity(false)?;
-    let config = state.config(&profile)?;
     let _profile = queue::profile_guard(&state, &profile, false)?;
+    let config = state.config(&profile)?;
     crate::providers::skills::catalog(&config, change).await
 }
 
@@ -1299,6 +1344,89 @@ mod tests {
             db.history(&next.chat).unwrap()[1].effort.as_deref(),
             Some("high")
         );
+    }
+
+    #[test]
+    fn delete_profile_only_blocks_the_busy_account_and_preserves_a_parallel_session() {
+        use crate::domain::Change::DeleteProfile;
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let other = db.clone();
+        let mut r = request();
+        r.revision = db.workspace().unwrap().revision;
+        db.open()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO profiles(id,name,provider,enabled) VALUES('b','B','codex',1);
+                 INSERT INTO profile_logins VALUES('b','old');
+                 INSERT INTO turns(project,chat,profile,identity,text,context,answer,state,error,created)
+                 VALUES('first','first','b','old','prior','','retained','done','',0);",
+            )
+            .unwrap();
+        let remove = |id: &str| other.apply(r.revision, DeleteProfile { id: id.into() });
+        let maintenance = db.activity(true).unwrap();
+        assert!(remove("b").is_err());
+        drop(maintenance);
+        let _active = db.activity(false).unwrap();
+        let _account = queue::profile_guard(&db, &r.profile, false).unwrap();
+        let progress = Progress {
+            files: db.file_area(&r.project).unwrap(),
+            ..Default::default()
+        };
+        assert!(progress.files.is_some());
+        let id = db.begin(&r).unwrap();
+        assert!(remove(&r.profile).is_err());
+        let sign_in = queue::profile_guard(&db, "b", true).unwrap();
+        assert!(remove("b").is_err());
+        drop(sign_in);
+        let snapshot = remove("b").unwrap();
+        assert_eq!(snapshot.profiles.len(), 1);
+        assert_eq!(snapshot.profiles[0].id, r.profile);
+        db.complete(id, &Ok(("live".into(), "still-here".into())), &progress, 42)
+            .unwrap();
+        assert_eq!(db.cursor(&r).unwrap().as_deref(), Some("still-here"));
+        let history = db.history(&r.chat).unwrap();
+        assert_eq!(history[0].answer, "retained");
+        assert_eq!(history[1].answer, "live");
+        assert!(!db
+            .open()
+            .unwrap()
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap());
+    }
+
+    #[test]
+    fn delete_profile_preserves_pending_team_work() {
+        use crate::domain::Change::DeleteProfile;
+        let (_dir, db, _, _) = crate::files::tests::fixture();
+        let mut r = request();
+        r.revision = db.workspace().unwrap().revision;
+        let turn = db.begin(&r).unwrap();
+        db.finish(turn, &Ok(("ready".into(), "session".into())), "")
+            .unwrap();
+        let conn = db.open().unwrap();
+        conn.execute(
+            "INSERT INTO team_proposals VALUES('review','first',?1,unixepoch()+600,?2)",
+            params![
+                turn,
+                r#"{"leader":{"profile":"codex"},"members":[{"profile":"b"}]}"#
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO profiles(id,name,provider,enabled) VALUES('b','B','codex',1)",
+            [],
+        )
+        .unwrap();
+        for id in ["codex", "b"] {
+            let result = db.apply(r.revision, DeleteProfile { id: id.into() });
+            assert!(result.err().unwrap().0.contains("pending team changes"));
+        }
+        conn.execute("UPDATE team_proposals SET expires=0", [])
+            .unwrap();
+        db.apply(r.revision, DeleteProfile { id: "b".into() })
+            .unwrap();
     }
 
     #[test]
@@ -1801,6 +1929,22 @@ mod tests {
         assert!(db.login_config(project, profile).is_err());
     }
 
+    #[tokio::test]
+    async fn cli_upgrade_excludes_profile_inspections_until_the_cache_is_invalidated() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: dir.path().join("desktop.sqlite"),
+            source: dir.path().join("unused"),
+        };
+        let runtime = Runtime::default();
+        let _upgrade = db.activity(true).unwrap();
+        let profile = "codex".to_owned();
+        let expected = db.activity(false).err().unwrap();
+        let result = inspect_cached_profile(&db, &runtime, profile).await;
+        assert_eq!(result.err().unwrap().0, expected.0);
+        assert!(runtime.cache.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn disabled_profile_cannot_start_login() {
         let dir = tempfile::tempdir().unwrap();
@@ -1866,6 +2010,20 @@ mod tests {
             Err(oneshot::error::TryRecvError::Empty)
         ));
         assert!(runtime.register_login("c").is_err());
+    }
+
+    #[test]
+    fn reauthentication_requires_a_current_account_read_failure() {
+        let failed = Failure(crate::providers::ACCOUNT_CHECK_FAILED);
+        assert!(validate_reauthentication(Err(failed)).is_ok());
+        assert!(validate_reauthentication(Err(VERSION)).is_err());
+        assert!(validate_reauthentication(Ok(Account::blocked("quota exhausted"))).is_err());
+        assert!(validate_reauthentication(Ok(Account::missing_cli())).is_err());
+        let signed_in = Account {
+            ready: true,
+            ..Account::default()
+        };
+        assert!(validate_reauthentication(Ok(signed_in)).is_err());
     }
 
     #[test]

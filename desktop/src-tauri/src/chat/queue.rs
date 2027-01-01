@@ -65,7 +65,7 @@ fn lock(store: &Store, group: &str, id: &str, exclusive: bool) -> Result<File> {
     Ok(file)
 }
 
-pub(super) fn profile_guard(store: &Store, id: &str, login: bool) -> Result<File> {
+pub(crate) fn profile_guard(store: &Store, id: &str, login: bool) -> Result<File> {
     lock(store, "profile", id, login).map_err(|_| LOGIN_BUSY)
 }
 

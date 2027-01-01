@@ -580,70 +580,81 @@ async fn orchestrator_preserves_project_tools_and_respects_permissions() {
     };
     let (mut pipe, remote) = Pipe::simulated();
     let mut server = Server(BufReader::new(remote));
-    let (result, (), ()) = tokio::join!(run(&mut pipe, &mut progress), worker, async {
-        let start = server.receive("thread/start").await;
-        let params = &start["params"];
-        assert_ne!(params["ephemeral"], true);
-        assert!(params["developerInstructions"]
-            .as_str()
-            .unwrap()
-            .contains("pult-team"));
-        assert!(params["dynamicTools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "project_exec"));
-        server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
+    let (result, (), ()) = tokio::join!(
+        run_with_agents(&mut pipe, &mut progress, true),
+        worker,
+        async {
+            let start = server.receive("thread/start").await;
+            let params = &start["params"];
+            assert_ne!(params["ephemeral"], true);
+            assert!(!params["developerInstructions"]
+                .as_str()
+                .unwrap()
+                .contains("pult-team"));
+            assert!(params["dynamicTools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "project_exec"));
+            server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
             "sandbox":{"type":"readOnly"},"cwd":params["cwd"]}})).await;
-        let turn = server.receive("turn/start").await;
-        let input = turn["params"]["input"][0]["text"].as_str().unwrap();
-        assert!(input.starts_with("hello"));
-        assert!(input.contains("Leader: 5h 68%, 7d 42%"));
-        assert!(input.contains("Worker 2: 5h 90%, 7d 60%"));
-        assert!(input.contains("heavier tasks"));
-        server
-            .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
-            .await;
-        for (id, tool, args, ok) in [
-            (
-                30,
-                "project_write",
-                json!({"path":"leader.txt","content":"leader edit"}),
-                true,
-            ),
-            (
-                31,
-                "project_exec",
-                json!({"program":"../invalid","cwd":".","args":["--version"]}),
-                false,
-            ),
-            (
-                32,
-                "project_exec",
-                json!({"program":"pult-team","cwd":".","args":["2","docs"]}),
-                true,
-            ),
-            (
-                33,
-                "project_exec",
-                json!({"program":"pult-team","cwd":".","args":["approve"]}),
-                true,
-            ),
-        ] {
+            let turn = server.receive("turn/start").await;
+            let input = turn["params"]["input"][0]["text"].as_str().unwrap();
+            assert!(input.starts_with("hello"));
+            assert!(input.contains("Leader: 5h 68%, 7d 42%"));
+            assert!(input.contains("Worker 2: 5h 90%, 7d 60%"));
+            assert!(input.contains("heavier tasks"));
+            assert!(input.contains("Use Codex subagents throughout"));
+            let settings = &turn["params"]["collaborationMode"]["settings"];
+            assert_eq!(settings["model"], "test");
+            assert_eq!(settings["reasoning_effort"], "medium");
+            let role = settings["developer_instructions"].as_str().unwrap();
+            assert!(role.contains("pult-team command is enabled"));
+            assert!(role.contains("Direct subagents"));
             server
-                .send(
-                    json!({"method":"item/tool/call","id":id,"params":{"threadId":THREAD,
-                "turnId":"current","tool":tool,"arguments":args}}),
-                )
+                .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
                 .await;
-            let mut line = String::new();
-            server.0.read_line(&mut line).await.unwrap();
-            let reply: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(reply["result"]["success"], ok, "{reply}");
+            for (id, tool, args, ok) in [
+                (
+                    30,
+                    "project_write",
+                    json!({"path":"leader.txt","content":"leader edit"}),
+                    true,
+                ),
+                (
+                    31,
+                    "project_exec",
+                    json!({"program":"../invalid","cwd":".","args":["--version"]}),
+                    false,
+                ),
+                (
+                    32,
+                    "project_exec",
+                    json!({"program":"pult-team","cwd":".","args":["2","docs"]}),
+                    true,
+                ),
+                (
+                    33,
+                    "project_exec",
+                    json!({"program":"pult-team","cwd":".","args":["approve"]}),
+                    true,
+                ),
+            ] {
+                server
+                    .send(
+                        json!({"method":"item/tool/call","id":id,"params":{"threadId":THREAD,
+                "turnId":"current","tool":tool,"arguments":args}}),
+                    )
+                    .await;
+                let mut line = String::new();
+                server.0.read_line(&mut line).await.unwrap();
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(reply["result"]["success"], ok, "{reply}");
+            }
+            server.delta("current", "reviewed").await;
+            server.end().await;
         }
-        server.delta("current", "reviewed").await;
-        server.end().await;
-    });
+    );
     assert_eq!(result.unwrap(), "reviewed");
     assert_eq!(
         std::fs::read_to_string(root.join("leader.txt")).unwrap(),
@@ -876,13 +887,19 @@ async fn verification_failure_is_returned_to_the_active_parent_and_stops_the_bat
     let mut server = Server(BufReader::new(remote));
     let (result, ()) = tokio::join!(run(&mut pipe, &mut progress), async {
         let start = server.receive("thread/start").await;
-        assert!(start["params"]["developerInstructions"]
+        assert!(!start["params"]["developerInstructions"]
             .as_str()
             .unwrap()
-            .contains("pult-checks"));
+            .contains(crate::providers::checks::RULES));
         server.send(json!({"id":5,"result":{"thread":{"id":THREAD},"model":"test","modelProvider":"openai",
             "sandbox":{"type":"readOnly"},"cwd":start["params"]["cwd"]}})).await;
-        server.receive("turn/start").await;
+        let turn = server.receive("turn/start").await;
+        let role = turn["params"]["collaborationMode"]["settings"]["developer_instructions"]
+            .as_str()
+            .unwrap();
+        assert!(
+            role.contains("Normal project turn") && role.contains(crate::providers::checks::RULES)
+        );
         server
             .send(json!({"id":6,"result":{"turn":{"id":"current"}}}))
             .await;

@@ -44,13 +44,21 @@ export interface Status {
 }
 export type Accounts = Record<string, Status | undefined>
 
+// Match the account/read failure before translating display text. A rejected
+// quota probe, a changed identity or a depleted window needs a different action.
+export function shouldOfferReauthentication(status?: Status) {
+  return !!status && !status.ready && !status.stale && !status.login && !status.missingCli &&
+    status.reason === 'Codex could not check the account. Refresh and try again.' &&
+    !status.windows.some(window => window.left <= 0)
+}
+
 async function inspect(profile: string): Promise<Status> {
   try {
     return await invoke<Status>('inspect_profile', { profile })
   } catch (e) {
     return {
       models: [], identity: '', user: '', space: '', plan: '', version: '', ready: false, windows: [],
-      reason: describe(e), checkedAt: 0, login: null, inspectionFailed: true,
+      reason: typeof e === 'string' ? e : describe(e), checkedAt: 0, login: null, inspectionFailed: true,
     }
   }
 }
@@ -79,9 +87,9 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
           models: current.models, user: current.user, space: current.space, plan: current.plan } }
       }
       // A stream update may have overtaken an inspection of the same account.
-      if (current?.liveAt && !current.stale && current.identity === value.identity &&
+      if (current?.liveAt && !current.stale && current.version === value.version && current.identity === value.identity &&
           current.liveAt >= value.checkedAt && current.liveAt <= Date.now() / 1000) return prev
-      if (current && !current.stale && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
+      if (current && !current.stale && current.version === value.version && value.checkedAt > 0 && current.checkedAt > value.checkedAt) {
         return { ...prev, [id]: { ...current, stale: true } }
       }
       return { ...prev, [id]: value }
@@ -168,6 +176,17 @@ export function useAccounts(profiles: Profile[] | undefined, masked: boolean, pe
       checks.refresh(id)
     },
   }
+}
+
+export function quotaSummary(account?: Status) {
+  if (!account) return tr('Checking…')
+  if (account.login) return tr('Sign-in required')
+  if (account.stale || account.inspectionFailed) return tr('Quota needs refresh')
+  if (!account.windows.length) return tr('Remaining quota unknown')
+  return account.windows.map(w => {
+    const left = w.left > 0 && w.left < 1 ? '<1' : Math.floor(w.left)
+    return quotaText(w.label) + ' ' + left + '%'
+  }).join(' · ')
 }
 
 export function recipient(a: Status) {

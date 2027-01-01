@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Usage, type Accounts } from '../features/Usage'
+import { Usage, quotaSummary, type Accounts } from '../features/Usage'
 import { generation } from '../features/ModelPicker'
 import { describe, type Profile, type Project, type Revision } from '../ipc/workspace'
 import { available, useWorkspace } from '../state/workspace'
@@ -70,7 +70,7 @@ export function CodexReview({ project, profiles, accounts, initial, choose, open
         select(account ? { id, identity: account.identity, version: account.version } : undefined)
       }}>
         <option value="">Выберите профиль</option>
-        {allowed.map(p => <option key={p.id} value={p.id} disabled={!accounts[p.id]?.ready}>{p.name}</option>)}
+        {allowed.map(p => <option key={p.id} value={p.id} disabled={!accounts[p.id]?.ready}>{p.name} · {quotaSummary(accounts[p.id])}</option>)}
       </select>
     </label>
     {profile && <Usage status={status} />}

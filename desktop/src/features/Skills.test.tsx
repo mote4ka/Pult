@@ -715,6 +715,7 @@ describe('shared skill library', () => {
     await screen.findByText('Page 2 of 2')
     await user.click(await screen.findByRole('button',{name:'Skills in this repository (1)'}))
     await screen.findByText('$small')
+    await screen.findByText('Too large for automatic preview. Inspect the skills separately.')
     await user.click(await screen.findByRole('button',{name:'Inspect skills'}))
     await screen.findByText('$large')
     await user.click(screen.getByRole('button',{name:'Back'}))

@@ -139,16 +139,67 @@ fn messages(page: &Value) -> Result<Vec<Message>> {
     Ok(data)
 }
 
+// A profile is a store ID, never a path. Missing or disabled profiles must not
+// fall back to the machine's history, even on a subsequent page.
+fn history_config(state: &Store, source: Option<&str>) -> Result<Config> {
+    match source {
+        Some(id) => state.config(id),
+        None => Ok(
+            Config::local_history(state.file.parent().ok_or(UNAVAILABLE)?)?
+                .with_proxy(crate::proxy::route(&state.open()?, "codex")?),
+        ),
+    }
+}
+
+// CODEX_HOME may point at a managed profile. In that case use its own
+// enablement, login lock and proxy, even if the native source was selected.
+fn managed_source(state: &Store, dir: &std::path::Path) -> Result<Option<String>> {
+    let root = state.file.parent().ok_or(UNAVAILABLE)?.join("profiles");
+    let Ok(root) = root.canonicalize() else {
+        return Ok(None);
+    };
+    let dir = dir.canonicalize().map_err(|_| UNAVAILABLE)?;
+    if !dir.starts_with(&root) {
+        return Ok(None);
+    }
+    let id = state
+        .workspace()?
+        .profiles
+        .into_iter()
+        .find(|p| {
+            let key = if p.id.starts_with("legacy:") {
+                super::digest(&p.id)
+            } else if let Ok(uuid) = Uuid::parse_str(&p.id) {
+                uuid.to_string()
+            } else {
+                return false;
+            };
+            root.join(key) == dir
+        })
+        .ok_or(UNAVAILABLE)?
+        .id;
+    Ok(Some(id))
+}
+
 async fn browse<T>(
     state: &Store,
+    source: Option<String>,
     cursor: Option<String>,
     read: impl AsyncFnOnce(&mut Pipe, Option<String>) -> Result<T>,
 ) -> Result<T> {
     if cursor.as_ref().is_some_and(|s| s.len() > 4096) {
         return Err(UNAVAILABLE);
     }
-    let config = Config::local_history(state.file.parent().ok_or(UNAVAILABLE)?)?
-        .with_proxy(crate::proxy::route(&state.open()?, "codex")?);
+    let _activity = state.activity(false)?;
+    let source = if source.is_none() && Config::custom_history_dir().is_some() {
+        let config = Config::local_history(state.file.parent().ok_or(UNAVAILABLE)?)?;
+        managed_source(state, &config.dir)?
+    } else {
+        source
+    };
+    let _profile =
+        crate::chat::queue::profile_guard(state, source.as_deref().unwrap_or("codex"), false)?;
+    let config = history_config(state, source.as_deref())?;
     tokio::time::timeout(Duration::from_secs(25), async {
         let mut pipe = initialize(&config, &[]).await?;
         let result = read(&mut pipe, cursor).await;
@@ -162,6 +213,7 @@ async fn browse<T>(
 #[tauri::command]
 pub async fn list_codex_threads(
     state: State<'_, Store>,
+    source_profile: Option<String>,
     archived: bool,
     query: String,
     cursor: Option<String>,
@@ -170,7 +222,7 @@ pub async fn list_codex_threads(
     if query.chars().count() > 200 {
         return Err(UNAVAILABLE);
     }
-    browse(&state, cursor, async |pipe, mut cursor| {
+    browse(&state, source_profile, cursor, async |pipe, mut cursor| {
         // A whole page can be Pult sessions. Skip those pages, but bound the scan.
         for id in 2..=9 {
             let page = rpc(
@@ -210,11 +262,12 @@ pub async fn list_codex_threads(
 #[tauri::command]
 pub async fn read_codex_thread(
     state: State<'_, Store>,
+    source_profile: Option<String>,
     thread_id: String,
     cursor: Option<String>,
 ) -> Result<Page<Message>> {
     Uuid::parse_str(&thread_id).map_err(|_| UNAVAILABLE)?;
-    browse(&state, cursor, async |pipe, cursor| {
+    browse(&state, source_profile, cursor, async |pipe, cursor| {
         let meta = rpc(
             pipe,
             2,
@@ -300,6 +353,60 @@ pub(crate) async fn prepare_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_sources_use_distinct_enabled_profiles_and_never_accept_paths() {
+        use crate::domain::Change;
+        let temp = tempfile::tempdir().unwrap();
+        let db = Store {
+            file: temp.path().join("desktop.sqlite"),
+            source: temp.path().join("unused"),
+        };
+        let create = |rev, name: &str| {
+            db.apply(
+                rev,
+                Change::CreateProfile {
+                    provider: "codex".into(),
+                    name: name.into(),
+                    proxy: None,
+                },
+            )
+            .unwrap()
+            .profiles
+            .last()
+            .unwrap()
+            .id
+            .clone()
+        };
+        let a = create(0, "A");
+        let b = create(1, "B");
+        for id in [&a, &b] {
+            let config = history_config(&db, Some(id)).unwrap();
+            assert_eq!(config.dir, temp.path().join("profiles").join(id));
+            assert_eq!(managed_source(&db, &config.dir).unwrap().as_ref(), Some(id));
+        }
+        assert_ne!(a, b);
+        assert!(managed_source(&db, temp.path()).unwrap().is_none());
+        assert!(managed_source(&db, &temp.path().join("profiles")).is_err());
+        db.apply(
+            2,
+            Change::Pool {
+                profile: a.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        for rejected in [
+            a.as_str(),
+            "",
+            "unknown",
+            "../profiles",
+            &Uuid::new_v4().to_string(),
+        ] {
+            assert!(history_config(&db, Some(rejected)).is_err());
+        }
+        assert!(history_config(&db, Some(&b)).is_ok());
+    }
 
     #[test]
     fn only_a_finished_latest_turn_can_be_continued() {

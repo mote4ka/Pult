@@ -231,6 +231,9 @@ pub(crate) async fn install_update(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _ = progress.send(Progress::Backup);
         let _idle = db.backup_for_update()?;
+        if let Some(dir) = db.file.parent() {
+            crate::window_state::flush(&app, dir);
+        }
         let _ = progress.send(Progress::Install);
         #[cfg(windows)]
         let _watch = watch::arm(&db, &expected_version)?;
