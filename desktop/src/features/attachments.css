@@ -1,4 +1,5 @@
 .chat { position: relative; }
+.editor-actions:has(.attach-screen) { flex-wrap: wrap; }
 .file-drop {
   position: absolute; inset: 14px; z-index: 8; pointer-events: none;
   display: grid; place-items: center; border-radius: var(--editor-radius);

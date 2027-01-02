@@ -1,4 +1,8 @@
 export const chatMessages = {
+  "Screenshot": ["Снимок экрана", "屏幕截图"],
+  "Take screenshot": ["Сделать скриншот", "截取屏幕"],
+  "Select an area of the screen to attach. Press Esc to cancel.": ["Выделите область экрана для вложения. Esc отменяет снимок.", "选择要作为附件的屏幕区域。按 Esc 取消。"],
+  "Could not take a screenshot. Allow screen recording for Pult in macOS Privacy & Security or paste an image with ⌘V.": ["Не удалось сделать снимок. Разрешите запись экрана для Pult в настройках macOS «Конфиденциальность и безопасность» или вставьте изображение через ⌘V.", "截图失败。请在 macOS 的“隐私与安全性”中允许 Pult 录制屏幕，或用 ⌘V 粘贴图像。"],
   "Black": ["Чёрная", "纯黑"],
   "Codex · Follow system": ["Codex · Как в системе", "Codex · 跟随系统"],
   "Use black Codex in dark mode and light Codex in light mode.": ["Чёрная тема Codex в тёмном режиме системы, светлая в светлом.", "系统为深色时使用纯黑 Codex，浅色时使用浅色 Codex。"],

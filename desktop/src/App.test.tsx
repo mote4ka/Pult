@@ -2362,6 +2362,54 @@ describe('Account setup', () => {
       cmd === 'workspace' ? state : respond(cmd, args)) as typeof invoke)
   }
 
+  it('attaches a Mac area capture only to the draft, handles cancellation, permission errors and WebKit paste items',async()=>{
+    let result:'cancel'|'denied'|'capture'='cancel'
+    const platform=vi.spyOn(navigator,'platform','get').mockReturnValue('MacIntel')
+    const bitmap=vi.fn(async()=>({width:120,height:80,close:vi.fn()}))
+    vi.stubGlobal('createImageBitmap',bitmap)
+    const ctx=vi.spyOn(HTMLCanvasElement.prototype,'getContext')
+      .mockReturnValue({fillRect:vi.fn(),drawImage:vi.fn()} as unknown as CanvasRenderingContext2D)
+    const url=vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/png;base64,aW1hZ2U=')
+    mock(seed(),(cmd,args)=>{
+      if(cmd==='inspect_profile') return {...signedIn,identity:args.profile}
+      if(cmd==='capture_screenshot') {
+        if(result==='denied') throw 'private failure'
+        return new ArrayBuffer(result==='cancel' ? 0 : 32)
+      }
+    })
+    try {
+      render(<App/>)
+      const button=await screen.findByLabelText('Сделать скриншот') as HTMLButtonElement
+      const input=screen.getByLabelText('Сообщение') as HTMLTextAreaElement
+      await waitFor(()=>expect(button.disabled).toBe(false))
+      fireEvent.change(input,{target:{value:'Check this'}})
+      fireEvent.click(button)
+      await waitFor(()=>expect(button.disabled).toBe(false))
+      expect(bitmap).not.toHaveBeenCalled()
+      expect(input.value).toBe('Check this')
+      result='denied'
+      fireEvent.click(button)
+      await screen.findByText(/Разрешите запись экрана/)
+      expect(document.body.textContent).not.toContain('private failure')
+      result='capture'
+      fireEvent.click(button)
+      await screen.findByLabelText(/^Предпросмотр · Снимок экрана .+\.png$/)
+      expect(bitmap).toHaveBeenCalledWith(expect.objectContaining({type:'image/png',size:32}))
+      expect(screen.queryByText(/Разрешите запись экрана/)).toBeNull()
+      fireEvent.click(screen.getByLabelText(/^Убрать Снимок экрана/))
+      const pasted=new File(['img'],'clipboard.png',{type:'image/png'})
+      const item={kind:'file',type:'image/png',getAsFile:()=>pasted}
+      fireEvent.paste(input,{clipboardData:{files:[],items:[item]}})
+      await screen.findByLabelText('Предпросмотр · clipboard.png')
+      fireEvent.paste(input,{clipboardData:{files:[pasted],items:[item]}})
+      await waitFor(()=>expect(screen.getAllByLabelText('Предпросмотр · clipboard.png')).toHaveLength(2))
+      expect(input.value).toBe('Check this')
+      expect(vi.mocked(invoke).mock.calls.some(([cmd])=>cmd.startsWith('send_'))).toBe(false)
+    } finally {
+      platform.mockRestore(); ctx.mockRestore(); url.mockRestore(); vi.unstubAllGlobals()
+    }
+  },15000)
+
   it('captures a finished chat reply in project memory without its question or hidden context',async()=>{
     const state=seed()
     state.chats[0]!.turns=1

@@ -28,6 +28,7 @@ mod reader;
 mod recovery;
 mod repository;
 mod schedules;
+mod screenshot;
 mod step_checks;
 mod step_files;
 mod storage;
@@ -281,6 +282,7 @@ pub fn run() {
         schedules::schedules,
         usage_report,
         attachments::preview_image,
+        screenshot::capture_screenshot,
         changes::preview_change,
         providers::local::list_codex_threads,
         providers::local::read_codex_thread,

@@ -17,12 +17,13 @@ import { useNight, PendingNight } from './NightMode'
 import { tr } from '../i18n'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, ArrowUp, Bot, Network, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, WandSparkles, Workflow, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, Bot, Camera, Network, Moon, ListPlus, Paperclip, Plus, RotateCcw, Square, Undo2, UserRoundCheck, WandSparkles, Workflow, X } from 'lucide-react'
 import { canSteer, steer, transmit, useConversation, useStreams } from '../state/streams'
 import { describe, lastDelivered, lastSeen } from '../ipc/workspace'
 import { Glass } from './Glass'
 import type { Themes } from '../state/themes'
 import { Files, PickFiles } from './Attachments'
+import { canSelectScreen, pastedFiles, selectScreen } from './screenshot'
 import { blankDraft, prepareFiles, type Draft } from '../state/attachments'
 import { Activity } from './Activity'
 import { AccessBadge, PermissionCard } from './AgentPermissions'
@@ -265,14 +266,24 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
     redraw(n => n + 1)
   }
 
-  async function addFiles(selected: File[]) {
+  async function addFiles(selected: File[] | 'screen') {
     const currentDraft = routing.drafts.get(key) ?? blankDraft
     if (!selected.length || currentDraft.preparing || !attachEnabled || sending) return
+    if (selected==='screen' && currentDraft.files.length>=6) {
+      updateDraft({issue:tr('Add up to 6 files per message.')})
+      return
+    }
     const token = crypto.randomUUID()
     updateDraft({ preparing: token, issue: undefined })
     input.current?.focus()
     try {
-      const prepared = await prepareFiles(currentDraft.files, selected)
+      // Reserve the originating draft before opening the native area picker.
+      const files = selected==='screen' ? await selectScreen() : selected
+      if (!files.length) {
+        routing.book.finishFiles(token, { issue: undefined })
+        return
+      }
+      const prepared = await prepareFiles(currentDraft.files, files)
       routing.book.finishFiles(token, { files: prepared })
     } catch (e) {
       routing.book.finishFiles(token, { issue: (e as Error).message })
@@ -635,9 +646,10 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           append={value => updateDraft({text:value})} />}
         <textarea ref={input} data-file-paste={composerId}
           onPaste={e => {
-            if (!e.clipboardData.files?.length) return
+            const pasted=pastedFiles(e.clipboardData)
+            if (!pasted.length) return
             e.preventDefault()
-            void addFiles(Array.from(e.clipboardData.files))
+            void addFiles(pasted)
           }} aria-label={tr("Message")} maxLength={32000} value={!profile || changed || (current.identity && !account?.identity) ? '' : text}
           placeholder={detached || job?.queued || team?.phase==='running' || awaitingPatch ? tr('Draft for later') : active ? tr("Write a follow-up") : tr("Ask anything")} rows={1} readOnly={sending}
           disabled={!profile || !!changed || !account?.identity} onChange={e => updateDraft({ text: e.target.value })}
@@ -657,6 +669,10 @@ export function Chat({ actions, secondary, background, forecasts, openPermission
           <button className="icon attach" title={tr("Chat context")} aria-label={tr("Context")} disabled={active || !!changed || !account?.ready || loading}
             onClick={() => review(profile)}><Plus />{newer > 0 && <span>{newer}</span>}</button>
           <PickFiles key={key} add={addFiles} disabled={!attachEnabled || !!preparing || sending} />
+          {canSelectScreen() && <button type="button" className="icon attach-screen"
+            disabled={!attachEnabled || !!preparing || sending} aria-label={tr('Take screenshot')}
+            title={tr('Select an area of the screen to attach. Press Esc to cancel.')}
+            onClick={()=>void addFiles('screen')}><Camera /></button>}
           {attachEnabled && <button type="button" className="icon" aria-label={tr('Choose a skill')}
             title={tr('Choose a skill')} disabled={sending} onClick={() => showSkills(consultScope)}><WandSparkles /></button>}
           {!!seen && <button className="icon reset-session" title={fresh ? tr("Resume session") : tr("New session in this chat")}
