@@ -88,6 +88,7 @@ dialog.preferences {
   grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px;
   padding: 11px 10px 6px; border-radius: 10px; background: var(--panel);
 }
+.theme-presets.theme-variants:has(> :nth-child(5)) { grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr)); }
 .theme-variants .theme-thumb > span { gap: 2px; }
 .theme-variants .theme-thumb i { height: 2px; }
 .theme-variants .theme-thumb > span:last-child > span { padding: 2px; }

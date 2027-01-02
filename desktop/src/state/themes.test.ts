@@ -64,10 +64,10 @@ describe('portable themes', () => {
     for (const look of [{ tint: 'red' }, { matchAccent: 1 }]) expect(() => parseTheme({ ...presets[3], look })).toThrow()
   })
   it('gives each family its own light and dark palettes with distinct IDs and colors', () => {
-    expect(new Set(presets.map(t => t.id)).size).toBe(36)
+    expect(new Set(presets.map(t => t.id)).size).toBe(37)
     for (const { options } of families) {
       expect(new Set(options.map(t => foreground(t.surface))).size).toBe(2)
-      expect(new Set(options.map(t => t.accent)).size).toBe(4)
+      expect(new Set(options.map(t => t.accent)).size).toBe(options.length)
     }
   })
   it('defaults to the monochrome pixel border and preserves the original green Omarchy wallpaper', () => {

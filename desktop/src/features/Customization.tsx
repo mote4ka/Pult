@@ -160,7 +160,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
   function apply(patch: Partial<Library>) {
     clear()
     try {
-      commit({ ...library, ...patch })
+      commit({ ...library, ...(patch.active && { followSystem: false }), ...patch })
       edit(false)
     } catch (e) { setError((e as Error).message) }
   }
@@ -202,7 +202,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       const theme = parseTheme(draft)
       if (draft.file) added = await storeMedia(draft.file)
       const saved = { ...theme, id: draft.id, media: added ?? draft.media }
-      commit({ ...library, active: saved.id, custom: isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t) })
+      commit({ ...library, followSystem: false, active: saved.id, custom: isNew ? [...library.custom, saved] : library.custom.map(t => t.id === saved.id ? saved : t) })
       clear()
       edit(false)
     } catch (e) {
@@ -226,6 +226,11 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
 
   return <>
     <div className="theme-bar"><h4>{tr("Appearance")}</h4>
+      <label className="check" title={tr('Use black Codex in dark mode and light Codex in light mode.')}>
+        <input type="checkbox" checked={!!library.followSystem} disabled={pending}
+          onChange={e => { setFolded(false); apply({ followSystem: e.target.checked }) }} />
+        {tr('Codex · Follow system')}
+      </label>
       <label className="check" title={tr("Move the pointer to scatter the snow.")}>
         <input type="checkbox" checked={themes.winter} onChange={e => themes.setWinter(e.target.checked)} />{tr("Winter mode")}
       </label>
@@ -238,7 +243,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
     <div className="theme-presets" role="group" aria-label={tr("Built-in themes")}>
       {families.map((group, index) => {
         const selected = group === family
-        const id = library.variants?.[group.id] ?? group.id
+        const id = selected && library.followSystem ? active.base : library.variants?.[group.id] ?? group.id
         const rowEnd = index % 3 === 2
         return <Fragment key={group.id}>
           <button disabled={pending} aria-pressed={selected} aria-expanded={selected && !folded}
@@ -283,7 +288,7 @@ export function Customization({ themes, editing, edit, pending, setPending }: Pr
       {remove === t.id ? <>
         <span className="min-w-0">{tr('Delete “{0}”?', t.name)}</span>
         <button className="plain ml-auto" autoFocus onClick={clear}>{tr("Cancel")}</button>
-        <button onClick={() => apply({ active: active.id === t.id ? t.base : active.id, custom: library.custom.filter(item => item.id !== t.id) })}>{tr("Delete")}</button>
+        <button onClick={() => apply({ active: library.active === t.id ? t.base : library.active, followSystem: library.followSystem, custom: library.custom.filter(item => item.id !== t.id) })}>{tr("Delete")}</button>
       </> : <>
         <button className="plain theme-name" aria-pressed={active.id === t.id} disabled={pending} onClick={() => apply({ active: t.id })}>
           <span className="theme-chips" aria-hidden="true">{[t.side, t.surface, t.bubble, t.accent].map((c, i) =>

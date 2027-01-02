@@ -1,4 +1,7 @@
 export const chatMessages = {
+  "Black": ["Чёрная", "纯黑"],
+  "Codex · Follow system": ["Codex · Как в системе", "Codex · 跟随系统"],
+  "Use black Codex in dark mode and light Codex in light mode.": ["Чёрная тема Codex в тёмном режиме системы, светлая в светлом.", "系统为深色时使用纯黑 Codex，浅色时使用浅色 Codex。"],
   "Review a fresh project brief when switching Web accounts and requeue interrupted Ollama steps.": ["При смене Web-аккаунта можно проверить свежую сводку проекта. Прерванные шаги Ollama можно вернуть в очередь одной кнопкой.", "切换网页账号时可检查最新项目摘要。可一键将中断的 Ollama 步骤重新排队。"],
   "Requeue interrupted Ollama steps ({0})": ["Вернуть прерванные шаги Ollama в очередь ({0})", "将中断的 Ollama 步骤重新排队（{0}）"],
   "Review the queue before starting. Codex steps stay paused.": ["Проверьте очередь перед запуском. Шаги Codex останутся на паузе.", "请在启动前检查队列。Codex 步骤仍将暂停。"],

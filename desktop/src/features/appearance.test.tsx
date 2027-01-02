@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { File as LocalFile } from 'node:buffer'
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Customization } from './Customization'
 import { Answer } from './Message'
 import { Letters } from './Lettering'
@@ -33,6 +33,38 @@ const change = (label: string, value: string) => fireEvent.change(screen.getByLa
 const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value
 
 describe('theme editor', () => {
+  it('follows OS changes and wake, persists the preference and restores the last manual choice',()=>{
+    const scheme=Object.assign(new EventTarget(),{matches:true})
+    vi.stubGlobal('matchMedia',(query:string)=>query.includes('color-scheme') ? scheme : {matches:false})
+    const surface=()=>document.documentElement.style.getPropertyValue('--surface')
+    const setting=()=>screen.getByLabelText<HTMLInputElement>('Codex · Как в системе')
+    const first=render(<Panel/>)
+    expect(setting().checked).toBe(true)
+    expect(surface()).toBe('#000000')
+    scheme.matches=false
+    act(()=>{ scheme.dispatchEvent(new Event('change')) })
+    expect(surface()).toBe('#ffffff')
+    first.unmount()
+    localStorage.setItem('theme','claude')
+    const second=render(<Panel/>)
+    expect(setting().checked).toBe(false)
+    fireEvent.click(setting())
+    expect(surface()).toBe('#ffffff')
+    expect(loadThemes()).toMatchObject({active:'claude',followSystem:true})
+    second.unmount()
+    render(<Panel/>)
+    scheme.matches=true
+    fireEvent.focus(window)
+    expect(surface()).toBe('#000000')
+    fireEvent.click(setting())
+    expect(document.documentElement.dataset.theme).toBe('claude')
+    fireEvent.click(setting())
+    click('Чёрная')
+    expect(setting().checked).toBe(false)
+    scheme.matches=false
+    act(()=>{ scheme.dispatchEvent(new Event('change')) })
+    expect(surface()).toBe('#000000')
+  })
   it('resets one field to the selected variant, including invalid hex and explicit text colors', { timeout: 15_000 }, () => {
     render(<Panel />)
     click('Создать тему')
@@ -181,7 +213,7 @@ describe('advanced themes', () => {
     ])
     if (family.id !== defaultTheme) click(family.parent.name)
     const group = screen.getByRole('group', { name: tr('{0} variants', family.parent.name) })
-    expect(within(group).getAllByRole('button')).toHaveLength(4)
+    expect(within(group).getAllByRole('button')).toHaveLength(family.id==='codex' ? 5 : 4)
     for (const t of family.options) {
       fireEvent.click(within(group).getByRole('button', { name: t.id === family.id ? tr(family.original) : t.name }))
       expect(document.documentElement.dataset.theme).toBe(family.id)

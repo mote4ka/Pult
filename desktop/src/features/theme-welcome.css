@@ -20,5 +20,6 @@
 .welcome-sample > i { left: 32%; top: 41%; width: 46%; height: 3px; background: currentColor; opacity: .63; }
 .welcome-sample span:last-child { bottom: 10%; right: 7%; left: 31%; height: 22%; display: flex; align-items: center; }
 .welcome-sample span:last-child i { margin: 0 4px 0 auto; width: 6px; height: 6px; }
-.welcome-confirm { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.welcome-confirm { display: flex; align-items:center; flex-wrap:wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.welcome-confirm .check { display:flex; align-items:center; gap:8px; margin:0 auto 0 0; font-size:13px; }
 @media (max-width: 470px) { .welcome-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

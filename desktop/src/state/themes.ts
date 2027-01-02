@@ -21,6 +21,7 @@ export type Theme = Record<Color, string> & {
 export type SavedTheme = Theme & { id: string, media?: string, file?: Blob }
 type Preset = SavedTheme & { id: Base }
 export type Library = {
+  followSystem?: boolean,
   active: string, custom: SavedTheme[], accents?: Partial<Record<Base, string>>,
   backgrounds?: Partial<Record<Base, { color: string, linked: boolean }>>,
   variants?: Partial<Record<Family, Base>>,
@@ -70,6 +71,7 @@ const palettes: Record<Family, { original: MessageKey, variants: Palette[], fixe
     ['linen', 'Linen', '#167362', '#faf8f3', '#efede6', '#ffffff', '#dcebe6'],
   ] },
   codex: { original: 'Dark', fixed: true, variants: [
+    ['black', 'Black', '#f2f2f7', '#000000', '#070707', '#1c1c1e', '#232326', { rule: '#363639', codeBg: '#121214' }],
     ['light', 'Light', '#171717', '#ffffff', '#f7f7f7', '#f2f2f2', '#ebebeb'],
     ['ink', 'Ink', '#8baeff', '#121725', '#0d121d', '#262f47', '#2d3752', { rule: '#354265', codeBg: '#080f1c' }],
     ['pine', 'Pine', '#8adebc', '#101c1b', '#0d1615', '#213532', '#29423e'],
@@ -210,7 +212,9 @@ export function loadThemes(): Library {
     const legacy = localStorage.getItem('theme')
     if (presets.some(t => t.id === legacy)) library.active = legacy!
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (!legacy && !data) library.followSystem = true
     if (Array.isArray(data?.custom)) {
+      if (data.followSystem === true) library.followSystem = true
       for (const preset of accentPresets) {
         const bg = data.backgrounds?.[preset.id]
         if (typeof bg?.color === 'string' && hex.test(bg.color) && typeof bg.linked === 'boolean') {
@@ -345,7 +349,22 @@ export function themeEffects(theme: Theme, motion: boolean, eco: boolean) {
 export function useThemes() {
   const [library, setLibrary] = useState(loadThemes)
   const [preview, setPreview] = useState<SavedTheme | null>(null)
-  const active = useMemo(() => resolveTheme(library), [library, locale])
+  const scheme = useMemo(() => window.matchMedia?.('(prefers-color-scheme: dark)'), [])
+  const [dark, setDark] = useState(() => scheme?.matches ?? true)
+  useEffect(() => {
+    if (!scheme) return
+    const update = () => setDark(scheme.matches)
+    update()
+    scheme.addEventListener?.('change', update)
+    window.addEventListener('focus', update)
+    return () => {
+      scheme.removeEventListener?.('change', update)
+      window.removeEventListener('focus', update)
+    }
+  }, [scheme])
+  // Keep the last manual choice, including custom themes, while following the OS.
+  const active = useMemo(() => resolveTheme(library, library.followSystem
+    ? dark ? 'codex-black' : 'codex-light' : library.active), [library, dark, locale])
   const [eco, economy] = useLocalFlag('pult-eco')
   const [winter, setWinter] = useLocalFlag('pult-winter')
   const [reduced, setReduced] = useState(() => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
