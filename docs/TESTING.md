@@ -1,5 +1,11 @@
 # Проверки и выпуск
 
+## Pult Desktop 0.39.5
+
+1. В `desktop` запустите `npm test -- src/features/appearance.test.tsx src/state/themes.test.ts src/features/Snowfall.test.tsx` и `npm test -- src/App.test.tsx -t "Mac area capture|pastes an attachment|offers Codex once"`. В `desktop/src-tauri` выполните `cargo test --lib screenshot`. Тесты подставляют результат выделения, включая отмену и ошибку доступа. Реальный экран в CI не снимается.
+2. Включите **Настройки → Кастомизация → Codex · Как в системе**. Смените оформление macOS, вернитесь в приложение и проверьте фон чата. Выберите **Codex → Чёрная**, переключите систему в светлый режим и перезапустите Pult. Фон должен остаться чёрным.
+3. На Mac откройте чат проекта с черновиком и нажмите на камеру. Проверьте отказ в доступе, отмену через Esc, разрешение и выделение области с тестовой картинкой. Проверьте миниатюру, увеличение, удаление и вставку через ⌘V. Убедитесь, что снимок не отправлен до нажатия кнопки отправки.
+
 ## Pult Desktop 0.39.4
 
 1. В `desktop` выполните `npm test -- src/features/ProjectBrief.test.tsx src/features/WebMemory.test.tsx src/local/AgentQueue.test.tsx src/local/queue.test.ts` и `npm test -- src/App.test.tsx -t "reviews Web memory"`. В `desktop/src-tauri` запустите `cargo test --lib`. Тест восстановления проверяет сохранённое состояние после выхода дочернего процесса без освобождения блокировок вручную.

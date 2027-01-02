@@ -1,4 +1,5 @@
 export const chatMessages = {
+  "Follow system appearance with black and light Codex themes. Attach a selected screen area on Mac.": ["Чёрная и светлая темы Codex переключаются вместе с системой. На Mac можно приложить снимок выбранной области экрана.", "Codex 的纯黑和浅色主题可跟随系统切换。Mac 上可截取选定屏幕区域作为附件。"],
   "Screenshot": ["Снимок экрана", "屏幕截图"],
   "Take screenshot": ["Сделать скриншот", "截取屏幕"],
   "Select an area of the screen to attach. Press Esc to cancel.": ["Выделите область экрана для вложения. Esc отменяет снимок.", "选择要作为附件的屏幕区域。按 Esc 取消。"],
